@@ -75,12 +75,12 @@ def interop(folder, shape):
     print(f"PASS {shape} — all 9 writer/reader pairs", flush=True)
 
 
-def bench(folder, name, shape, csv_out, cpu, reuse):
+def bench(folder, name, shape, csv_out, cpu, reuse, typed_only=False):
     # All readers use the very same arrow-rs SerializedFileWriter file.
     raw = folder / "input.raw"
     source = folder / "typed.parquet"
     payload = raw.stat().st_size
-    engines = ["rattle", "typed"] if reuse else list(ENGINES)
+    engines = ["rattle", "typed"] if reuse or typed_only else list(ENGINES)
     for op in ("read", "write"):
         command = "reuse-" + op if reuse else op
         records = {engine: [] for engine in engines}

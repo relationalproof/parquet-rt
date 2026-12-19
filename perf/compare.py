@@ -1,0 +1,106 @@
+"""Run a fixed matrix of allocator and buffer policies against typed arrow-rs."""
+import argparse
+import csv
+import os
+import statistics
+import tempfile
+from pathlib import Path
+
+import bench
+
+PROFILES = ("default", "reuse", "both-tuned", "glibc-only")
+SETTINGS = {"MALLOC_MMAP_THRESHOLD_": "134217728", "MALLOC_TRIM_THRESHOLD_": "268435456"}
+COLUMNS = ["profile", "case", "rows", "columns", "group_rows", "page_rows", "cpu", "engine",
+           "operation", "file_bytes", "round", "iteration", "warmup", "ns"]
+
+
+class Samples:
+    def __init__(self, writer, profile):
+        self.writer = writer
+        self.profile = profile
+
+    def writerow(self, sample):
+        self.writer.writerow([self.profile, *sample])
+
+
+def measure(cpu, path):
+    # Always call the same validation and timed paths as bench.py. Use distinct
+    # processes so glibc receives its thresholds before the Rust runtime starts.
+    os.sched_setaffinity(0, {cpu})
+    retained = bench.ROOT / ".cache/pqrt-retained"
+    if not retained.is_file():
+        raise SystemExit("build both binaries with ./perf/build-retained.sh first")
+    with tempfile.TemporaryDirectory() as tmp, path.open("w", newline="") as dst:
+        folder = Path(tmp)
+        writer = csv.writer(dst, lineterminator="\n")
+        writer.writerow(COLUMNS)
+        for name, shape in bench.CASES.items():
+            for k in SETTINGS:
+                os.environ.pop(k, None)
+            bench.ENGINES["rattle"] = (bench.RT, "")
+            bench.interop(folder, shape)
+            for profile in PROFILES:
+                if profile in ("both-tuned", "glibc-only"):
+                    os.environ.update(SETTINGS)
+                binary = retained if profile == "both-tuned" else bench.RT
+                bench.ENGINES["rattle"] = (binary, "")
+                print(profile, flush=True)
+                bench.bench(folder, name, shape, Samples(writer, profile), cpu,
+                            profile == "reuse", typed_only=True)
+                dst.flush()
+
+
+def summary(path):
+    samples = {}
+    cpus = set()
+    with path.open() as f:
+        for r in csv.DictReader(f):
+            profile = r["profile"]
+            key = profile, r["case"], r["engine"], r["operation"], int(r["round"]), int(r["iteration"])
+            shape = tuple(int(r[k]) for k in COLUMNS[2:6])
+            cpus.add(r["cpu"])
+            if (key in samples or int(r["ns"]) < 1 or shape != bench.CASES[r["case"]]
+                    or int(r["warmup"]) != (key[-1] < bench.WARMUP)):
+                raise ValueError(f"invalid sample: {key}")
+            samples[key] = int(r["ns"])
+    if len(cpus) != 1:
+        raise ValueError("expected one CPU")
+    lines = ["| Case | Op | Default | Reuse | Both tuned | glibc only |", "|---|---|---:|---:|---:|---:|"]
+    misses = []
+    for case in bench.CASES:
+        for op in ("read", "write"):
+            ratios = []
+            for profile in PROFILES:
+                medians = {}
+                command = "reuse-" + op if profile == "reuse" else op
+                for engine in ("rattle", "typed"):
+                    measured = []
+                    for run in range(bench.ROUNDS):
+                        for i in range(bench.WARMUP + bench.SAMPLES):
+                            ns = samples.pop((profile, case, engine, command, run, i))
+                            if i >= bench.WARMUP:
+                                measured.append(ns)
+                    medians[engine] = statistics.median(measured)
+                ratio = medians["typed"] / medians["rattle"]
+                ratios.append(f"{ratio:.3f}×")
+                if ratio <= 1:
+                    misses.append((case, op, profile))
+            lines.append(f"| {case} | {op} | " + " | ".join(ratios) + " |")
+    if samples:
+        raise ValueError("unexpected extra samples")
+    return "\n".join(lines) + "\n", misses
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("csv", type=Path)
+    parser.add_argument("--cpu", type=int, default=min(os.sched_getaffinity(0)))
+    parser.add_argument("--measure", action="store_true")
+    parser.add_argument("--strict", action="store_true")
+    args = parser.parse_args()
+    if args.measure:
+        measure(args.cpu, args.csv)
+    report, misses = summary(args.csv)
+    print(report, end="")
+    if args.strict and misses:
+        raise SystemExit(f"Rattle did not beat the typed baseline: {misses}")

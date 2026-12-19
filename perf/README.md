@@ -19,3 +19,16 @@ The script restores the default CLI in bazel-bin.
 Smaller classes are unchanged. This trades higher potential retained RSS and
 fewer cached medium buffers for less large-mapping churn. The allocator is
 process-wide. No decoded data or previous results are cached by the library.
+
+## Acceptance matrix
+
+Build the normal driver with `./run.sh --check-only`, then run
+`./perf/build-retained.sh` and
+`python3 -m perf.compare --measure --cpu 6 --strict samples.csv`.
+Repeat without `--measure` to validate an archive. The strict check fails
+if **any** cell has a median throughput ratio at or below 1.0. Inputs,
+sizes, affinity, timers, output checks and iteration counts come from bench.py.
+The profiles, in order, use stock allocators with fresh outputs, stock allocators
+with reused outputs, both allocators tuned with fresh outputs, and the original
+asymmetric glibc-only control. The glibc thresholds are 128 MiB for mmap and
+256 MiB for trim. No profile is silently substituted for another.
