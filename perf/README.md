@@ -184,6 +184,7 @@ Both APIs consume or produce two i16 level buffers and a compact i64
 vector. Row group splitting is timed. Transport conversion, input loading,
 and the arrow-rs writer schema and properties are outside the timer.
 Readers reserve space for the number of positions recorded in the footer.
+The Rattle reader allows seven extra i16 slots per level stream for padding.
 Writers reserve the same output capacity. Reuse keeps the three reader
 vectors or the writer output buffer. Both readers check both files before
 timing and decode the same arrow-rs file during measurement. PyArrow

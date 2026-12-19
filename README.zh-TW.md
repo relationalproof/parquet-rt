@@ -137,6 +137,8 @@ cmp input.raw decoded.raw
 
 [多欄可空 INT64 比較](reports/nullable.md) 固定 262,144 個位置，每格空值機率 20%，欄數從 2 到 128。兩個 reader 都輸出非空值與 i16 定義層級。這台機器上，PLAIN 與字典加 Snappy 的 64 組讀寫比較在三輪中都領先 arrow-rs 低階 API。此測試的頁面和資料量都比必填 INT64 的多欄比較小。
 
+[可空 LIST 比較](reports/lists.md) 涵蓋三種長度分布、null 清單、空清單與可空 INT64 元素。這台機器上，24 組比較在三輪中都領先 arrow-rs 低階 API。合併中位數比值為讀取 1.52–2.47 倍、寫入 3.46–6.80 倍。每個 row group 只有一個未壓縮 V1 PLAIN 頁面，未量測 Variant 重組。
+
 ## 測試與計時方式
 
 [bench.py](bench.py) 用固定種子產生資料，包含 i64 兩端、0、±1 和隨機位元。每組資料經過三個 writer 與三個 reader 的九種配對，逐位元組比較解碼結果。[arrow-rs 程式](arrow/src/main.rs) 另外檢查欄名、型別、必填層級、row group 和每個 data page 的實際筆數、編碼、壓縮及統計資訊設定。`--check-only` 跑四組邊界案例，完整 benchmark 再跑五組效能案例。
