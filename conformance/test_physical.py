@@ -15,6 +15,7 @@ PHYSICAL = SHREDDED | {f"data/{name}.parquet" for name in (
     "alltypes_tiny_pages", "datapage_v2.snappy", "list_columns", "map_no_value",
     "nested_lists.snappy", "nested_maps.snappy", "nonnullable.impala", "null_list",
     "nullable.impala", "nulls.snappy", "old_list_structure", "repeated_primitive_no_list",
+    "hadoop_lz4_compressed", "hadoop_lz4_compressed_larger", "non_hadoop_lz4_compressed",
     "alltypes_tiny_pages_plain", "binary", "binary_truncated_min_max", "bson",
     "byte_array_decimal", "datapage_v2_empty_datapage.snappy", "delta_binary_packed",
     "dict-page-offset-zero", "fixed_length_byte_array", "fixed_length_decimal",

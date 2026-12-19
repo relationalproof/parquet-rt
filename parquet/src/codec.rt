@@ -78,12 +78,35 @@ fn lz4(r: &mut Reader, out: &mut Vec<u8>, size: usize) -> Outcome<()> {
     }
 }
 
+// Deprecated LZ4 is found both as raw blocks and with Hadoop's framing.
+// Each big-endian output length is followed by one or more sized blocks.
+fn legacy(r: &mut Reader, out: &mut Vec<u8>, size: usize) -> Outcome<()> {
+    if r.data.len() < 8 || u32::from_be_bytes(r.data[..4].try_into().unwrap()) as usize > size {
+        return lz4(r, out, size);
+    }
+    while r.pos < r.data.len() {
+        let n = u32::from_be_bytes(r.take(4)?.try_into().unwrap()) as usize;
+        if n == 0 || n > size - out.len() { return Err("invalid Hadoop frame"); }
+        let end = out.len() + n;
+        while out.len() < end {
+            let len = u32::from_be_bytes(r.take(4)?.try_into().unwrap()) as usize;
+            let mut block = Reader::new(r.take(len)?);
+            let mut decoded = Vec::new();
+            lz4(&mut block, &mut decoded, end - out.len())?;
+            if decoded.is_empty() { return Err("empty Hadoop block"); }
+            out.extend_from_slice(&decoded);
+        }
+    }
+    Ok(())
+}
+
 pub fn decompress(codec: usize, bytes: &[u8], size: usize) -> Outcome<Vec<u8>> {
     // Bound initial allocation even if the declared length is bogus.
     let mut out = Vec::with_capacity(size.min(1024 * 1024));
     let mut r = Reader::new(bytes);
     match codec {
         1 => snappy(&mut r, &mut out, size)?,
+        5 => legacy(&mut r, &mut out, size)?,
         7 => lz4(&mut r, &mut out, size)?,
         _ => return Err("unsupported compression"),
     }

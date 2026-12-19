@@ -16,8 +16,8 @@ These cells reflect this fixture only.
 ## Apache corpus
 
 [Pinned corpus](https://github.com/apache/parquet-testing/tree/dd09f3582a7aa86ad6cc6d8445972c845b7b9698). Scanned 261 .parquet and .parquet.encrypted files.
-190 distinct files have passing value checks across the two APIs.
-The integer API scans every file. The physical API rewrites 185 selected files for independent value checks.
+193 distinct files have passing value checks across the two APIs.
+The integer API scans every file. The physical API rewrites 188 selected files for independent value checks.
 The 137 shredded Variant cases check stored fields and values, without reconstructing Variant objects.
 Both APIs have explicit corrupt-page CRC rejection checks.
 All other rejections are observations, including unsupported features and malformed fixtures.
@@ -111,8 +111,8 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/geospatial/geography-polygons.parquet` | rejected — expected flat INT32 or INT64 | — |
 | `data/geospatial/geospatial-with-nan.parquet` | rejected — expected flat INT32 or INT64 | — |
 | `data/geospatial/geospatial.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/hadoop_lz4_compressed.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/hadoop_lz4_compressed_larger.parquet` | rejected — expected flat INT32 or INT64 | — |
+| `data/hadoop_lz4_compressed.parquet` | rejected — expected flat INT32 or INT64 | values checked |
+| `data/hadoop_lz4_compressed_larger.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/incorrect_map_schema.parquet` | rejected — nested schema | — |
 | `data/int32_decimal.parquet` | rejected — unsupported logical or nested type | values checked |
 | `data/int32_with_null_pages.parquet` | values checked | values checked |
@@ -131,7 +131,7 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/nested_lists.snappy.parquet` | rejected — nested schema | values checked |
 | `data/nested_maps.snappy.parquet` | rejected — nested schema | values checked |
 | `data/nested_structs.rust.parquet` | rejected — nested schema | — |
-| `data/non_hadoop_lz4_compressed.parquet` | rejected — expected flat INT32 or INT64 | — |
+| `data/non_hadoop_lz4_compressed.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/nonnullable.impala.parquet` | rejected — nested schema | values checked |
 | `data/null_list.parquet` | rejected — nested schema | values checked |
 | `data/nullable.impala.parquet` | rejected — nested schema | values checked |

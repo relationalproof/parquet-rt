@@ -8,6 +8,7 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
             "RowGroup.sorting_columns", "SchemaElement.field_id"]
 
 [read]
+"CompressionCodec.LZ4" = "test_physical_fixtures"
 "FieldRepetitionType.REPEATED" = "test_nested"
 "Encoding.DELTA_BYTE_ARRAY" = "test_delta_bytes"
 "Encoding.DELTA_LENGTH_BYTE_ARRAY" = "test_delta_bytes"

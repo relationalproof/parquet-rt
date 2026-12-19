@@ -246,3 +246,14 @@ fn batched_tables() {
         assert_eq!(batches[1][i].values, values[524288..]);
     }
 }
+
+#[test]
+fn legacy_lz4_frames() {
+    use crate::codec::decompress;
+    let data = [0, 0, 0, 2, 0, 0, 0, 2, 16, 65, 0, 0, 0, 2, 16, 66];
+    assert_eq!(decompress(5, &data, 2).unwrap(), vec![65, 66]);
+    for i in 8..data.len() { assert!(decompress(5, &data[..i], 2).is_err()); }
+    let mut bad = data;
+    bad[3] = 0;
+    assert!(decompress(5, &bad, 2).is_err());
+}
