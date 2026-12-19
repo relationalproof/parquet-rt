@@ -45,6 +45,7 @@ fn main() {
 - `encode_table(&columns, &fields, group_rows, page_rows)` writes nullable integer tables with checksums. Out-of-range INT32 values are rejected. `encode_table_compressed` takes a final `Compression::Snappy` or `Compression::Lz4Raw` argument and keeps individual pages uncompressed when that is smaller.
 - `decode_table` returns `(columns, fields)` in schema order. Each field records its physical width in bytes. For optional columns, check `fields[i].valid[row]` before reading the value. Nulls have a zero placeholder. Required columns have an empty validity vector.
 - `decode` and `decode_into` return an error on any null. `encode` requires nonempty, distinct column names and equal lengths.
+- `decode_batches` returns owned batches of dense columns. `encode_segments` returns owned byte segments that concatenate to the usual dense file. Both split at row group boundaries and target 4 MiB per column on read or 4 MiB of input on write. All results remain in memory.
 - `encode_into` and `decode_into` reuse output buffers. Discard partial output on error.
 
 ## Native build and tests

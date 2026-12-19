@@ -38,8 +38,9 @@ class Acceptance(unittest.TestCase):
 
     def test_published_allocator_samples(self):
         root = Path(__file__).resolve().parents[1]
-        table, _ = summary(root / "results/allocator-matrix.csv")
-        self.assertIn(table, (root / "reports/allocators.md").read_text())
+        for name, segmented in (("allocator-matrix.csv", False), ("segments.csv", True)):
+            table, _ = summary(root / "results" / name, segmented)
+            self.assertIn(table, (root / "reports/allocators.md").read_text())
 
     def test_segmented_outputs(self):
         import bench

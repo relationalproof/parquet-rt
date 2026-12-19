@@ -1,25 +1,48 @@
 # Native allocator comparison
 
-[Driver revision](https://github.com/relationalproof/parquet-rt/tree/0a476bc) · [Procedure and heap tradeoffs](../perf/README.md) · [Raw samples](../results/allocator-matrix.csv)
+[Driver revision](https://github.com/relationalproof/parquet-rt/tree/7769415) · [Procedure and heap tradeoffs](../perf/README.md)
 
-Ratios are Rattle throughput divided by arrow-rs typed throughput. Above
-1 is faster. One shared Ryzen AI MAX+ 395, CPU 6, 36 samples after warmup,
-uncompressed required INT64. This run includes the nested reader and the physical rewrite API in the binary.
-The timed paths are the dense integer APIs.
+Ratios are Rattle throughput divided by low-level arrow-rs throughput.
+Above 1 is faster. One shared Ryzen AI MAX+ 395, CPU 6, 36 samples
+after warmup per cell and engine. All inputs are uncompressed required
+INT64. These measurements do not cover compressed or nested data.
 Default and reuse use the stock Rattle heap. Both tuned uses an isolated
-heap overlay and tuned glibc. The final column tunes only glibc.
-Rattle leads in 36 of 40 cells. The strict comparison fails in four cells. The two large payloads lose
-in both directions when only glibc retains large mappings.
+heap overlay and tuned glibc. The last column tunes only glibc.
+
+## Contiguous buffers
+
+Rattle leads in 35 of 40 comparisons. [Raw samples](../results/allocator-matrix.csv)
 
 | Case | Op | Default | Reuse | Both tuned | glibc only |
 |---|---|---:|---:|---:|---:|
-| 64KiB | read | 2.415× | 3.032× | 2.609× | 2.633× |
-| 64KiB | write | 2.565× | 2.444× | 2.526× | 2.689× |
-| 8MiB | read | 1.409× | 1.663× | 1.642× | 1.636× |
-| 8MiB | write | 1.694× | 6.854× | 1.895× | 1.761× |
-| 8MiB-small-pages | read | 2.793× | 2.570× | 3.066× | 3.061× |
-| 8MiB-small-pages | write | 2.294× | 2.688× | 2.384× | 2.055× |
-| 64MiB-single | read | 1.196× | 1.336× | 1.291× | 0.413× |
-| 64MiB-single | write | 1.776× | 3.104× | 1.339× | 0.420× |
-| 64MiB | read | 1.681× | 1.337× | 1.477× | 0.588× |
-| 64MiB | write | 1.465× | 2.176× | 1.186× | 0.442× |
+| 64KiB | read | 2.596× | 2.806× | 2.754× | 2.421× |
+| 64KiB | write | 3.023× | 3.055× | 3.228× | 2.715× |
+| 8MiB | read | 2.298× | 2.506× | 2.239× | 2.411× |
+| 8MiB | write | 1.834× | 5.517× | 1.953× | 1.720× |
+| 8MiB-small-pages | read | 4.212× | 3.443× | 3.176× | 2.607× |
+| 8MiB-small-pages | write | 4.661× | 3.348× | 5.120× | 4.308× |
+| 64MiB-single | read | 0.939× | 1.621× | 1.299× | 0.312× |
+| 64MiB-single | write | 1.846× | 3.038× | 1.295× | 0.532× |
+| 64MiB | read | 1.590× | 1.518× | 1.699× | 0.610× |
+| 64MiB | write | 1.708× | 2.729× | 1.410× | 0.503× |
+
+## Owned segments
+
+Rattle leads in 26 of 30 comparisons. [Raw samples](../results/segments.csv)
+
+Both drivers retain the entire result as owned segments. Joining is outside
+the timer in both drivers. This measures a different API from the contiguous
+one above. There is no reuse mode for segments.
+
+| Case | Op | Default | Both tuned | glibc only |
+|---|---|---:|---:|---:|
+| 64KiB | read | 2.764× | 2.532× | 2.382× |
+| 64KiB | write | 2.718× | 2.335× | 2.718× |
+| 8MiB | read | 6.466× | 1.779× | 2.330× |
+| 8MiB | write | 6.308× | 2.150× | 1.880× |
+| 8MiB-small-pages | read | 9.155× | 4.922× | 5.777× |
+| 8MiB-small-pages | write | 4.605× | 4.337× | 4.767× |
+| 64MiB-single | read | 3.203× | 0.757× | 1.179× |
+| 64MiB-single | write | 2.614× | 0.979× | 1.472× |
+| 64MiB | read | 3.624× | 0.674× | 1.622× |
+| 64MiB | write | 3.048× | 0.881× | 1.367× |

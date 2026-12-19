@@ -32,6 +32,8 @@ fn main() {
 
 讀取 nullable 資料請用 `decode_table(&bytes)`。回傳的 `(cols, fields)` 按欄位位置配對，`fields[i].width` 為原始寬度（4 或 8 bytes）。若 `fields[i].optional` 為真，請檢查 `fields[i].valid[row]`，null 位置的 0 只是占位值。讀取表格上限是 67,108,864 個儲存格。`decode` 與 `decode_into` 遇到實際的 null 會回傳錯誤。
 
+整數資料也能用 `decode_batches` 和 `encode_segments` 在 row group 邊界分段。讀取每欄、寫入每段原始資料以 4 MiB 為目標，所有結果仍完整保留在記憶體中。串接輸出後與原本的 `encode` 逐位元組相同。
+
 需要重用記憶體時可用 `encode_into(&cols, group_rows, page_rows, &mut bytes)` 和 `decode_into(&bytes, &mut cols)`。結果寫入原來的 `Vec`，讀取時依欄位位置重用配置。若操作失敗，輸出可能不完整，請丟棄其內容。
 
 ## 完整測試

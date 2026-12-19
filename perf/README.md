@@ -32,3 +32,16 @@ The profiles, in order, use stock allocators with fresh outputs, stock allocator
 with reused outputs, both allocators tuned with fresh outputs, and the original
 asymmetric glibc-only control. The glibc thresholds are 128 MiB for mmap and
 256 MiB for trim. No profile is silently substituted for another.
+
+## Segmented output
+
+Use `python3 -m perf.compare --measure --segmented --cpu 6 --strict segments.csv`
+for the additional fresh-output comparison. Both drivers keep complete row
+groups together, target 524,288 values per column per read batch, and start
+a new write segment after at least 4 MiB of input. Both reserve the same
+capacities. The arrow-rs writer flushes before moving out the current
+vector, keeping the file writer and its offsets live. The timed result owns
+all batches or segments, with no file I/O and no joining. The harness
+concatenates the last output and checks it byte for byte against each
+driver's contiguous writer or the expected raw values. The original
+contiguous gate stays independent.
