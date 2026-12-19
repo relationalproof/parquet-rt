@@ -118,11 +118,18 @@ The file-to-file APIs below take trusted, unencrypted input. They preserve group
 | `rewrite_v2(file)` | Uncompressed PLAIN V2 | Inline statistics, recomputed floating-point NaN counts |
 | `rewrite_v2_indexed(file)` | Uncompressed PLAIN V2 | Fresh offset indexes for nonempty groups, including BYTE_ARRAY lengths. Column indexes use eligible TYPE_ORDER bounds and omit all-NaN pages. |
 | `rewrite_v2_as(file, options, indexed)` | Configurable V2 with optional page CRCs | Rebuild indexes when `indexed` is true, otherwise use inline page statistics. |
-| `rewrite_v2_pages(file, options, page_rows, indexed)` | Configurable V2 with at most `page_rows` top-level rows per page | Indexed multi-page chunks get page offsets and eligible signed integer bounds. |
+| `rewrite_v2_pages(file, options, page_rows, indexed)` | Configurable V2 with at most `page_rows` top-level rows per page | Indexed multi-page chunks get page offsets and eligible TYPE_ORDER bounds. |
 
-The positive row limit keeps every nested record together, including long lists. Each chunk has at most one dictionary. Delta prefixes, packed dictionary indices and byte streams restart on each page. Multi-page chunks retain chunk statistics and omit inline page statistics. With indexing enabled, the writer records each data page's starting row, offset and stored length including its header. BYTE_ARRAY lengths exclude length prefixes. For flat signed INT32 and INT64 with TYPE_ORDER, the writer recomputes a ColumnIndex from each page's dense values and null levels. Other multi-page chunks receive an OffsetIndex only. Single-page chunks follow the existing index policy above.
+The positive row limit keeps every nested record together, including long lists. Each chunk has at most one dictionary. Delta prefixes, packed dictionary indices and byte streams restart on each page. Multi-page chunks retain chunk statistics and omit inline page statistics. With indexing enabled, the writer records each data page's starting row, offset and stored length including its header. BYTE_ARRAY lengths exclude length prefixes.
+For multi-page chunks with TYPE_ORDER the writer recomputes ColumnIndex bounds from dense values and null levels for these types.
 
-`PhysicalV2::default()` selects uncompressed PLAIN with CRC32 on dictionary and data pages. The original `rewrite_v2` and `rewrite_v2_indexed` omit CRCs. Select `Plain`, `Dictionary`, `Delta`, `DeltaLength`, `ByteStreamSplit` or `Alp`. Incompatible types fall back to PLAIN. Legacy encodings require V1. A dictionary page always uses the chunk codec. V2 levels stay raw and the data page only uses compression when values shrink. Snappy can skip a match search after sampling fixed-width PLAIN or split bytes, which can miss compression opportunities.
+- Flat signed INT32 and INT64 support range scans.
+- BOOLEAN and bytewise ordered binary values, including strings and UUIDs, also work in repeated leaves. Empty bytes are distinct from an all-null page.
+- FLOAT16, FLOAT and DOUBLE include per-page NaN counts. Bounds exclude NaNs and use −0 for a zero minimum and +0 for a zero maximum. One page whose present values are all NaNs suppresses the entire chunk's ColumnIndex.
+
+Other multi-page chunks, including binary decimals and IEEE_754_TOTAL_ORDER columns, receive an OffsetIndex only. Single-page chunks follow the policy above.
+
+`PhysicalV2::default()` selects uncompressed PLAIN with CRC32 on dictionary and data pages. The original `rewrite_v2` and `rewrite_v2_indexed` omit CRCs. Select `Plain`, `Dictionary`, `Delta`, `DeltaLength`, `ByteStreamSplit` or `Alp`. Incompatible types fall back to PLAIN. Legacy encodings require V1. A dictionary page always uses the chunk codec. V2 levels stay raw and the data page only uses compression when values shrink. Snappy can skip a match search after sampling fixed-width numeric PLAIN or split bytes. Fixed binary pages use the full search. On large PLAIN BYTE_ARRAY pages with little compression in a 16 KiB sample, short values can use Snappy copies of repeated length prefixes. Both sampling strategies can miss compression opportunities.
 
 ```rust
 use parquet::{Compression, Encoding, PhysicalV2, rewrite_v2_as};
