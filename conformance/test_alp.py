@@ -17,6 +17,10 @@ def reference(page, fmt, count):
     header, marker, data = page.partition(bytes([0x15, 20, 0x15, 6, 0x15, 6, 0, 0]))
     if not marker or not header.startswith(bytes([0x15, 0])):
         raise ValueError("expected V1 ALP page")
+    return decode_vectors(data, fmt, count)
+
+
+def decode_vectors(data, fmt, count):
     mode, encoding, log, n = struct.unpack_from("<BBBI", data)
     if (mode, encoding, n) != (0, 0, count) or not 3 <= log <= 15:
         raise ValueError("invalid ALP header")

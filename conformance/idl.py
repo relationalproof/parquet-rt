@@ -75,9 +75,10 @@ def level_stream(data, bits, count):
             end = pos + run*bits
             if run > (left+7)//8 or end > len(data):
                 raise ValueError("invalid packed levels")
-            for byte in data[pos:end]:
-                for shift in range(0, 8, bits):
-                    out.append((byte >> shift) & mask)
+            for at in range(pos, end, bits):
+                word = int.from_bytes(data[at:at+bits], "little")
+                for shift in range(0, 8*bits, bits):
+                    out.append((word >> shift) & mask)
             pos = end
         else:
             if run > left or data[pos] > mask:

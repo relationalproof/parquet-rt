@@ -1,0 +1,150 @@
+"""Cross-check encoded V2 chunks with Apache IDL, PyArrow and the physical reader."""
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+import zlib
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from conformance.idl import check_page_encodings, exact, footer, level_stream, parse, spec
+from conformance.test_alp import decode_vectors
+from conformance.test_matrix import PQR, run
+from conformance.test_page_index import region
+
+
+def fixture():
+    def col(t, *items):
+        return pa.array(list(items) * 71, type=t)
+
+    # One top-level column per physical type plus a nested leaf and an all-null leaf.
+    return pa.table({
+        "b": col(pa.bool_(), True, False, None, False),
+        "i": col(pa.int32(), -2**31, 0, None, 2**31-1),
+        "l": col(pa.int64(), -2**63, None, 17, 2**63-1),
+        "t": col(pa.timestamp("ns"), 0, None, 2**40, 25),
+        "f": col(pa.float32(), -0., None, 1.25, 0.),
+        "d": col(pa.float64(), None, 0.1, 100., -1.25),
+        "s": col(pa.string(), "", "火車", None, "火星"),
+        "x": col(pa.binary(5), b"abcde", b"abcxy", None, b"abcde"),
+        "nested": col(pa.list_(pa.list_(pa.int32())), None, [], [None, []], [[1, None], [2]]),
+        "nulls": col(pa.int32(), None, None, None, None),
+    })
+
+
+ENCODINGS = {
+    "plain": [0]*10,
+    "dict": [0, 8, 8, 8, 8, 8, 8, 8, 8, 0],
+    "delta": [0, 5, 5, 0, 0, 0, 7, 7, 5, 5],
+    "length": [0, 0, 0, 0, 0, 0, 6, 0, 0, 0],
+    "split": [0, 9, 9, 0, 9, 9, 0, 9, 9, 0],
+    "alp": [0, 0, 0, 0, 10, 10, 0, 0, 0, 0],
+}
+
+
+class PhysicalV2(unittest.TestCase):
+    def check_pages(self, src, dst, enc, codec, indexed):
+        data = dst.read_bytes()
+        before, after = footer(src.read_bytes()), footer(data)
+        self.assertEqual(before.schema, after.schema)
+        self.assertEqual(before.key_value_metadata, after.key_value_metadata)
+        self.assertEqual([s.type for s in after.schema if s.type is not None][:8], list(range(8)))
+        compressed = 0
+        first = 0
+        for old, group in zip(before.row_groups, after.row_groups, strict=True):
+            self.assertEqual(group.num_rows, old.num_rows)
+            pos = group.file_offset
+            raw = 0
+            for i, chunk in enumerate(group.columns):
+                col = chunk.meta_data
+                self.assertEqual(col.codec, codec)
+                start = pos
+                uncompressed = 0
+                observed = []
+                expected = ENCODINGS[enc][i]
+                self.assertEqual(col.dictionary_page_offset, pos if expected == 8 else None)
+                for kind in ([2, 3] if expected == 8 else [3]):
+                    if kind == 3:
+                        self.assertEqual(pos, col.data_page_offset)
+                    h, n = parse(spec.PageHeader, data[pos:])
+                    self.assertEqual(h.type, kind)
+                    size = n + h.compressed_page_size
+                    body = data[pos+n:pos+size]
+                    self.assertEqual(h.crc & 0xffffffff, zlib.crc32(body))
+                    pos += size
+                    uncompressed += n + h.uncompressed_page_size
+                    if kind == 2:
+                        self.assertEqual(h.dictionary_page_header.encoding, 0)
+                        observed.append((kind, 0))
+                        continue
+                    page = h.data_page_header_v2
+                    observed.append((kind, page.encoding))
+                    self.assertEqual(page.encoding, expected)
+                    self.assertEqual(page.statistics, None if indexed else col.statistics)
+                    self.assertEqual((page.num_rows, page.num_values), (group.num_rows, col.num_values))
+                    r = page.repetition_levels_byte_length
+                    d = page.definition_levels_byte_length
+                    self.assertEqual(bool(r), i == 8)
+                    levels = level_stream(body[r:r+d], 3 if i == 8 else 1, page.num_values)
+                    if i == 8:
+                        reps = level_stream(body[:r], 2, page.num_values)
+                        items = range(first, first + group.num_rows)
+                        self.assertEqual(list(reps), [x for j in items for x in ([0], [0], [0, 1], [0, 2, 1])[j%4]])
+                        self.assertEqual(list(levels), [x for j in items for x in ([0], [1], [2, 3], [5, 4, 5])[j%4]])
+                    self.assertEqual(page.num_nulls, page.num_values - levels.count(5 if i == 8 else 1))
+                    self.assertEqual(page.is_compressed, h.compressed_page_size < h.uncompressed_page_size)
+                    compressed += int(page.is_compressed)
+                    if expected == 10:
+                        payload = body[r+d:]
+                        if page.is_compressed:
+                            payload = pa.Codec("snappy").decompress(
+                                payload, h.uncompressed_page_size-r-d, asbytes=True)
+                        fmt = "<f" if i == 4 else "<d"
+                        values = fixture()[i].slice(first, group.num_rows).drop_null().to_pylist()
+                        self.assertEqual(decode_vectors(payload, fmt, len(values)),
+                                         b"".join(struct.pack(fmt, v) for v in values))
+                    if indexed:
+                        offsets = exact(spec.OffsetIndex, region(data, chunk, "offset_index"))
+                        location, = offsets.page_locations
+                        self.assertEqual((location.first_row_index, location.offset, location.compressed_page_size),
+                                         (0, col.data_page_offset, size))
+                    else:
+                        self.assertIsNone(chunk.offset_index_offset)
+                        self.assertIsNone(chunk.column_index_offset)
+                check_page_encodings(col, observed)
+                self.assertEqual((col.total_compressed_size, col.total_uncompressed_size), (pos-start, uncompressed))
+                raw += uncompressed
+            self.assertEqual((group.total_byte_size, group.total_compressed_size), (raw, pos-group.file_offset))
+            first += group.num_rows
+        self.assertEqual(compressed > 0, codec != 0)
+
+    def test_physical_v2_encodings(self):
+        table = fixture()
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst, back = [Path(tmp)/name for name in ("input", "file", "back")]
+            pq.write_table(table, src, row_group_size=143, use_deprecated_int96_timestamps=True)
+            for enc in ENCODINGS:
+                for codec, tag in (("none", 0), ("snappy", 1)):
+                    for indexed in (False, True):
+                        with self.subTest(enc=enc, codec=codec, indexed=indexed):
+                            run(PQR, "physical-indexed" if indexed else "physical-v2", src, dst, enc, codec)
+                            self.check_pages(src, dst, enc, tag, indexed)
+                            run(PQR, "physical", dst, back)
+                            self.assertTrue(pq.read_table(back).equals(table))
+                            if enc != "alp":
+                                self.assertTrue(pq.read_table(dst, page_checksum_verification=True).equals(table))
+
+    def test_physical_v2_codecs(self):
+        table = fixture()
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst, back = [Path(tmp)/name for name in ("input", "file", "back")]
+            pq.write_table(table, src, use_deprecated_int96_timestamps=True)
+            for codec, tag in (("gzip", 2), ("lzo", 3), ("brotli", 4), ("legacy-lz4", 5), ("zstd", 6), ("lz4", 7)):
+                with self.subTest(codec=codec):
+                    run(PQR, "physical-indexed", src, dst, "dict", codec)
+                    self.check_pages(src, dst, "dict", tag, True)
+                    run(PQR, "physical", dst, back)
+                    self.assertTrue(pq.read_table(back).equals(table))
+                    if codec not in ("lzo", "legacy-lz4"):
+                        self.assertTrue(pq.read_table(dst, page_checksum_verification=True).equals(table))

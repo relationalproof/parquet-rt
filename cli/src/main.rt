@@ -311,6 +311,22 @@ fn compression(command: &str) -> Option<parquet::Compression> {
     }
 }
 
+fn physical_options(enc: &str, compression_name: &str, crc: bool) -> Outcome<parquet::PhysicalV2> {
+    use parquet::{Encoding, Compression, PhysicalV2};
+    let encoding = match enc {
+        "plain" => Encoding::Plain,
+        "dict" => Encoding::Dictionary,
+        "delta" => Encoding::Delta,
+        "length" => Encoding::DeltaLength,
+        "split" => Encoding::ByteStreamSplit,
+        "alp" => Encoding::Alp,
+        _ => return Err("unknown physical encoding"),
+    };
+    let codec = if compression_name == "none" { Compression::Uncompressed }
+                else { compression(compression_name).ok_or("unknown physical codec")? };
+    Ok(PhysicalV2 { encoding, codec, crc })
+}
+
 fn run() -> Outcome<()> {
     let args: Vec<String> = std::env::args().collect();
     if (args.len() == 6 && (args[1] == "crypto-footer" || args[1] == "decrypt" || args[1] == "encrypt-split" || args[1] == "encrypt-signed"))
@@ -491,6 +507,12 @@ fn run() -> Outcome<()> {
             out.extend_from_slice(group.path.as_bytes());
         }
         return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write summary groups");
+    }
+    if args.len() == 6 && matches!(command, "physical-indexed" | "physical-v2") {
+        let options = physical_options(&args[4], &args[5], true)?;
+        let file = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
+        let out = parquet::rewrite_v2_as(&file, options, command == "physical-indexed")?;
+        return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write physical V2 file");
     }
     if (args.len() == 4 && (matches!(command, "headers" | "details" | "page-index" | "metadata" | "inspect" | "rewrite" | "with-bloom")
         || command.starts_with("physical"))) || (codec.is_some() && matches!(args.len(), 4 | 6)) {
