@@ -61,3 +61,28 @@ class FloatBench(unittest.TestCase):
             self.assertEqual(losses, 1)
             self.assertIn("127/128", text)
             self.assertIn("2.000×", text)
+
+    def test_float_archive(self):
+        root = Path(__file__).resolve().parents[1]
+        path = root/"results/floats.csv"
+        text, losses = floats.report(path, "ea9bbd1446c31b7dece3dc37fcaf2ce058395cdf")
+        self.assertEqual((root/"reports/floats.md").read_text(), text)
+        self.assertEqual(losses, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            changed = Path(tmp)/"timings"
+            rows = list(csv.reader(path.read_text().splitlines()))
+            self.assertEqual(len(rows), 1 + 128*2*bench.ROUNDS)
+            for field, value in (("type", "DOUBLE"), ("input", "periodic"), ("command", "fp-reuse-read"),
+                                 ("rows", "1"), ("file_bytes", "12"), ("compressed", "1"),
+                                 ("sample_0_ns", "0"), ("cpu", "2")):
+                row = rows[1].copy()
+                row[rows[0].index(field)] = value
+                with changed.open("w", newline="") as f:
+                    csv.writer(f).writerows([rows[0], row, *rows[2:]])
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    floats.load(changed)
+            for invalid in (rows[:-1], rows + [rows[1]]):
+                with changed.open("w", newline="") as f:
+                    csv.writer(f).writerows(invalid)
+                with self.assertRaises(ValueError):
+                    floats.load(changed)
