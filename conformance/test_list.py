@@ -38,7 +38,7 @@ def layout(data, rows, group, page, enc, codec, v2=False):
     if ([(s.name, s.repetition_type) for s in meta.schema[1:]] != [("c0", 1), ("list", 2), ("element", 1)]
             or meta.schema[1].logicalType.LIST is None or meta.schema[-1].type != spec.Type.INT64):
         raise ValueError("unexpected LIST schema")
-    pos = 4
+    pos, compressed = 4, 0
     for i, rg in enumerate(meta.row_groups):
         part = rows[i*group:(i+1)*group]
         chunk, = rg.columns
@@ -71,16 +71,24 @@ def layout(data, rows, group, page, enc, codec, v2=False):
             if v2:
                 batch = part[j:j+page]
                 present = sum(v is not None for r in batch if r for v in r)
+                levels_size = p.repetition_levels_byte_length + p.definition_levels_byte_length
+                # The optional field defaults to true in parquet.thrift.
+                packed = p.is_compressed is not False
                 if (p.num_rows != len(batch) or p.num_nulls != count-present
                         or min(p.repetition_levels_byte_length, p.definition_levels_byte_length) <= 0
-                        or p.repetition_levels_byte_length+p.definition_levels_byte_length > h.compressed_page_size
-                        or (codec == "none" and p.is_compressed)
-                        or (not p.is_compressed and h.compressed_page_size != h.uncompressed_page_size)):
+                        or levels_size > min(h.compressed_page_size, h.uncompressed_page_size)
+                        or (codec == "none" and packed)
+                        or (not packed and h.compressed_page_size != h.uncompressed_page_size)):
                     raise ValueError("unexpected V2 LIST counts or compression")
-                if enc == "delta" and codec == "none" and present:
-                    start_values = pos + n + p.repetition_levels_byte_length + p.definition_levels_byte_length
-                    if data[start_values:start_values+3] != b"\x80\x02\x04":
-                        raise ValueError("expected 256 deltas per block in four miniblocks")
+                values = data[pos+n+levels_size:pos+n+h.compressed_page_size]
+                raw_size = h.uncompressed_page_size - levels_size
+                if packed:
+                    values = pa.Codec(codec).decompress(values, raw_size, asbytes=True)
+                    compressed += 1
+                if len(values) != raw_size or (enc in ("plain", "split") and raw_size != 8*present):
+                    raise ValueError("unexpected V2 LIST value length")
+                if enc == "delta" and present and values[:3] != b"\x80\x02\x04":
+                    raise ValueError("expected 256 deltas per block in four miniblocks")
             elif (p.definition_level_encoding, p.repetition_level_encoding) != (3, 3):
                 raise ValueError("unexpected LIST level encoding")
             pos += n + h.compressed_page_size
@@ -91,6 +99,7 @@ def layout(data, rows, group, page, enc, codec, v2=False):
             raise ValueError("unexpected LIST chunk size")
     if pos != len(data)-8-int.from_bytes(data[-8:-4], "little"):
         raise ValueError("unexpected trailing LIST bytes")
+    return compressed
 
 
 class Lists(unittest.TestCase):
@@ -463,6 +472,44 @@ class Lists(unittest.TestCase):
             run(PQR, cmd, self.src, self.dst, "1", "4", "4", "plain", "none")
             with self.assertRaisesRegex(ValueError, "unexpected LIST page"):
                 layout(self.dst.read_bytes(), rows, 4, 4, "plain", "none", v2=True)
+
+    def test_list_v2_snappy_flags(self):
+        # Same column, one compressible page and one page with only eight
+        # bytes. A V2 writer may decide independently for each data page.
+        rows = [[7]*8192, [None], [], [-42]]
+        self.src.write_bytes(transport(rows))
+        args = 4, 2, "plain", "snappy"
+        run(PQR, "list-v2-nocrc-write", self.src, self.dst, "1", *map(str, args))
+        data = self.dst.read_bytes()
+        self.assertEqual(layout(data, rows, *args, v2=True), 1)
+        h, n = parse(spec.PageHeader, data[4:])
+        self.assertTrue(h.data_page_header_v2.is_compressed)
+        # Remove field 7. Thrift's default must still decompress values,
+        # and the following page explicitly disables compression.
+        h.data_page_header_v2.is_compressed = None
+        header = pack(h)
+        self.assertEqual(len(header), n-1)
+        meta = footer(data)
+        rg = meta.row_groups[0]
+        col = rg.columns[0].meta_data
+        col.total_compressed_size -= 1
+        col.total_uncompressed_size -= 1
+        rg.total_byte_size -= 1
+        altered = replace_footer(data[:4]+header+data[4+n:], meta)
+        self.assertEqual(layout(altered, rows, *args, v2=True), 1)
+        self.dst.write_bytes(altered)
+        self.assertEqual(pq.read_table(self.dst).column(0).to_pylist(), rows)
+        for reader in (PQR, RS):
+            run(reader, "list-read", self.dst, self.out, "1")
+            self.assertEqual(self.out.read_bytes(), self.src.read_bytes())
+        h.data_page_header_v2.is_compressed = False
+        self.dst.write_bytes(data[:4]+pack(h)+data[4+n:])
+        with self.assertRaisesRegex(ValueError, "counts or compression"):
+            layout(self.dst.read_bytes(), rows, *args, v2=True)
+        self.out.unlink()
+        bad = subprocess.run([PQR, "list-read", self.dst, self.out, "1"], capture_output=True, timeout=5)
+        self.assertEqual(bad.returncode, 1)
+        self.assertFalse(self.out.exists())
 
     def test_list_delta_widths(self):
         # One page per width. The first 256 differences span [0, 2**bits-1]
