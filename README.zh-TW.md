@@ -142,6 +142,10 @@ cmp input.raw decoded.raw
 
 [LIST 編碼與壓縮比較](reports/list-codecs.md) 重測 PLAIN 並加入字典編碼，兩者都測無壓縮和 Snappy。三輪都在 96 組比較中領先。將讀寫各 48 組的合併中位數比值再取中位數，讀取為 1.70 倍，寫入為 3.24 倍。最長清單的兩種未壓縮檔案都比 arrow-rs 大。測試在共用主機上固定單一 CPU，個別時間會隨負載波動。每個 row group 使用一個 V1 資料頁，未量測 V2、Delta 和 ByteStreamSplit。
 
+[V2 LIST 比較](reports/list-v2.md) 涵蓋 PLAIN、字典、ByteStreamSplit、兩種 Delta 輸入、三種長度分布，以及四組緩衝區和配置器設定。在負載偏高的共用主機上，三輪各 120 組比較都領先 arrow-rs 低階 API。讀寫各 60 組的合併中位數比值再取中位數，讀取為 1.90 倍，寫入為 3.92 倍。雙方每個 row group 都只寫一個未壓縮資料頁，並關閉 CRC。預設的 `write_v2` 仍寫入 CRC。V2 Snappy 只驗證互通性。
+
+15 個 V2 檔案都比 arrow-rs 的對應檔案小。與[第一輪 V2 基準](https://github.com/relationalproof/parquet-rt/blob/1269cac5a423188bff1cf0ed57b2ece481a048b1/reports/list-v2.md)相比，重複層級混用 RLE 與位元打包後，最長清單（1–127 個元素）的五個檔案各縮小 14,603 位元組，其他十個檔案大小不變。
+
 ## 測試與計時方式
 
 [bench.py](bench.py) 用固定種子產生資料，包含 i64 兩端、0、±1 和隨機位元。每組資料經過三個 writer 與三個 reader 的九種配對，逐位元組比較解碼結果。[arrow-rs 程式](arrow/src/main.rs) 另外檢查欄名、型別、必填層級、row group 和每個 data page 的實際筆數、編碼、壓縮及統計資訊設定。`--check-only` 跑四組邊界案例，完整 benchmark 再跑五組效能案例。
