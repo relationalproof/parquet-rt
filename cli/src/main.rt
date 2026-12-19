@@ -135,7 +135,7 @@ impl parquet::crypto::Provider for Pipe {
     fn apply(&mut self, op: parquet::crypto::Operation, key: &[u8], aad: &[u8], input: &[u8], expected: usize) -> Outcome<Vec<u8>> {
         use std::io::{Read, Write};
         use parquet::crypto::Operation;
-        let code = match op { Operation::OpenGcm => 1, Operation::VerifyFooter => 2 };
+        let code = match op { Operation::OpenGcm => 1, Operation::VerifyFooter => 2, Operation::OpenCtr => 3 };
         let mut tx = std::io::stdout();
         let mut rx = std::io::stdin();
         let err = "crypto provider failed";
@@ -157,7 +157,7 @@ impl parquet::crypto::Provider for Pipe {
 
 fn run() -> Outcome<()> {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() == 6 && args[1] == "crypto-footer" {
+    if args.len() == 6 && (args[1] == "crypto-footer" || args[1] == "decrypt") {
         use parquet::crypto::{Algorithm, decrypt_footer};
         let mode = match args[4].as_str() {
             "gcm" => Algorithm::Gcm,
@@ -165,7 +165,11 @@ fn run() -> Outcome<()> {
             _ => return Err("unknown algorithm"),
         };
         let input = fs::read(args[2].as_str()).map_err(|_| "cannot read encrypted file")?;
-        let output = decrypt_footer(&input, mode, args[5].as_bytes(), &mut Pipe)?.bytes;
+        let output = if args[1] == "decrypt" {
+            parquet::encode_physical(&parquet::crypto::decode_encrypted(&input, mode, args[5].as_bytes(), &mut Pipe)?)?
+        } else {
+            decrypt_footer(&input, mode, args[5].as_bytes(), &mut Pipe)?.bytes
+        };
         return fs::write(args[3].as_str(), &output[..]).map_err(|_| "cannot write output");
     }
     if args.len() >= 5 && args[1] == "bloom" {

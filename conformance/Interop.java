@@ -1,4 +1,6 @@
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import org.apache.parquet.crypto.FileDecryptionProperties;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -14,22 +16,77 @@ import org.apache.parquet.schema.MessageTypeParser;
 
 // Exchange the same two column-major i64 vectors as the Rattle benchmark CLI.
 public final class Interop {
+    // Apache parquet-testing/data/README.md public fixture keys.
+    static FileDecryptionProperties fixtureKeys(Path path) {
+        boolean wide = path.getParent().endsWith("aes256");
+        var keys = FileDecryptionProperties.builder().withKeyRetriever(id -> {
+            String name = new String(id, StandardCharsets.US_ASCII);
+            String key;
+            if (name.equals("kf")) {
+                key = wide ? "01234567890123456789012345678901" : "0123456789012345";
+            } else if (wide && name.matches("kc[1-8]")) {
+                key = "1234567890123456789012345678901" + (name.charAt(2) - '0' + 1);
+            } else if (!wide && (name.equals("kc1") || name.equals("kc2"))) {
+                key = name.equals("kc1") ? "1234567890123450" : "1234567890123451";
+            } else {
+                throw new IllegalArgumentException("unknown fixture key");
+            }
+            return key.getBytes(StandardCharsets.US_ASCII);
+        });
+        if (path.getFileName().toString().contains("_aad")) {
+            keys.withAADPrefix("tester".getBytes(StandardCharsets.US_ASCII));
+        }
+        return keys.build();
+    }
+
+    // Compare repeated groups recursively and preserve all binary and floating-point bits.
+    static boolean same(Group x, Group y) {
+        if (!x.getType().equals(y.getType())) return false;
+        for (int f = 0; f < x.getType().getFieldCount(); f++) {
+            int count = x.getFieldRepetitionCount(f);
+            if (count != y.getFieldRepetitionCount(f)) return false;
+            var type = x.getType().getType(f);
+            for (int i = 0; i < count; i++) {
+                if (!type.isPrimitive()) {
+                    if (!same(x.getGroup(f, i), y.getGroup(f, i))) return false;
+                    continue;
+                }
+                boolean equal = switch (type.asPrimitiveType().getPrimitiveTypeName()) {
+                    case BOOLEAN -> x.getBoolean(f, i) == y.getBoolean(f, i);
+                    case INT32 -> x.getInteger(f, i) == y.getInteger(f, i);
+                    case INT64 -> x.getLong(f, i) == y.getLong(f, i);
+                    case FLOAT -> Float.floatToRawIntBits(x.getFloat(f, i)) == Float.floatToRawIntBits(y.getFloat(f, i));
+                    case DOUBLE -> Double.doubleToRawLongBits(x.getDouble(f, i)) == Double.doubleToRawLongBits(y.getDouble(f, i));
+                    case INT96 -> x.getInt96(f, i).equals(y.getInt96(f, i));
+                    case BINARY, FIXED_LEN_BYTE_ARRAY -> x.getBinary(f, i).equals(y.getBinary(f, i));
+                };
+                if (!equal) return false;
+            }
+        }
+        return true;
+    }
+
     public static void main(String[] args) throws Exception {
         var conf = new Configuration();
         conf.set("fs.file.impl", "org.apache.hadoop.fs.RawLocalFileSystem");
-        if (args[0].equals("compare")) {
-            var a = new org.apache.hadoop.fs.Path(Path.of(args[1]).toUri());
-            var b = new org.apache.hadoop.fs.Path(Path.of(args[2]).toUri());
-            try (var original = ParquetReader.builder(new GroupReadSupport(), a).withConf(conf).build();
-                 var rewritten = ParquetReader.builder(new GroupReadSupport(), b).withConf(conf).build()) {
-                for (int row = 0; ; row++) {
-                    Group x = original.read(), y = rewritten.read();
-                    if (x == null && y == null) return;
-                    if (x == null || y == null || !x.toString().equals(y.toString())) {
-                        throw new AssertionError("group differs at row " + row + ": " + x + " vs " + y);
+        if (args[0].equals("compare") || args[0].equals("crypto")) {
+            for (int pair = 1; pair < args.length; pair += 2) {
+                var a = new org.apache.hadoop.fs.Path(Path.of(args[pair]).toUri());
+                var b = new org.apache.hadoop.fs.Path(Path.of(args[pair+1]).toUri());
+                var reader = ParquetReader.builder(new GroupReadSupport(), a).withConf(conf);
+                if (args[0].equals("crypto")) reader.withDecryption(fixtureKeys(Path.of(args[pair])));
+                try (var original = reader.build();
+                     var rewritten = ParquetReader.builder(new GroupReadSupport(), b).withConf(conf).build()) {
+                    for (int row = 0; ; row++) {
+                        Group x = original.read(), y = rewritten.read();
+                        if (x == null && y == null) break;
+                        if (x == null || y == null || !same(x, y)) {
+                            throw new AssertionError("group differs at row " + row + ": " + x + " vs " + y);
+                        }
                     }
                 }
             }
+            return;
         }
         var folder = Path.of(args[1]);
         byte[] raw = Files.readAllBytes(folder.resolve("input.raw"));

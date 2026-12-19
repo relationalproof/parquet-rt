@@ -11,6 +11,7 @@ pub enum Algorithm {
 pub enum Operation {
     OpenGcm,
     VerifyFooter,
+    OpenCtr,
 }
 
 /// The provider must authenticate before returning any plaintext. OpenGcm
@@ -104,4 +105,248 @@ pub fn decrypt_footer(file: &[u8], mode: Algorithm, prefix: &[u8], provider: &mu
     };
     if r.pos != r.data.len() { return Err("trailing crypto footer data"); }
     Ok(Footer { bytes, aad, key, start })
+}
+
+fn ordinal(n: usize) -> Outcome<[u8; 2]> {
+    Ok(i16::try_from(n).map_err(|_| "encryption ordinal overflow")?.to_le_bytes())
+}
+
+fn aad(base: &[u8], module: u8, group: usize, column: usize, page: usize) -> Outcome<Vec<u8>> {
+    let mut result = base.to_vec();
+    result.push(module);
+    result.extend_from_slice(&ordinal(group)?);
+    result.extend_from_slice(&ordinal(column)?);
+    if module == 2 || module == 4 {
+        result.extend_from_slice(&ordinal(page)?);
+    }
+    Ok(result)
+}
+
+fn open_module(r: &mut Reader, provider: &mut impl Provider, key: &[u8], auth: &[u8], ctr: bool) -> Outcome<Vec<u8>> {
+    let bytes = frame(r)?;
+    let overhead = if ctr { 12 } else { 28 };
+    if bytes.len() < overhead { return Err("short encrypted module"); }
+    let n = bytes.len() - overhead;
+    let op = if ctr { Operation::OpenCtr } else { Operation::OpenGcm };
+    let plain = provider.apply(op, key, auth, bytes, n)?;
+    if plain.len() != n { return Err("wrong module length"); }
+    Ok(plain)
+}
+
+fn column(r: &mut Reader, footer: &Footer, provider: &mut impl Provider, path: &[String],
+          group: usize, col: usize) -> Outcome<(Vec<u8>, Option<Vec<u8>>)> {
+    let mut plain = None;
+    let mut key = None;
+    let mut encrypted = None;
+    let mut separate = false;
+    if r.field(0)? != (2, 6) { return Err("external or invalid column chunk"); }
+    r.number()?;
+    let mut prev = 2;
+    loop {
+        let (id, ty) = r.field(prev)?;
+        match (id, ty) {
+            (0, _) => break,
+            (3, 12) => {
+                let start = r.pos;
+                r.end(0, 0)?;
+                plain = Some(r.data[start..r.pos].to_vec());
+            }
+            (8, 12) => {
+                match r.field(0)? {
+                    (1, 12) => {
+                        r.end(0, 0)?;
+                        if r.field(1)?.0 != 0 { return Err("multiple column keys"); }
+                        key = Some(footer.key.clone());
+                    }
+                    (2, 12) => {
+                        separate = true;
+                        r.required(0, 1, 9)?;
+                        if r.list(8)? != path.len() { return Err("wrong encrypted column path"); }
+                        for name in path {
+                            if r.binary()? != name.as_bytes() { return Err("wrong encrypted column name"); }
+                        }
+                        key = Some(match r.field(1)? {
+                            (0, _) => Vec::new(),
+                            (2, 8) => {
+                                let kid = r.binary()?.to_vec();
+                                r.end(2, 0)?;
+                                kid
+                            }
+                            _ => return Err("bad column key metadata"),
+                        });
+                        if r.field(2)?.0 != 0 { return Err("multiple column keys"); }
+                    }
+                    _ => return Err("unknown column key type"),
+                }
+            }
+            (9, 8) => encrypted = Some(r.binary()?),
+            (3, _) | (8, _) | (9, _) => return Err("bad column metadata"),
+            _ => r.skip(ty, 0)?,
+        }
+        prev = id;
+    }
+    if separate != encrypted.is_some() { return Err("inconsistent encrypted metadata"); }
+    if let Some(bytes) = encrypted {
+        let mut source = Reader::new(bytes);
+        let auth = aad(&footer.aad, 1, group, col, 0)?;
+        plain = Some(open_module(&mut source, provider, key.as_ref().ok_or("missing column key")?, &auth, false)?);
+        if source.pos != bytes.len() { return Err("trailing encrypted metadata"); }
+    }
+    Ok((plain.ok_or("missing column metadata")?, key))
+}
+
+use crate::write::{int, structs, varint};
+
+// parquet-mr can encrypt an entire zero-padded Thrift buffer. Only the
+// serialized prefix through STOP belongs in the normalized plain stream.
+fn padded(r: &Reader) -> bool {
+    r.data[r.pos..].iter().all(|&b| b == 0)
+}
+
+fn checksum(data: &[u8]) -> usize {
+    let crc = crate::crc::checksum(data);
+    ((crc << 1) ^ ((crc as i32 >> 31) as u32)) as usize
+}
+
+fn rewrite_header(out: &mut Vec<u8>, h: &mut Reader, typ: usize, size: usize,
+                  original: &[u8], transformed: &[u8]) -> Outcome<()> {
+    if transformed.len() > 0x7fffffff { return Err("encrypted page too large"); }
+    int(out, 0x15, typ);
+    int(out, 0x15, size);
+    int(out, 0x15, transformed.len());
+    let rest = h.pos;
+    if h.field(3)? == (4, 5) {
+        if h.varint()? != checksum(original) { return Err("page checksum mismatch"); }
+        out.push(0x15);
+        varint(out, checksum(transformed));
+        let start = h.pos;
+        h.end(4, 0)?;
+        out.extend_from_slice(&h.data[start..h.pos]);
+    } else {
+        h.pos = rest;
+        h.end(3, 0)?;
+        out.extend_from_slice(&h.data[rest..h.pos]);
+    }
+    Ok(())
+}
+
+fn pages(input: &[u8], out: &mut Vec<u8>, base: &[u8], key: &[u8], provider: &mut impl Provider,
+         mode: Algorithm, group: usize, col: usize, dict: usize) -> Outcome<(usize, usize)> {
+    let mut src = Reader::new(input);
+    let start = out.len();
+    let mut dictionary = 0;
+    let mut unpacked = 0;
+    let mut page = 0;
+    while src.pos < input.len() {
+        let is_dict = src.pos == 0 && dict != 0;
+        let kind = if is_dict { 3 } else { 2 };
+        let auth = aad(base, kind + 2, group, col, page)?;
+        let header = open_module(&mut src, provider, key, &auth, false)?;
+        let mut h = Reader::new(&header);
+        let typ = h.integer(0, 1, 5)?;
+        if (is_dict && typ != 2) || (!is_dict && typ != 0 && typ != 3) {
+            return Err("wrong encrypted page type");
+        }
+        let size = h.integer(1, 2, 5)?;
+        let stored = h.integer(2, 3, 5)?;
+        let mut body = Reader::new(src.take(stored)?);
+        let auth = aad(base, kind, group, col, page)?;
+        let data = open_module(&mut body, provider, key, &auth, matches!(mode, Algorithm::GcmCtr))?;
+        if body.pos != stored { return Err("trailing encrypted page"); }
+        let offset = out.len();
+        rewrite_header(out, &mut h, typ, size, body.data, &data)?;
+        if !padded(&h) { return Err("trailing page header"); }
+        unpacked += size + (out.len() - offset);
+        out.extend_from_slice(&data);
+        if is_dict {
+            if src.pos != dict { return Err("wrong dictionary boundary"); }
+            dictionary = out.len() - start;
+        } else {
+            page += 1;
+        }
+    }
+    Ok((unpacked, dictionary))
+}
+
+fn chunks(file: &[u8], footer: &Footer, mode: Algorithm, provider: &mut impl Provider) -> Outcome<Vec<u8>> {
+    let mut r = Reader::new(&footer.bytes);
+    if !crate::bounds::known_version(r.integer(0, 1, 5)?) { return Err("unsupported file version"); }
+    let leaves = crate::physical::schema(&mut r)?;
+    let rows = r.integer(2, 3, 6)?;
+    let mut meta = r.data[..r.pos].to_vec();
+    r.required(3, 4, 9)?;
+    let groups = r.list(12)?;
+    structs(&mut meta, groups);
+    let mut out = b"PAR1".to_vec();
+    let mut next = 4;
+    let mut remaining = rows;
+    for group in 0..groups {
+        r.required(0, 1, 9)?;
+        if r.list(12)? != leaves.len() { return Err("wrong encrypted column count"); }
+        structs(&mut meta, leaves.len());
+        let mut total = 0usize;
+        for (col, leaf) in leaves.iter().enumerate() {
+            let (bytes, key) = column(&mut r, footer, provider, &leaf.path, group, col)?;
+            let mut c = Reader::new(&bytes);
+            c.integer(0, 1, 5)?;
+            c.integer(1, 5, 6)?;
+            let fields = c.pos;
+            let raw = c.integer(5, 6, 6)?;
+            let stored = c.integer(6, 7, 6)?;
+            let data = c.integer(7, 9, 6)?;
+            let mut dict = 0;
+            let mut prev = 9;
+            loop {
+                let (id, ty) = c.field(prev)?;
+                if id == 0 { break; }
+                if id == 11 && ty == 6 { dict = c.number()?; } else { c.skip(ty, 0)?; }
+                prev = id;
+            }
+            if !padded(&c) { return Err("trailing column metadata"); }
+            let start = if dict == 0 { data } else { dict };
+            if start < next || data < start || data - start > stored || !crate::bounds::contains(footer.start, start, stored) {
+                return Err("invalid encrypted chunk bounds");
+            }
+            next = start + stored;
+            let input = &file[start..next];
+            let offset = out.len();
+            let (unpacked, dictionary) = if let Some(kid) = key {
+                pages(input, &mut out, &footer.aad, &kid, provider, mode, group, col, data - start)?
+            } else {
+                out.extend_from_slice(input);
+                (raw, data - start)
+            };
+            int(&mut meta, 0x26, 0);
+            meta.push(0x1c);
+            meta.extend_from_slice(&bytes[..fields]);
+            int(&mut meta, 0x16, unpacked);
+            int(&mut meta, 0x16, out.len() - offset);
+            int(&mut meta, 0x26, offset + dictionary);
+            if dictionary > 0 { int(&mut meta, 0x26, offset); }
+            meta.extend_from_slice(&[0, 0]);
+            total = total.checked_add(unpacked).ok_or("group length overflow")?;
+        }
+        r.integer(1, 2, 6)?;
+        let n = r.integer(2, 3, 6)?;
+        if n > remaining { return Err("too many group rows"); }
+        remaining -= n;
+        r.end(3, 0)?;
+        int(&mut meta, 0x16, total);
+        int(&mut meta, 0x16, n);
+        meta.push(0);
+    }
+    r.end(4, 0)?;
+    if !padded(&r) || remaining != 0 { return Err("incomplete crypto footer"); }
+    meta.push(0);
+    out.extend_from_slice(&meta);
+    out.extend_from_slice(&u32::try_from(meta.len()).map_err(|_| "footer too large")?.to_le_bytes());
+    out.extend_from_slice(b"PAR1");
+    Ok(out)
+}
+
+/// Read encrypted physical values. GcmCtr authenticates metadata and headers
+/// only. Plaintext columns in mixed files are also unauthenticated.
+pub fn decode_encrypted(file: &[u8], mode: Algorithm, prefix: &[u8], provider: &mut impl Provider) -> Outcome<crate::PhysicalTable> {
+    let footer = decrypt_footer(file, mode, prefix, provider)?;
+    crate::decode_physical(&chunks(file, &footer, mode, provider)?)
 }

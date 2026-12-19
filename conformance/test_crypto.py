@@ -7,6 +7,8 @@ import threading
 import unittest
 
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from conformance.test_matrix import java
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from conformance.test_pages import CORPUS, PQR
@@ -31,6 +33,9 @@ def apply(op, key, aad, data):
         if not hmac.compare_digest(tag, data[-16:]):
             raise InvalidTag
         return b""
+    if op == 3:
+        ctx = Cipher(algorithms.AES(key), modes.CTR(data[:12] + b"\0\0\0\1")).decryptor()
+        return ctx.update(data[12:]) + ctx.finalize()
     raise AssertionError(op)
 
 
@@ -95,3 +100,35 @@ class Crypto(unittest.TestCase):
                                                  (keys(src), "ctr" if mode == "gcm" else "gcm", prefix)):
                         with self.assertRaises(ValueError):
                             crypto("crypto-footer", src, dst, ring, algorithm, aad)
+
+    def test_decrypt_columns(self):
+        pairs = []
+        with tempfile.TemporaryDirectory() as folder:
+            for i, src in enumerate(FILES):
+                dst = Path(folder) / f"{i}.parquet"
+                with self.subTest(file=src.relative_to(DATA)):
+                    crypto("decrypt", src, dst, keys(src), *settings(src))
+                    pairs.extend([src, dst])
+            if pairs:
+                java("crypto", *pairs)
+
+    def test_reject_corrupt_modules(self):
+        with tempfile.TemporaryDirectory() as folder:
+            dst = Path(folder) / "out"
+            bad = Path(folder) / "damaged"
+            src = DATA / "uniform_encryption.parquet.encrypted"
+            original = src.read_bytes()
+            first_body = 8 + int.from_bytes(original[4:8], "little")
+            for offset in (8, first_body + 4):
+                data = bytearray(original)
+                data[offset] ^= 1
+                bad.write_bytes(data)
+                with self.assertRaisesRegex(ValueError, "rejected module"):
+                    crypto("decrypt", bad, dst, keys(src))
+            for end in (0, 11, len(original) - 1):
+                bad.write_bytes(original[:end])
+                with self.assertRaises(ValueError):
+                    crypto("decrypt", bad, dst, keys(src))
+            src = DATA / "encrypt_columns_plaintext_footer.parquet.encrypted"
+            with self.assertRaisesRegex(ValueError, "rejected module"):
+                crypto("decrypt", src, dst, {b"kf": keys(src)[b"kf"]})
