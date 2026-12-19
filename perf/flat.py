@@ -35,13 +35,23 @@ LIST_LENGTHS = {"1–3 items": 2, "1–15 items": 8, "1–127 items": 64}
 LISTS = {name: (True, "plain", "none") for name in LIST_LENGTHS}
 
 
+LIST_CODECS = {
+    f"{length} / {label}": (True, enc, codec)
+    for length in LIST_LENGTHS
+    for label, enc, codec in (("PLAIN", "plain", "none"), ("PLAIN Snappy", "plain", "snappy"),
+                              ("dict", "dict", "none"), ("dict Snappy", "dict", "snappy"))
+}
+
+
 def cases_for(batch, lists):
+    if lists == "codecs":
+        return LIST_CODECS
     return LISTS if lists else BATCHES if batch else CASES
 
 
 def dimensions(name):
-    if name in LISTS:
-        rows = ROWS // LIST_LENGTHS[name]
+    if name in LISTS or name in LIST_CODECS:
+        rows = ROWS // LIST_LENGTHS[name.partition(" / ")[0]]
         return 1, rows, rows // 4, rows // 4
     if name in BATCHES:
         width = int(name.split()[0])
@@ -58,6 +68,12 @@ HEADER = ["case", "optional", "encoding", "codec", "rows", "group_rows", "page_r
 
 
 def fixture(name):
+    if name in LIST_CODECS:
+        # Keep list boundaries and nulls byte-identical across all policies.
+        source = fixture(name.partition(" / ")[0])
+        if LIST_CODECS[name][1] == "plain":
+            return source
+        return [[None if v is None else v % 64 - 32 for v in row] if row else row for row in source]
     if name in LISTS:
         rng = random.Random(75)
         length = LIST_LENGTHS[name]
@@ -200,6 +216,14 @@ def report(path, revision, batch=False, lists=False):
             "Each range describes nonempty lists. The inputs also include null and empty lists",
             "and 20% null probability per element. Row counts are 131,072, 32,768 and 4,096.",
         ]
+        if lists == "codecs":
+            title, archive = "PLAIN and dictionary LIST of", "list-codecs.csv"
+            shape = "Four row groups per file and one V1 data page per group"
+            representation.extend([
+                "PLAIN values span signed INT64. Dictionary cases map the same values to 64 keys.",
+                "List lengths, null positions and row group boundaries are identical across encodings.",
+                "Snappy covers both level streams and the value stream in each data page.",
+            ])
     lines = [
         f"# {title} INT64 versus typed arrow-rs", "",
         f"[Driver](https://github.com/relationalproof/parquet-rt/tree/{revision}) · "
@@ -259,6 +283,8 @@ if __name__ == "__main__":
     parser.add_argument("--strict", action="store_true")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--lists", action="store_true", help="measure nullable lists of nullable integers")
+    modes.add_argument("--list-codecs", dest="lists", action="store_const", const="codecs",
+                       help="measure PLAIN and dictionary lists with and without Snappy")
     modes.add_argument("--batch", action="store_true", help="measure 2 to 128 optional columns")
     args = parser.parse_args()
     if args.measure:

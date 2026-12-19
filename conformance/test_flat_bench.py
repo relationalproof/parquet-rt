@@ -95,3 +95,19 @@ class FlatBench(unittest.TestCase):
                     csv.writer(f).writerows([rows[0], row, *rows[2:]])
                 with self.assertRaises(ValueError):
                     flat.load(changed, lists=True)
+
+    def test_list_codec_inputs(self):
+        self.assertEqual(len(flat.LIST_CODECS), 12)
+        for label in flat.LIST_LENGTHS:
+            names = [f"{label} / {kind}" for kind in ("PLAIN", "PLAIN Snappy", "dict", "dict Snappy")]
+            for name in names:
+                self.assertEqual(flat.dimensions(name), flat.dimensions(label))
+        # Verify level equality across all four encodings on one full input.
+        label = next(reversed(flat.LIST_LENGTHS))
+        plain = flat.fixture(f"{label} / PLAIN")
+        self.assertEqual(plain, flat.fixture(f"{label} / PLAIN Snappy"))
+        encoded = flat.fixture(f"{label} / dict")
+        self.assertEqual(encoded, flat.fixture(f"{label} / dict Snappy"))
+        expected = [[None if v is None else (v & 63) - 32 for v in r] if r else r for r in plain]
+        self.assertEqual(expected, encoded)
+        self.assertEqual({v for r in encoded if r for v in r if v is not None}, set(range(-32, 32)))

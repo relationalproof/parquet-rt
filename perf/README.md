@@ -196,3 +196,23 @@ recorded a short-list read loss in one round. The [current run](../reports/lists
 uses direct repetition unpacking and counts row starts during validation.
 Both reports link to the corresponding driver and raw samples. CPU frequency
 and other activity on the host can change between runs.
+
+## LIST encoding and compression comparison
+
+```sh
+python3 -m perf.flat --list-codecs --cpu 6 --strict --measure .cache/list-codecs.csv "$(git rev-parse HEAD)"
+```
+
+The generator reuses the three LIST distributions above. For each length
+range, it writes PLAIN and RLE_DICTIONARY with and without Snappy. It maps
+present values to `(value mod 64) − 32` for the dictionary cases, preserving
+the levels. Each column chunk contains one V1 data page. Dictionary chunks
+also contain a PLAIN dictionary page. The layout check validates the key
+count, page encodings, offsets, sizes, codec and row group boundaries for
+both writers before timing. An unexpected fallback fails the run.
+
+The 96 comparisons use the same four allocation policies and timing
+boundaries as the original LIST run. PLAIN with Snappy may write diverse
+values as one literal after compressing the levels. Compare output bytes
+alongside the timings. This experiment excludes V2, checksums, DELTA and
+BYTE_STREAM_SPLIT.
