@@ -1,0 +1,106 @@
+//! The conventional _metadata file. Paths are relative labels only. No I/O.
+use crate::{Outcome, wire, write::{int, structs, varint}};
+
+pub struct SummaryGroup<'a> {
+    pub path: &'a str,
+    pub rows: usize,
+}
+
+fn relative(path: &str) -> Outcome<()> {
+    if path.contains('\\') || path.contains('\0') || path.contains(':')
+        || path.split('/').any(|part| matches!(part, "" | "." | "..")) {
+        return Err("expected relative summary path");
+    }
+    Ok(())
+}
+
+/// Read one relative file path per row group, without following references.
+/// Offsets, values and statistics in referenced files are not verified.
+pub fn summary_groups(file: &[u8]) -> Outcome<Vec<SummaryGroup<'_>>> {
+    let (data, mut r) = wire::footer(file)?;
+    if data.len() != 4 { return Err("expected metadata-only file"); }
+    let schema = crate::physical::schema(&mut r)?;
+    let mut left = r.integer(2, 3, 6)?;
+    r.required(3, 4, 9)?;
+    let mut groups = Vec::new();
+    for _ in 0..r.list(12)? {
+        r.required(0, 1, 9)?;
+        if r.list(12)? != schema.len() { return Err("wrong summary column count"); }
+        let mut path = "";
+        for _ in &schema {
+            r.required(0, 1, 8)?;
+            let name = std::str::from_utf8(r.binary()?).map_err(|_| "invalid summary path")?;
+            relative(name)?;
+            if !path.is_empty() && path != name { return Err("mixed summary paths"); }
+            path = name;
+            r.integer(1, 2, 6)?;
+            r.end(2, 0)?;
+        }
+        r.integer(1, 2, 6)?;
+        let rows = r.integer(2, 3, 6)?;
+        if rows > left { return Err("inconsistent summary rows"); }
+        left -= rows;
+        groups.push(SummaryGroup { path, rows });
+        r.end(3, 0)?;
+    }
+    crate::metadata::orders(&mut r, schema.len())?;
+    if left != 0 || r.pos != r.data.len() { return Err("incomplete summary"); }
+    Ok(groups)
+}
+
+/// Combine trusted PAR1 files with byte-identical schema and matching column
+/// orders. Preserve row-group metadata and offsets relative to each source.
+/// Omit file-level properties, which may differ across files.
+pub fn summarize_files(files: &[(&str, &[u8])]) -> Outcome<Vec<u8>> {
+    let mut schema = None;
+    let mut orders = Vec::new();
+    let mut rows = 0usize;
+    let mut groups = 0usize;
+    let mut body = Vec::new();
+    for &(path, file) in files {
+        relative(path)?;
+        let info = crate::metadata(file)?;
+        let (_, mut r) = wire::footer(file)?;
+        let start = r.pos;
+        r.required(1, 2, 9)?;
+        r.skip(9, 0)?;
+        let raw = &r.data[start..r.pos];
+        if let Some(previous) = schema {
+            if previous != raw || orders != info.orders { return Err("incompatible summary schema"); }
+        } else {
+            schema = Some(raw);
+            orders = info.orders;
+        }
+        let n = r.integer(2, 3, 6)?;
+        if n > i64::MAX as usize - rows { return Err("summary row count overflow"); }
+        rows += n;
+        r.required(3, 4, 9)?;
+        let count = r.list(12)?;
+        if count > 0x7fffffff - groups { return Err("too many summary groups"); }
+        groups += count;
+        for _ in 0..count {
+            r.required(0, 1, 9)?;
+            let columns = r.list(12)?;
+            structs(&mut body, columns);
+            for _ in 0..columns {
+                body.push(0x18);
+                varint(&mut body, path.len());
+                body.extend_from_slice(path.as_bytes());
+                int(&mut body, 0x16, r.integer(0, 2, 6)?);
+                let start = r.pos;
+                r.end(2, 0)?;
+                body.extend_from_slice(&r.data[start..r.pos]);
+            }
+            let start = r.pos;
+            r.end(1, 0)?;
+            body.extend_from_slice(&r.data[start..r.pos]);
+        }
+    }
+    let mut footer = Vec::new();
+    int(&mut footer, 0x15, 1);
+    footer.extend_from_slice(schema.ok_or("empty file list")?);
+    int(&mut footer, 0x16, rows);
+    structs(&mut footer, groups);
+    footer.extend_from_slice(&body);
+    crate::physical::finish(b"PAR1".to_vec(), footer, &orders, false)
+}

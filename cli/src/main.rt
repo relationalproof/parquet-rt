@@ -397,6 +397,25 @@ fn run() -> Outcome<()> {
         "lz4" => Some(parquet::Compression::Lz4Raw),
         _ => None,
     };
+    if command == "summarize" && args.len() >= 5 && args.len() % 2 == 1 {
+        let mut files = Vec::new();
+        for pair in args[3..].chunks(2) {
+            files.push((pair[0].as_str(), fs::read(pair[1].as_str()).map_err(|_| "cannot read file")?));
+        }
+        let parts: Vec<_> = files.iter().map(|(name, data)| (*name, data.as_slice())).collect();
+        let bytes = parquet::summarize_files(&parts)?;
+        return fs::write(args[2].as_str(), &bytes[..]).map_err(|_| "cannot write summary");
+    }
+    if command == "summary-groups" && args.len() == 4 {
+        let file = fs::read(args[2].as_str()).map_err(|_| "cannot read summary")?;
+        let mut out = Vec::new();
+        for group in parquet::summary_groups(&file)? {
+            put(&mut out, group.rows);
+            put(&mut out, group.path.len());
+            out.extend_from_slice(group.path.as_bytes());
+        }
+        return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write summary groups");
+    }
     if (args.len() == 4 && (matches!(command, "headers" | "details" | "page-index" | "metadata" | "inspect" | "rewrite" | "with-bloom")
         || command.starts_with("physical"))) || (codec.is_some() && matches!(args.len(), 4 | 6)) {
         let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;

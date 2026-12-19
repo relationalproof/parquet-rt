@@ -607,7 +607,7 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
     Ok(())
 }
 
-fn finish(mut out: Vec<u8>, mut footer: Vec<u8>, orders: &[usize], properties: bool) -> Outcome<Vec<u8>> {
+pub(crate) fn finish(mut out: Vec<u8>, mut footer: Vec<u8>, orders: &[usize], properties: bool) -> Outcome<Vec<u8>> {
     use crate::write::structs;
     // Only the three known empty union arms can be reconstituted from
     // their tags. Omit the optional list if a future arm carries data.
