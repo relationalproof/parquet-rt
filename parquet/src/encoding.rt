@@ -121,7 +121,7 @@ pub fn hybrid(bytes: &[u8], n: usize, count: usize, bits: usize) -> Outcome<Vec<
     Ok(out)
 }
 
-pub(crate) fn hybrid_into<T: Copy>(bytes: &[u8], n: usize, count: usize, bits: usize,
+fn hybrid_into<T: Copy>(bytes: &[u8], n: usize, count: usize, bits: usize,
                         out: &mut Vec<T>, map: impl Fn(usize) -> T) -> Outcome<()> {
     let mut r = Reader::new(bytes);
     let mut left = n;

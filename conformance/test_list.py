@@ -9,7 +9,7 @@ import unittest
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from conformance.idl import footer, parse, spec
+from conformance.idl import footer, pack, parse, replace_footer, spec
 from conformance.test_matrix import PQR, RS, run
 
 
@@ -109,3 +109,38 @@ class Lists(unittest.TestCase):
         data[4+n+5] |= 2
         self.dst.write_bytes(data)
         reject()
+
+    def test_list_page_continuation(self):
+        self.src.write_bytes(transport([[3], [4]]))
+        run(PQR, "list-write", self.src, self.dst, "1", "2", "1", "plain", "none")
+        data = bytearray(self.dst.read_bytes())
+        meta = footer(data)
+        h, n = parse(spec.PageHeader, data[4:])
+        page = 4 + n + h.compressed_page_size
+        _, n = parse(spec.PageHeader, data[page:])
+        # Turn row 2 into the second item in row 1, across V1 page boundaries.
+        data[page+n+5] = 1
+        meta.num_rows = meta.row_groups[0].num_rows = 1
+        self.dst.write_bytes(replace_footer(data, meta))
+        run(PQR, "list-read", self.dst, self.out, "1")
+        self.assertEqual(self.out.read_bytes(), transport([[3, 4]]))
+        # Corrupt the second two-bit stream only, preserving the page length.
+        for run_header, bits in [(0, 3), (2, 4), (5, 3), (4, 3)]:
+            data[page+n+10:page+n+12] = bytes([run_header, bits])
+            self.dst.write_bytes(replace_footer(data, meta))
+            bad = subprocess.run([PQR, "list-read", self.dst, self.out, "1"], capture_output=True)
+            self.assertEqual(bad.returncode, 1)
+
+    def test_list_v2_counts(self):
+        table = pa.table({"c": pa.array([[3, None], [], None], pa.list_(pa.int64()))})
+        pq.write_table(table, self.dst, use_dictionary=False, data_page_version="2.0")
+        data = self.dst.read_bytes()
+        for field in ("num_rows", "num_nulls"):
+            h, n = parse(spec.PageHeader, data[4:])
+            setattr(h.data_page_header_v2, field, 2)
+            header = pack(h)
+            self.assertEqual(len(header), n)
+            self.dst.write_bytes(data[:4] + header + data[4+n:])
+            bad = subprocess.run([PQR, "list-read", self.dst, self.out, "1"], capture_output=True)
+            self.assertEqual(bad.returncode, 1)
+            self.assertIn(b"wrong LIST V2 counts", bad.stderr)
