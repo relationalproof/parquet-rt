@@ -299,9 +299,12 @@ fn diverse_words(n: usize, load: impl Fn(usize) -> u64) -> bool {
     if n < 256 { return false; }
     let mut seen = [0u8; 256];
     let mut repeats = 0;
+    let baseline = load(0);
+    let mut varying = 0u64;
     for block in 0..32 {
         let first = block * (n / 32);
         for v in [load(first), load(first+1)] {
+            varying |= v ^ baseline;
             for word in [v as u32, (v >> 32) as u32] {
                 let index = (word.wrapping_mul(2654435761) >> 24) as usize;
                 repeats += seen[index] as usize;
@@ -310,7 +313,9 @@ fn diverse_words(n: usize, load: impl Fn(usize) -> u64) -> bool {
         }
         if repeats >= 48 { return false; }
     }
-    true
+    // A stride can sample distinct words even on periodic FLOAT data.
+    // A constant byte lane is reason to try the full match finder.
+    varying.to_le_bytes().iter().all(|&byte| byte != 0)
 }
 
 impl FlatI64 {

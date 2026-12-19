@@ -1260,3 +1260,14 @@ fn physical_v2_optional_bit_groups() {
         assert_eq!(actual.columns()[0].values, expected.columns()[0].values);
     }
 }
+
+#[test]
+fn snappy_constant_byte_lanes() {
+    // Sampling can miss whole-word repetitions at a non-aligned stride.
+    let mut bytes = Vec::new();
+    for i in 0..6547 {
+        let v = ((i % 256) as f32 - 128.0) * 0.5;
+        bytes.extend_from_slice(&v.to_le_bytes());
+    }
+    assert!(!flat::skip_snappy(&bytes));
+}
