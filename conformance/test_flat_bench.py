@@ -255,3 +255,25 @@ class FlatBench(unittest.TestCase):
                 for reader in (PQR, RS):
                     run(reader, "flat-read", dst, back, "1")
                     self.assertEqual(back.read_bytes(), src.read_bytes())
+
+    def test_published_flat_fallback(self):
+        root = Path(__file__).resolve().parents[1]
+        revision = "039ce8b5e52c7c3cf836eeb421f29009f5deb914"
+        path = root / "results/flat-fallback.csv"
+        expected, losses = flat.report(path, revision, fallback=True)
+        self.assertEqual((root/"reports/flat-fallback.md").read_text(), expected)
+        self.assertEqual(losses, 32)
+        with self.assertRaises(ValueError):
+            flat.load(path)
+        with tempfile.TemporaryDirectory() as d:
+            rows = list(csv.reader(path.read_text().splitlines()))
+            self.assertEqual(len(rows), 1 + 64 * 2 * bench.ROUNDS)
+            changed = Path(d) / "raw.csv"
+            for field, value in [("encoding", "plain"), ("group_rows", "65536"),
+                                 ("page_rows", "16384"), ("optional", "1")]:
+                row = rows[1].copy()
+                row[rows[0].index(field)] = value
+                with changed.open("w", newline="") as f:
+                    csv.writer(f).writerows([rows[0], row, *rows[2:]])
+                with self.assertRaises(ValueError):
+                    flat.load(changed, fallback=True)
