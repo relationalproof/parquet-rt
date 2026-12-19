@@ -11,7 +11,7 @@ import zlib
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from conformance.idl import check_page_encodings, footer, pack, parse, replace_footer, spec
+from conformance.idl import check_page_encodings, footer, level_stream, pack, parse, replace_footer, spec
 from conformance.test_matrix import PQR, RS, run
 
 
@@ -28,45 +28,6 @@ def transport(rows):
                 if v is not None:
                     values.append(v)
     return struct.pack("<Q", len(reps)) + reps.tobytes() + defs.tobytes() + values.tobytes()
-
-
-def level_stream(data, bits, count):
-    """Inspect one hybrid LIST stream without using either benchmark reader."""
-    out = bytearray()
-    pos = 0
-    mask = (1 << bits)-1
-    while len(out) < count:
-        header = 0
-        for shift in range(0, 35, 7):
-            if pos >= len(data):
-                raise ValueError("truncated level header")
-            byte = data[pos]
-            pos += 1
-            header |= (byte & 127) << shift
-            if byte < 128:
-                break
-        else:
-            raise ValueError("oversized level header")
-        run = header >> 1
-        left = count - len(out)
-        if not run or pos >= len(data):
-            raise ValueError("empty or truncated level run")
-        if header & 1:
-            end = pos + run*bits
-            if run > (left+7)//8 or end > len(data):
-                raise ValueError("invalid packed levels")
-            for byte in data[pos:end]:
-                for shift in range(0, 8, bits):
-                    out.append((byte >> shift) & mask)
-            pos = end
-        else:
-            if run > left or data[pos] > mask:
-                raise ValueError("invalid repeated level")
-            out.extend(data[pos:pos+1]*run)
-            pos += 1
-    if pos != len(data):
-        raise ValueError("trailing levels")
-    return out[:count]
 
 
 def layout(data, rows, group, page, enc, codec, v2=False, *, prefix=None):

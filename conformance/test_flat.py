@@ -5,11 +5,12 @@ import struct
 import subprocess
 import tempfile
 import unittest
+import zlib
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from conformance.idl import check_page_encodings, footer, parse, replace_footer, spec
+from conformance.idl import check_page_encodings, footer, level_stream, parse, replace_footer, spec
 from conformance.test_matrix import PQR, RS, run
 
 
@@ -27,9 +28,42 @@ def batch_transport(columns, optional):
     return b"".join(chunks)
 
 
-def layout(data, rows, optional, group, page, encoding, codec, *, prefix=None):
-    """Check the actual V1 wire layout before timing either implementation."""
+def check_crc(header, body, crc):
+    if (header.crc is not None) != crc or (crc and header.crc & 0xffffffff != zlib.crc32(body)):
+        raise ValueError("wrong flat page CRC")
+
+
+def check_v2(h, body, batch, optional, codec):
+    p = h.data_page_header_v2
+    nulls = batch.count(None)
+    levels = p.definition_levels_byte_length
+    if (p.num_rows != len(batch) or p.num_nulls != nulls or p.repetition_levels_byte_length != 0
+            or levels < 0 or levels > min(len(body), h.uncompressed_page_size)
+            or bool(levels) != optional or p.statistics is not None):
+        raise ValueError("wrong flat V2 counts or levels")
+    if optional and level_stream(body[:levels], 1, len(batch)) != bytes(v is not None for v in batch):
+        raise ValueError("wrong flat V2 definitions")
+    raw_size = h.uncompressed_page_size - levels
+    values = body[levels:]
+    compressed = p.is_compressed is not False
+    if compressed:
+        if codec != "snappy":
+            raise ValueError("unexpected flat V2 compression")
+        values = pa.Codec(codec).decompress(values, raw_size, asbytes=True)
+    present = len(batch)-nulls
+    if len(values) != raw_size or (p.encoding in (0, 9) and raw_size != 8*present):
+        raise ValueError("wrong flat V2 value length")
+    if p.encoding == 5 and present and values[:3] != b"\x80\x02\x04":
+        raise ValueError("unexpected INT64 delta block size")
+    return int(compressed)
+
+
+def layout(data, rows, optional, group, page, encoding, codec, *, prefix=None, v2_columns=None, crc=False):
+    """Check page headers, sizes and optional V2 levels before timing either implementation."""
     meta = footer(data)
+    v2 = v2_columns is not None
+    compressed = 0
+    code = {"dict": 8, "plain": 0, "delta": 5, "split": 9}[encoding]
     flags = [optional] if isinstance(optional, (bool, int)) else optional
     if (meta.num_rows, len(meta.schema), len(meta.row_groups)) != (rows, len(flags)+1, (rows+group-1)//group):
         raise ValueError("unexpected flat table dimensions")
@@ -60,12 +94,13 @@ def layout(data, rows, optional, group, page, encoding, codec, *, prefix=None):
                 raise ValueError("unexpected dictionary fallback")
             if encoded:
                 h, n = parse(spec.PageHeader, data[pos:pos+256])
-                if (h.type != 2 or h.crc is not None or h.dictionary_page_header.encoding != 0
+                if (h.type != 2 or h.dictionary_page_header.encoding != 0
                         or col.dictionary_page_offset != pos):
                     raise ValueError("unexpected dictionary header")
                 if keys is not None and (h.dictionary_page_header.num_values != keys
                                          or h.uncompressed_page_size != 8*keys):
                     raise ValueError("unexpected dictionary size")
+                check_crc(h, data[pos+n:pos+n+h.compressed_page_size], crc)
                 observed.append((h.type, h.dictionary_page_header.encoding))
                 pos += n + h.compressed_page_size
                 raw += n + h.uncompressed_page_size
@@ -73,12 +108,17 @@ def layout(data, rows, optional, group, page, encoding, codec, *, prefix=None):
                 raise ValueError("wrong data offset")
             for first in range(0, count, page):
                 h, n = parse(spec.PageHeader, data[pos:pos+256])
-                if h.type != 0 or h.crc is not None:
-                    raise ValueError("expected data page V1 without checksum")
-                header = h.data_page_header
-                observed.append((h.type, header.encoding))
-                if (header.num_values, header.encoding) != (min(page, count-first), 8 if first < encoded*page else 0):
+                header = h.data_page_header_v2 if v2 else h.data_page_header
+                take = min(page, count-first)
+                expected = 0 if encoding == "dict" and first >= encoded*page else code
+                if header is None or (h.type, header.num_values, header.encoding) != (3 if v2 else 0, take, expected):
                     raise ValueError("unexpected page rows or encoding")
+                body = data[pos+n:pos+n+h.compressed_page_size]
+                check_crc(h, body, crc)
+                if v2:
+                    at = g*group + first
+                    compressed += check_v2(h, body, v2_columns[i][at:at+take], flags[i], codec)
+                observed.append((h.type, header.encoding))
                 pos += n + h.compressed_page_size
                 raw += n + h.uncompressed_page_size
             check_page_encodings(col, observed)
@@ -89,6 +129,7 @@ def layout(data, rows, optional, group, page, encoding, codec, *, prefix=None):
             raise ValueError("unexpected row group size")
     if pos != len(data)-8-int.from_bytes(data[-8:-4], "little"):
         raise ValueError("unexpected auxiliary data")
+    return compressed
 
 
 class Flat(unittest.TestCase):
@@ -288,3 +329,27 @@ class Flat(unittest.TestCase):
                         for reader in (PQR, RS):
                             run(reader, "flat-reuse-batch-read", file, back, "2")
                             self.assertEqual(raw.read_bytes(), back.read_bytes())
+
+    def test_flat_v2_interop(self):
+        flags = [False, True, True]
+        columns = [
+            [i % 43 - 19 for i in range(527)],
+            [None if i % 3 == 0 else (i % 65) for i in range(527)],
+            [None if i < 63 else -(i % 7) for i in range(527)],
+        ]
+        columns[0][0:2] = [-2**63, 2**63-1]
+        with tempfile.TemporaryDirectory() as d:
+            raw, file, back = [Path(d)/name for name in ("input", "file", "back")]
+            raw.write_bytes(batch_transport(columns, flags))
+            for enc in ("plain", "dict", "split", "delta"):
+                for codec in ("none", "snappy"):
+                    for writer, crc in [(PQR, True), (PQR, False), (RS, False)]:
+                        with self.subTest(encoding=enc, codec=codec, writer=writer, crc=crc):
+                            cmd = "flat-reuse-batch-v2-" + ("write" if crc else "nocrc-write")
+                            run(writer, cmd, raw, file, "2", "257", "63", enc, codec)
+                            layout(file.read_bytes(), 527, flags, 257, 63, enc, codec, v2_columns=columns, crc=crc)
+                            table = pq.read_table(file, page_checksum_verification=True)
+                            self.assertEqual(table.to_pydict(), {f"c{i}": c for i, c in enumerate(columns)})
+                            for reader in (PQR, RS):
+                                run(reader, "flat-reuse-batch-read", file, back, "2")
+                                self.assertEqual(back.read_bytes(), raw.read_bytes())
