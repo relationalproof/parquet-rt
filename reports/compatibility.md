@@ -16,8 +16,8 @@ These cells reflect this fixture only.
 ## Apache corpus
 
 [Pinned corpus](https://github.com/apache/parquet-testing/tree/dd09f3582a7aa86ad6cc6d8445972c845b7b9698). Scanned 261 .parquet and .parquet.encrypted files.
-197 distinct files have passing value checks across the two APIs.
-The integer API scans every file. The physical API rewrites 192 selected files for independent value checks.
+201 distinct files have passing value checks across the two APIs.
+The integer API scans every file. The physical API rewrites 196 selected files for independent value checks.
 The 137 shredded Variant cases check stored fields and values, without reconstructing Variant objects.
 Both APIs have explicit corrupt-page CRC rejection checks.
 All other rejections are observations, including unsupported features and malformed fixtures.
@@ -63,7 +63,7 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/binary_truncated_min_max.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/bson.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/byte_array_decimal.parquet` | rejected — expected flat INT32 or INT64 | values checked |
-| `data/byte_stream_split.zstd.parquet` | rejected — expected flat INT32 or INT64 | — |
+| `data/byte_stream_split.zstd.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/byte_stream_split_extended.gzip.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/column_chunk_key_value_metadata.parquet` | values checked | — |
 | `data/concatenated_gzip_members.parquet` | rejected — unsupported logical or nested type | values checked |
@@ -78,7 +78,7 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/delta_byte_array.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/delta_encoding_optional_column.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/delta_encoding_required_column.parquet` | rejected — expected flat INT32 or INT64 | values checked |
-| `data/delta_length_byte_array.parquet` | rejected — expected flat INT32 or INT64 | — |
+| `data/delta_length_byte_array.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/dict-page-offset-zero.parquet` | values checked | values checked |
 | `data/empty_data_pages_v1.parquet` | values checked | — |
 | `data/empty_data_pages_v2.parquet` | values checked | — |
@@ -130,7 +130,7 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/nation.dict-malformed.parquet` | rejected — expected flat INT32 or INT64 | — |
 | `data/nested_lists.snappy.parquet` | rejected — nested schema | values checked |
 | `data/nested_maps.snappy.parquet` | rejected — nested schema | values checked |
-| `data/nested_structs.rust.parquet` | rejected — nested schema | — |
+| `data/nested_structs.rust.parquet` | rejected — nested schema | values checked |
 | `data/non_hadoop_lz4_compressed.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/nonnullable.impala.parquet` | rejected — nested schema | values checked |
 | `data/null_list.parquet` | rejected — nested schema | values checked |
@@ -138,7 +138,7 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/nulls.snappy.parquet` | rejected — nested schema | values checked |
 | `data/old_list_structure.parquet` | rejected — nested schema | values checked |
 | `data/overflow_i16_page_cnt.parquet` | rejected — expected flat INT32 or INT64 | values checked |
-| `data/page_v2_empty_compressed.parquet` | rejected — unsupported compression | — |
+| `data/page_v2_empty_compressed.parquet` | values checked | values checked |
 | `data/plain-dict-uncompressed-checksum.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/repeated_no_annotation.parquet` | rejected — nested schema | — |
 | `data/repeated_primitive_no_list.parquet` | rejected — nested schema | values checked |

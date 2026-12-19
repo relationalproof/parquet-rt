@@ -1,0 +1,376 @@
+//! Dictionary-free Zstandard frames (RFC 8878). All intermediate tables
+//! have format-defined limits. The Parquet page bounds the final output.
+use crate::{Outcome, compact::Reader};
+
+fn byte(r: &mut Reader) -> Outcome<usize> { Ok(r.take(1)?[0] as usize) }
+
+fn little(r: &mut Reader, n: usize) -> Outcome<usize> {
+    let mut word = [0; 8];
+    word[..n].copy_from_slice(r.take(n)?);
+    Ok(usize::from_le_bytes(word))
+}
+
+fn log(n: usize) -> usize { (usize::BITS - n.leading_zeros() - 1) as usize }
+
+fn bits(bytes: &[u8], pos: usize, n: usize) -> usize {
+    let mut v = 0;
+    for i in 0..n {
+        let bit = pos + i;
+        v |= (((bytes[bit / 8] >> (bit % 8)) & 1) as usize) << i;
+    }
+    v
+}
+
+struct Reverse<'a> {
+    bytes: &'a [u8],
+    left: usize,
+}
+
+impl<'a> Reverse<'a> {
+    fn new(bytes: &'a [u8]) -> Outcome<Self> {
+        let last = bytes.last().copied().unwrap_or(0) as usize;
+        if last == 0 { return Err("missing Zstd stop bit"); }
+        Ok(Self { bytes, left: (bytes.len() - 1) * 8 + log(last) })
+    }
+
+    fn get(&mut self, n: usize) -> Outcome<usize> {
+        if n > self.left { return Err("truncated Zstd bitstream"); }
+        self.left -= n;
+        Ok(bits(self.bytes, self.left, n))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Entry {
+    symbol: usize,
+    extra: usize,
+    base: usize,
+}
+
+#[derive(Default)]
+struct Fse {
+    precision: usize,
+    entries: Vec<Entry>,
+}
+
+fn table(precision: usize, frequencies: &[i32]) -> Outcome<Fse> {
+    let size = 1 << precision;
+    let mut symbols = vec![0; size];
+    let mut high = size;
+    let mut next = Vec::new();
+    for (s, &f) in frequencies.iter().enumerate() {
+        if f == -1 {
+            high -= 1;
+            symbols[high] = s;
+            next.push(1);
+        } else { next.push(f as usize); }
+    }
+    let mut pos = 0;
+    let step = size / 2 + size / 8 + 3;
+    for (s, &f) in frequencies.iter().enumerate() {
+        for _ in 0..f {
+            symbols[pos] = s;
+            loop {
+                pos = (pos + step) % size;
+                if pos < high { break; }
+            }
+        }
+    }
+    let mut entries = Vec::new();
+    for symbol in symbols {
+        let state = next[symbol];
+        next[symbol] += 1;
+        let extra = precision - log(state);
+        entries.push(Entry { symbol, extra, base: (state << extra) - size });
+    }
+    Ok(Fse { precision, entries })
+}
+
+fn forward(bytes: &[u8], pos: &mut usize, n: usize) -> Outcome<usize> {
+    if *pos + n > 8 * bytes.len() { return Err("truncated FSE table"); }
+    let v = bits(bytes, *pos, n);
+    *pos += n;
+    Ok(v)
+}
+
+fn distribution(r: &mut Reader, limit: usize, max_log: usize) -> Outcome<Fse> {
+    let bytes = &r.data[r.pos..];
+    let mut pos = 0;
+    let precision = forward(bytes, &mut pos, 4)? + 5;
+    if precision > max_log { return Err("invalid FSE accuracy"); }
+    let mut left = 1usize << precision;
+    let mut frequencies = Vec::new();
+    while left > 0 {
+        let n = log(left + 1);
+        let cut = (2 << n) - 2 - left;
+        let mut value = forward(bytes, &mut pos, n)?;
+        if value >= cut && forward(bytes, &mut pos, 1)? != 0 { value += (1 << n) - cut; }
+        let f = value as i32 - 1;
+        frequencies.push(f);
+        if f == 0 {
+            loop {
+                let zeros = forward(bytes, &mut pos, 2)?;
+                if frequencies.len() + zeros > limit { return Err("too many zero frequencies"); }
+                frequencies.resize(frequencies.len() + zeros, 0);
+                if zeros < 3 { break; }
+            }
+        }
+        if frequencies.len() > limit { return Err("too many FSE symbols"); }
+        left -= if f == -1 { 1 } else { f as usize };
+    }
+    r.take((pos + 7) / 8)?;
+    table(precision, &frequencies)
+}
+
+fn weights(bytes: &[u8]) -> Outcome<Vec<usize>> {
+    let mut r = Reader::new(bytes);
+    let fse = distribution(&mut r, 12, 6)?;
+    let mut input = Reverse::new(&bytes[r.pos..])?;
+    let mut a = input.get(fse.precision)?;
+    let mut b = input.get(fse.precision)?;
+    let mut out = Vec::new();
+    while out.len() < 254 {
+        let entry = fse.entries[a];
+        out.push(entry.symbol);
+        if entry.extra > input.left {
+            out.push(fse.entries[b].symbol);
+            return Ok(out);
+        }
+        a = b;
+        b = entry.base + input.get(entry.extra)?;
+    }
+    Err("too many Huffman weights")
+}
+
+#[derive(Default)]
+struct Huffman {
+    precision: usize,
+    entries: Vec<(u8, usize)>,
+}
+
+fn huffman(r: &mut Reader) -> Outcome<Huffman> {
+    let header = byte(r)?;
+    let mut w = if header < 128 {
+        weights(r.take(header)?)?
+    } else {
+        let n = header - 127;
+        let raw = r.take((n + 1) / 2)?;
+        let mut w = Vec::new();
+        for i in 0..n { w.push(((raw[i / 2] >> (4 - (i % 2) * 4)) & 15) as usize); }
+        w
+    };
+    let mut sum = 0usize;
+    for &v in &w {
+        if v > 11 { return Err("oversized Huffman weight"); }
+        if v > 0 { sum += 1 << (v - 1); }
+    }
+    if sum == 0 || sum >= 2048 { return Err("invalid Huffman weight sum"); }
+    let precision = log(sum) + 1;
+    let missing = (1 << precision) - sum;
+    if !missing.is_power_of_two() { return Err("invalid final Huffman weight"); }
+    w.push(1 + log(missing));
+    let mut entries = Vec::new();
+    for weight in 1..=precision {
+        for (symbol, &v) in w.iter().enumerate() {
+            if v == weight {
+                let len = entries.len() + (1 << (v - 1));
+                entries.resize(len, (symbol as u8, precision + 1 - v));
+            }
+        }
+    }
+    Ok(Huffman { precision, entries })
+}
+
+fn stream(bytes: &[u8], h: &Huffman, n: usize, out: &mut Vec<u8>) -> Outcome<()> {
+    let mut input = Reverse::new(bytes)?;
+    for _ in 0..n {
+        let k = input.left.min(h.precision);
+        let index = bits(bytes, input.left - k, k) << (h.precision - k);
+        let (value, used) = h.entries[index];
+        if used > input.left { return Err("short Huffman stream"); }
+        input.left -= used;
+        out.push(value);
+    }
+    if input.left != 0 { return Err("extra Huffman data"); }
+    Ok(())
+}
+
+fn literals(r: &mut Reader, h: &mut Huffman, limit: usize) -> Outcome<Vec<u8>> {
+    let tag = byte(r)?;
+    let kind = tag & 3;
+    let fmt = (tag >> 2) & 3;
+    if kind < 2 {
+        let n = if fmt & 1 == 0 { tag >> 3 } else { (tag >> 4) + (little(r, (fmt + 1) / 2)? << 4) };
+        if n > limit { return Err("oversized Zstd literals"); }
+        if kind == 0 { return Ok(r.take(n)?.to_vec()); }
+        return Ok(vec![byte(r)? as u8; n]);
+    }
+    let width = if fmt < 2 { 10 } else { 6 + fmt * 4 };
+    let header = (tag >> 4) + (little(r, (width * 2 - 4) / 8)? << 4);
+    let n = header & ((1 << width) - 1);
+    if n > limit { return Err("oversized Huffman stream"); }
+    let mut data = Reader::new(r.take(header >> width)?);
+    if kind == 2 { *h = huffman(&mut data)?; }
+    if h.entries.is_empty() { return Err("missing Huffman tree"); }
+    let mut out = Vec::with_capacity(n);
+    if fmt == 0 {
+        stream(&data.data[data.pos..], h, n, &mut out)?;
+    } else {
+        let part = (n + 3) / 4;
+        if part * 3 > n { return Err("invalid Huffman stream sizes"); }
+        let sizes = [little(&mut data, 2)?, little(&mut data, 2)?, little(&mut data, 2)?];
+        for size in sizes { stream(data.take(size)?, h, part, &mut out)?; }
+        stream(&data.data[data.pos..], h, n - part * 3, &mut out)?;
+    }
+    Ok(out)
+}
+
+// RFC 8878 section 3.1.1.3.2.2, ordered LL, OF and ML.
+const LL: [i32; 36] = [4,3,2,2,2,2,2,2,2,2,2,2,2,1,1,1,2,2,2,2,2,2,2,2,2,3,2,1,1,1,1,1,-1,-1,-1,-1];
+const OF: [i32; 29] = [1,1,1,1,1,1,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,-1,-1,-1,-1,-1];
+const ML: [i32; 53] = [1,4,3,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,-1,-1,-1,-1,-1,-1,-1];
+
+fn mode(r: &mut Reader, m: usize, fse: &mut Fse, preset: &[i32], limit: usize) -> Outcome<()> {
+    let offset = limit == 32;
+    match m {
+        0 => *fse = table(if offset { 5 } else { 6 }, preset)?,
+        1 => {
+            let symbol = byte(r)?;
+            if symbol >= limit { return Err("invalid Zstd RLE symbol"); }
+            *fse = Fse { precision: 0, entries: vec![Entry { symbol, extra: 0, base: 0 }] };
+        }
+        2 => *fse = distribution(r, limit, if offset { 8 } else { 9 })?,
+        _ if fse.entries.is_empty() => return Err("missing previous FSE table"),
+        _ => {}
+    }
+    Ok(())
+}
+
+fn length(input: &mut Reverse, code: usize, matched: bool) -> Outcome<usize> {
+    let (direct, start) = if matched { (32, 3) } else { (16, 0) };
+    if code < direct { return Ok(code + start); }
+    let widths = if matched {
+        &[1,1,1,1,2,2,3,3,4,4,5,7,8,9,10,11,12,13,14,15,16][..]
+    } else {
+        &[1,1,1,1,2,2,3,3,4,6,7,8,9,10,11,12,13,14,15,16][..]
+    };
+    let i = code - direct;
+    let mut value = direct + start;
+    for &n in &widths[..i] { value += 1 << n; }
+    Ok(value + input.get(widths[i])?)
+}
+
+struct Frame {
+    start: usize,
+    window: usize,
+    offsets: [usize; 3],
+    ll: Fse,
+    ml: Fse,
+    of: Fse,
+    h: Huffman,
+}
+
+fn distance(value: usize, empty: bool, prev: &mut [usize; 3]) -> Outcome<usize> {
+    let which = if value > 3 { 4 } else { value + empty as usize };
+    if which == 1 { return Ok(prev[0]); }
+    let offset = if value > 3 { value - 3 } else if which == 4 {
+        if prev[0] == 1 { return Err("zero repeat offset"); }
+        prev[0] - 1
+    } else { prev[which - 1] };
+    if which != 2 { prev[2] = prev[1]; }
+    prev[1] = prev[0];
+    prev[0] = offset;
+    Ok(offset)
+}
+
+fn compressed(data: &[u8], frame: &mut Frame, out: &mut Vec<u8>, end: usize) -> Outcome<()> {
+    let mut r = Reader::new(data);
+    let lit = literals(&mut r, &mut frame.h, end - out.len())?;
+    let count = match byte(&mut r)? {
+        255 => little(&mut r, 2)? + 0x7f00,
+        n if n >= 128 => ((n - 128) << 8) + byte(&mut r)?,
+        n => n,
+    };
+    let mut pos = 0;
+    if count > 0 {
+        let flags = byte(&mut r)?;
+        if flags & 3 != 0 || count > (end - out.len()) / 3 { return Err("invalid Zstd sequences"); }
+        mode(&mut r, flags >> 6, &mut frame.ll, &LL, 36)?;
+        mode(&mut r, (flags >> 4) & 3, &mut frame.of, &OF, 32)?;
+        mode(&mut r, (flags >> 2) & 3, &mut frame.ml, &ML, 53)?;
+        let mut input = Reverse::new(&data[r.pos..])?;
+        let mut l = input.get(frame.ll.precision)?;
+        let mut o = input.get(frame.of.precision)?;
+        let mut m = input.get(frame.ml.precision)?;
+        for i in 0..count {
+            let ll = frame.ll.entries[l];
+            let of = frame.of.entries[o];
+            let ml = frame.ml.entries[m];
+            let code = (1usize << of.symbol) + input.get(of.symbol)?;
+            let take = length(&mut input, ml.symbol, true)?;
+            let size = length(&mut input, ll.symbol, false)?;
+            if size > lit.len() - pos || size > end - out.len() { return Err("invalid Zstd literal length"); }
+            out.extend_from_slice(&lit[pos..pos + size]);
+            pos += size;
+            let offset = distance(code, size == 0, &mut frame.offsets)?;
+            if offset > (out.len() - frame.start).min(frame.window) { return Err("Zstd offset outside window"); }
+            crate::codec::copy(out, end, offset, take)?;
+            if i + 1 < count {
+                l = ll.base + input.get(ll.extra)?;
+                m = ml.base + input.get(ml.extra)?;
+                o = of.base + input.get(of.extra)?;
+            }
+        }
+        if input.left != 0 { return Err("trailing sequence bits"); }
+    } else if r.pos != data.len() { return Err("trailing empty sequences"); }
+    if lit.len() - pos > end - out.len() { return Err("oversized final literals"); }
+    out.extend_from_slice(&lit[pos..]);
+    Ok(())
+}
+
+pub fn decompress(bytes: &[u8], size: usize) -> Outcome<Vec<u8>> {
+    let mut r = Reader::new(bytes);
+    let mut out = Vec::new();
+    while r.pos < bytes.len() {
+        let magic = little(&mut r, 4)?;
+        if magic >> 4 == 0x184d2a5 {
+            let len = little(&mut r, 4)?;
+            r.take(len)?;
+            continue;
+        }
+        if magic != 0xfd2fb528 { return Err("invalid Zstd frame"); }
+        let flags = byte(&mut r)?;
+        if flags & 8 != 0 { return Err("reserved Zstd flag"); }
+        let single = flags & 32 != 0;
+        let window = if single { size } else {
+            let w = byte(&mut r)?;
+            let base = 1usize << (10 + (w >> 3));
+            base + (w & 7) * (base / 8)
+        };
+        if little(&mut r, [0,1,2,4][flags & 3])? != 0 { return Err("external Zstd dictionary"); }
+        let n = [single as usize, 2, 4, 8][flags >> 6];
+        let len = little(&mut r, n)? + if n == 2 { 256 } else { 0 };
+        if len > size - out.len() { return Err("oversized Zstd frame"); }
+        let limit = if n == 0 { size } else { out.len() + len };
+        let mut frame = Frame { start: out.len(), window, offsets: [1,4,8],
+            ll: Fse::default(), of: Fse::default(), ml: Fse::default(), h: Huffman::default() };
+        loop {
+            let header = little(&mut r, 3)?;
+            let size = header >> 3;
+            let max = window.min(131072);
+            if size > max { return Err("oversized Zstd block"); }
+            let end = limit.min(out.len() + max);
+            match (header >> 1) & 3 {
+                0 if size <= end - out.len() => out.extend_from_slice(r.take(size)?),
+                1 if size <= end - out.len() => out.resize(out.len() + size, byte(&mut r)? as u8),
+                2 => compressed(r.take(size)?, &mut frame, &mut out, end)?,
+                _ => return Err("invalid Zstd block"),
+            }
+            if header & 1 != 0 { break; }
+        }
+        if n != 0 && out.len() != limit { return Err("short Zstd frame"); }
+        if flags & 4 != 0 { return Err("Zstd content checksum unsupported"); }
+    }
+    if out.len() != size { return Err("incorrect Zstd output size"); }
+    Ok(out)
+}

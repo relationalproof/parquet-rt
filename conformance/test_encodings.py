@@ -87,3 +87,9 @@ class Encodings(unittest.TestCase):
     def test_gzip(self):
         self.check_stream("gzip", "PLAIN")
         self.check_stream("gzip", "DELTA_BINARY_PACKED")
+
+    def test_zstd(self):
+        path = CORPUS / "data/page_v2_empty_compressed.parquet"
+        self.assertEqual(inspect(path), expected(pq.read_table(path)))
+        self.check_stream("zstd", "PLAIN")
+        self.check_stream("zstd", "DELTA_BINARY_PACKED")

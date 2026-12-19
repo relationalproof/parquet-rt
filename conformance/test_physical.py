@@ -18,6 +18,8 @@ PHYSICAL = SHREDDED | {f"data/{name}.parquet" for name in (
     "hadoop_lz4_compressed", "hadoop_lz4_compressed_larger", "non_hadoop_lz4_compressed",
     "concatenated_gzip_members", "data_index_bloom_encoding_stats",
     "byte_stream_split_extended.gzip", "rle_boolean_encoding",
+    "delta_length_byte_array", "byte_stream_split.zstd", "nested_structs.rust",
+    "page_v2_empty_compressed",
     "alltypes_tiny_pages_plain", "binary", "binary_truncated_min_max", "bson",
     "byte_array_decimal", "datapage_v2_empty_datapage.snappy", "delta_binary_packed",
     "dict-page-offset-zero", "fixed_length_byte_array", "fixed_length_decimal",
@@ -151,3 +153,15 @@ class Physical(unittest.TestCase):
                         self.assertIn(encoding, group.column(index).encodings)
                     self.assertTrue(pq.read_table(dst).equals(table))
                     self.assertTrue(rewrite(dst, src.with_name("again")).equals(table))
+
+    def test_zstd_tables(self):
+        import random
+        rng = random.Random(123)
+        values = [rng.randbytes(128).hex() if i % 3 else "x" * 256 for i in range(3000)]
+        table = pa.table({"strings": values, "constant": [0] * len(values)})
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "in", Path(d) / "out"
+            for level in (1, 5, 12):
+                pq.write_table(table, src, use_dictionary=False, compression="zstd",
+                               compression_level=level, data_page_size=2**20)
+                self.assertTrue(rewrite(src, dst).equals(table))

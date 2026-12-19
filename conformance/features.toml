@@ -8,6 +8,7 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
             "RowGroup.sorting_columns", "SchemaElement.field_id"]
 
 [read]
+"CompressionCodec.ZSTD" = "test_zstd"
 "ColumnOrder.TYPE_ORDER" = "test_footer_details"
 "ColumnOrder.IEEE_754_TOTAL_ORDER" = "test_column_orders"
 "ColumnOrder.INT96_TIMESTAMP_ORDER" = "test_column_orders"
