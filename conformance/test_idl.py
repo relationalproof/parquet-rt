@@ -141,3 +141,20 @@ class Protocol(unittest.TestCase):
                         expected_bytes.extend(word(len(records)) + b"".join(records))
                 run(PQR, "headers", src, out)
                 self.assertEqual(out.read_bytes(), expected_bytes)
+
+    def test_dictionary_order(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, out, report = [Path(d) / name for name in ("in", "out", "headers")]
+            for typ in (pa.int32(), pa.int64(), pa.uint32()):
+                for values in ([3, None, 1, 2], [1, 256, 1], [-1, 0, 1]):
+                    if pa.types.is_unsigned_integer(typ) and min(v for v in values if v is not None) < 0:
+                        continue
+                    table = pa.table({"n": pa.array(values, typ)})
+                    pq.write_table(table, src)
+                    run(PQR, "physical-dict", src, out)
+                    page, _ = parse(spec.PageHeader, out.read_bytes()[4:])
+                    flag = None if pa.types.is_unsigned_integer(typ) else values[0] == 3
+                    self.assertIs(page.dictionary_page_header.is_sorted, flag)
+                    run(PQR, "headers", out, report)
+                    self.assertEqual(report.read_bytes()[56], 2 if flag is None else int(flag))
+                    self.assertTrue(pq.read_table(out).equals(table))

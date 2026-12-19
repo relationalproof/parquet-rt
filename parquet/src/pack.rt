@@ -172,6 +172,24 @@ pub fn dictionary(leaf: &Leaf, legacy: bool, out: &mut Vec<u8>, body: &mut Vec<u
     out.push(0x4c);
     int(out, 0x15, dict.len());
     int(out, 0x15, if legacy { 2 } else { 0 });
+    // Dictionary IDs follow byte order. This can differ from signed order,
+    // even for positive integers, since PLAIN uses little-endian bytes.
+    let label = leaf.annotations.last().ok_or("missing leaf annotation")?;
+    if matches!(leaf.typ, 1 | 2) && matches!(label.converted, None | Some(15..=18))
+        && matches!(label.logical, None | Some(crate::LogicalType::Integer { signed: true, .. })) {
+        let mut previous = i64::MIN;
+        let mut sorted = true;
+        for &bytes in &dict {
+            let value = if leaf.typ == 1 {
+                i32::from_le_bytes(bytes.try_into().map_err(|_| "invalid INT32 width")?) as i64
+            } else {
+                i64::from_le_bytes(bytes.try_into().map_err(|_| "invalid INT64 width")?)
+            };
+            if value < previous { sorted = false; break; }
+            previous = value;
+        }
+        out.push(if sorted { 0x11 } else { 0x12 });
+    }
     out.extend_from_slice(&[0, 0]);
     for value in &dict { out.extend_from_slice(value); }
     let bits = (usize::BITS - (dict.len() - 1).leading_zeros()).max(1) as usize;
