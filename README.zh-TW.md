@@ -74,7 +74,7 @@
 
 其他多頁欄塊（含二進位 DECIMAL 和採用 IEEE_754_TOTAL_ORDER 的欄位）只寫 OffsetIndex，單頁欄塊沿用上表的索引規則。
 
-`PhysicalV2::default()` 使用未壓縮 PLAIN，字典頁和資料頁都有 CRC32。原本的 `rewrite_v2` 和 `rewrite_v2_indexed` 保持省略 CRC。可選 `Plain`、`Dictionary`、`Delta`、`DeltaLength`、`ByteStreamSplit` 或 `Alp`，不適用時回退為 PLAIN，舊編碼僅供 V1。字典頁一律套用欄塊指定的壓縮格式。V2 保留未壓縮層級，資料頁只在值縮小時使用壓縮。Snappy 對固定寬度數值的 PLAIN 或分流資料取樣，固定長度二進位資料則完整搜尋。大型 PLAIN BYTE_ARRAY 頁面若前 16 KiB 壓縮效果有限，短值會嘗試複製重複的長度前綴。兩種取樣方式都可能錯過壓縮機會。
+`PhysicalV2::default()` 使用未壓縮 PLAIN，字典頁和資料頁都有 CRC32。原本的 `rewrite_v2` 和 `rewrite_v2_indexed` 保持省略 CRC。可選 `Plain`、`Dictionary`、`Delta`、`DeltaLength`、`ByteStreamSplit` 或 `Alp`，不適用時回退為 PLAIN，舊編碼僅供 V1。字典頁一律套用欄塊指定的壓縮格式。V2 保留未壓縮層級，資料頁只在值縮小時使用壓縮。Snappy 對固定寬度數值的 PLAIN 或分流資料取樣。固定長度二進位的 PLAIN 或分流資料若達 64 KiB，會在開頭、中間與結尾各試壓 8 KiB。任一處變小就完整搜尋。大型 PLAIN BYTE_ARRAY 頁面若前 16 KiB 壓縮效果有限，短值會嘗試複製重複的長度前綴。取樣可能錯過壓縮機會。
 
 執行 `bazel-bin/cli/pqrt physical-indexed input.parquet output.parquet dict snappy` 可寫出有索引的 V2，改用 `physical-v2` 則保留頁首統計。兩者指定編碼與壓縮格式時都會啟用 CRC。可再附上每頁列數上限，例如 `dict snappy 8192`。[測試](conformance/test_physical_v2.py) 涵蓋八種實體型別。ALP 另用獨立解碼器檢查，LZO 和舊式 LZ4 的值僅驗證自家讀寫。
 
