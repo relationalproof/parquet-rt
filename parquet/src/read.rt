@@ -1,4 +1,4 @@
-use crate::{Column, Outcome, compact::Reader};
+use crate::{Column, Reservation, Outcome, compact::Reader};
 
 /// Physical width in bytes and definition levels, in schema order.
 /// Required columns have an empty validity vector.
@@ -156,14 +156,22 @@ fn schema(meta: &mut Reader, cols: &mut Vec<Column>) -> Outcome<Vec<Field>> {
 
 /// Read a complete in-memory file into owned columns in schema order.
 pub fn decode(file: &[u8]) -> Outcome<Vec<Column>> {
+    decode_with_reservation(file, Reservation::Direct)
+}
+
+pub fn decode_with_reservation(file: &[u8], policy: Reservation) -> Outcome<Vec<Column>> {
     let mut cols = Vec::new();
-    decode_into(file, &mut cols)?;
+    dense(file, &mut cols, policy)?;
     Ok(cols)
 }
 
 /// Reuse column allocations by position. Discard column contents on error.
 pub fn decode_into(file: &[u8], cols: &mut Vec<Column>) -> Outcome<()> {
-    let fields = read(file, cols, None)?;
+    dense(file, cols, Reservation::Direct)
+}
+
+fn dense(file: &[u8], cols: &mut Vec<Column>, policy: Reservation) -> Outcome<()> {
+    let fields = read(file, cols, None, policy)?;
     if fields.iter().any(|field| field.valid.contains(&false)) {
         return Err("null value requires decode_table");
     }
@@ -174,7 +182,7 @@ pub fn decode_into(file: &[u8], cols: &mut Vec<Column>) -> Outcome<()> {
 /// placeholder and must be interpreted with the corresponding validity vector.
 pub fn decode_table(file: &[u8]) -> Outcome<(Vec<Column>, Vec<Field>)> {
     let mut cols = Vec::new();
-    let fields = read(file, &mut cols, None)?;
+    let fields = read(file, &mut cols, None, Reservation::Direct)?;
     Ok((cols, fields))
 }
 
@@ -183,7 +191,7 @@ pub fn decode_table(file: &[u8]) -> Outcome<(Vec<Column>, Vec<Field>)> {
 pub fn decode_batches(file: &[u8]) -> Outcome<Vec<Vec<Column>>> {
     let mut batches = Vec::new();
     let mut cols = Vec::new();
-    let fields = read(file, &mut cols, Some(&mut batches))?;
+    let fields = read(file, &mut cols, Some(&mut batches), Reservation::Direct)?;
     if fields.iter().any(|field| field.valid.contains(&false)) {
         return Err("null value requires decode_table");
     }
@@ -191,7 +199,7 @@ pub fn decode_batches(file: &[u8]) -> Outcome<Vec<Vec<Column>>> {
     Ok(batches)
 }
 
-fn read(file: &[u8], cols: &mut Vec<Column>, mut batches: Option<&mut Vec<Vec<Column>>>) -> Outcome<Vec<Field>> {
+fn read(file: &[u8], cols: &mut Vec<Column>, mut batches: Option<&mut Vec<Vec<Column>>>, policy: Reservation) -> Outcome<Vec<Field>> {
     let (data, mut meta) = wire::footer(file)?;
     let mut fields = schema(&mut meta, cols)?;
     let rows = meta.integer(2, 3, 6)?;
@@ -202,7 +210,7 @@ fn read(file: &[u8], cols: &mut Vec<Column>, mut batches: Option<&mut Vec<Vec<Co
     let reserve = rows <= (data.len() - 4) / 4 / cols.len();
     let limit = if batches.is_some() { 524288 } else { rows };
     for col in cols.iter_mut() {
-        if reserve { col.values.reserve(rows.min(limit)); }
+        if reserve { policy.reserve(&mut col.values, rows.min(limit)); }
     }
     meta.required(3, 4, 9)?;
     let mut left = rows;

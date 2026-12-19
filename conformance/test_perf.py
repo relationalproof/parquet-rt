@@ -82,3 +82,18 @@ class Acceptance(unittest.TestCase):
                         output = folder / "decoded"
                         bench.invoke(decoder, "seg-read", segmented, output, 1)
                         bench.same(raw, output)
+
+    def test_fresh_reservation(self):
+        import bench
+        from conformance.test_pages import PQR
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d, patch.dict(bench.ENGINES, rattle=(PQR, "")):
+            raw, normal, grown, decoded = [Path(d) / name for name in ("raw", "normal", "grown", "decoded")]
+            for shape in [(0, 1, 5, 2), (17, 2, 7, 3), (2097153, 1, 131072, 16384)]:
+                bench.fixture(raw, *shape[:2])
+                bench.invoke("rattle", "write", raw, normal, 1, *shape[1:])
+                bench.invoke("rattle", "grow-write", raw, grown, 1, *shape[1:])
+                bench.same(normal, grown)
+                bench.check_layout(grown, shape)
+                bench.invoke("rattle", "grow-read", grown, decoded, 1)
+                bench.same(raw, decoded)

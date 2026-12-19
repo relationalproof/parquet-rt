@@ -492,7 +492,10 @@ fn run() -> Outcome<()> {
         return fs::write(args[3].as_str(), &raw[..]).map_err(|_| "cannot write output");
     }
     let reuse = args[1].starts_with("reuse-");
-    let op = args[1].strip_prefix("reuse-").unwrap_or(args[1].as_str());
+    let op = command.strip_prefix("reuse-").or_else(|| command.strip_prefix("grow-")).unwrap_or(command);
+    let policy = if command.starts_with("grow-") {
+        parquet::Reservation::Grow
+    } else { parquet::Reservation::Direct };
     let out = if op == "write" && args.len() == 8 {
         let cols = columns(&input, number(&args[5])?)?;
         let group = number(&args[6])?;
@@ -506,7 +509,7 @@ fn run() -> Outcome<()> {
             })?;
             bytes
         } else {
-            timed(n, || parquet::encode(&cols, group, page))?
+            timed(n, || parquet::encode_with_reservation(&cols, group, page, policy))?
         }
     } else if op == "read" && args.len() == 5 {
         let cols = if reuse {
@@ -518,7 +521,7 @@ fn run() -> Outcome<()> {
             })?;
             table
         } else {
-            timed(n, || parquet::decode(&input))?
+            timed(n, || parquet::decode_with_reservation(&input, policy))?
         };
         let mut raw = Vec::with_capacity(input.len());
         for col in &cols {

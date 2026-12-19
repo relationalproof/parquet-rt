@@ -1,4 +1,4 @@
-use crate::{Column, Field, Outcome, Compression};
+use crate::{Column, Reservation, Field, Outcome, Compression};
 
 // Compact Protocol. Field headers encode (field id delta << 4) | type.
 // Counts, sizes and tags are nonnegative. CRC bits use full signed zigzag.
@@ -181,8 +181,12 @@ fn schema(out: &mut Vec<u8>, cols: &[Column], fields: Option<&[Field]>) {
 
 /// Encode a table. Both size limits count rows per column.
 pub fn encode(cols: &[Column], group_rows: usize, page_rows: usize) -> Outcome<Vec<u8>> {
+    encode_with_reservation(cols, group_rows, page_rows, Reservation::Direct)
+}
+
+pub fn encode_with_reservation(cols: &[Column], group_rows: usize, page_rows: usize, policy: Reservation) -> Outcome<Vec<u8>> {
     let mut out = Vec::new();
-    encode_into(cols, group_rows, page_rows, &mut out)?;
+    write(cols, None, group_rows, page_rows, Compression::Uncompressed, 0, &mut out, None, None, policy)?;
     Ok(out)
 }
 
@@ -192,7 +196,7 @@ pub fn encode(cols: &[Column], group_rows: usize, page_rows: usize) -> Outcome<V
 pub fn encode_with_index_pages(cols: &[Column], group_rows: usize, page_rows: usize,
                                payloads: &[Vec<u8>]) -> Outcome<Vec<u8>> {
     let mut out = Vec::new();
-    write(cols, None, group_rows, page_rows, Compression::Uncompressed, 0, &mut out, None, Some(payloads))?;
+    write(cols, None, group_rows, page_rows, Compression::Uncompressed, 0, &mut out, None, Some(payloads), Reservation::Direct)?;
     Ok(out)
 }
 
@@ -211,7 +215,7 @@ fn index_page(out: &mut Vec<u8>, payload: &[u8]) -> Outcome<()> {
 
 /// Overwrite an existing buffer. Discard the contents on error.
 pub fn encode_into(cols: &[Column], group_rows: usize, page_rows: usize, out: &mut Vec<u8>) -> Outcome<()> {
-    write(cols, None, group_rows, page_rows, Compression::Uncompressed, 0, out, None, None)
+    write(cols, None, group_rows, page_rows, Compression::Uncompressed, 0, out, None, None, Reservation::Direct)
 }
 
 /// Write checked INT32/INT64 data pages (V2) with CRC32, retaining nulls.
@@ -238,7 +242,7 @@ pub fn encode_table_with_bloom(cols: &[Column], fields: &[Field], group_rows: us
         }
     }
     let mut bytes = Vec::new();
-    write(cols, Some(fields), group_rows, page_rows, codec, bloom_bytes, &mut bytes, None, None)?;
+    write(cols, Some(fields), group_rows, page_rows, codec, bloom_bytes, &mut bytes, None, None, Reservation::Direct)?;
     Ok(bytes)
 }
 
@@ -247,14 +251,14 @@ pub fn encode_table_with_bloom(cols: &[Column], fields: &[Field], group_rows: us
 pub fn encode_segments(cols: &[Column], group_rows: usize, page_rows: usize) -> Outcome<Vec<Vec<u8>>> {
     let mut parts = Vec::new();
     let mut out = Vec::new();
-    write(cols, None, group_rows, page_rows, Compression::Uncompressed, 0, &mut out, Some(&mut parts), None)?;
+    write(cols, None, group_rows, page_rows, Compression::Uncompressed, 0, &mut out, Some(&mut parts), None, Reservation::Direct)?;
     parts.push(out);
     Ok(parts)
 }
 
 fn write(cols: &[Column], fields: Option<&[Field]>, group_rows: usize, page_rows: usize,
          codec: Compression, bloom_bytes: usize, out: &mut Vec<u8>, mut parts: Option<&mut Vec<Vec<u8>>>,
-         payloads: Option<&[Vec<u8>]>) -> Outcome<()> {
+         payloads: Option<&[Vec<u8>]>, policy: Reservation) -> Outcome<()> {
     if cols.is_empty() || group_rows == 0 || crate::plain::page_size(page_rows).is_none() {
         return Err("invalid column count or group/page size");
     }
@@ -279,7 +283,7 @@ fn write(cols: &[Column], fields: Option<&[Field]>, group_rows: usize, page_rows
     out.clear();
     let limit = if parts.is_some() { 4194304 } else { bytes };
     let initial = bytes.min(limit);
-    out.reserve(initial + initial / 128 + 4096);
+    policy.reserve(out, initial + initial / 128 + 4096);
     let mut base = 0;
     let mut payload = 0;
     out.extend_from_slice(b"PAR1");

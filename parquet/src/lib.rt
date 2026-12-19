@@ -46,8 +46,31 @@ mod xxhash;
 mod zstd;
 mod write;
 
-pub use read::{decode, decode_batches, decode_into, decode_table, Field};
-pub use write::{encode, encode_with_index_pages, encode_segments, encode_into, encode_table, encode_table_compressed, encode_table_with_bloom};
+pub use read::{decode_with_reservation, decode, decode_batches, decode_into, decode_table, Field};
+pub use write::{encode_with_reservation, encode, encode_with_index_pages, encode_segments, encode_into, encode_table, encode_table_compressed, encode_table_with_bloom};
+
+/// Allocation policy for fresh contiguous integer buffers. Grow is an
+/// experiment for throughput-sensitive workloads on x86-64 Linux. It may
+/// incur long pauses during memory compaction. No pages are guaranteed.
+#[derive(Clone, Copy)]
+pub enum Reservation {
+    Direct,
+    Grow,
+}
+
+impl Reservation {
+    fn reserve<T>(self, buffer: &mut Vec<T>, n: usize) {
+        // The pinned heap rounds this first request plus its header to
+        // 2 MiB. Linux may preserve the huge-page hint across mremap.
+        // Grow before filling the buffer, with the same final capacity request.
+        let width = std::mem::size_of::<T>();
+        if matches!(self, Self::Grow) && width > 0 && n >= (16 << 20) / width
+            && buffer.capacity() == 0 {
+            buffer.reserve(((2 << 20) - 4096) / width);
+        }
+        buffer.reserve(n);
+    }
+}
 
 pub type Outcome<T> = Result<T, &'static str>;
 
