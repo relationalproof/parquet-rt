@@ -279,18 +279,20 @@ class Flat(unittest.TestCase):
     def test_flat_invalid_batches(self):
         with tempfile.TemporaryDirectory() as d:
             src, dst = Path(d) / "input", Path(d) / "output"
-            for enc in ("plain", "dict"):
-                for level, values, error in [
-                    (2, [], b"invalid INT64 definition"), (-1, [], b"invalid INT64 definition"),
-                    (1, [], b"missing INT64 values"), (0, [5], b"surplus INT64 values"),
-                ]:
-                    src.write_bytes(struct.pack("<BQhhq", 1, 2, 1, level, 7)
-                                    + b"".join(struct.pack("<q", v) for v in values))
-                    p = subprocess.run([PQR, "flat-write", src, dst, "1", "2", "1", enc, "none"],
-                                       capture_output=True, timeout=5)
-                    self.assertEqual(p.returncode, 1)
-                    self.assertIn(error, p.stderr)
-                    self.assertFalse(dst.exists())
+            for cmd, encodings in (("flat-write", ("plain", "dict")),
+                                   ("flat-v2-write", ("plain", "dict", "delta", "split"))):
+                for enc in encodings:
+                    for level, values, error in [
+                        (2, [], b"invalid INT64 definition"), (-1, [], b"invalid INT64 definition"),
+                        (1, [], b"missing INT64 values"), (0, [5], b"surplus INT64 values"),
+                    ]:
+                        src.write_bytes(struct.pack("<BQhhq", 1, 2, 1, level, 7)
+                                        + b"".join(struct.pack("<q", v) for v in values))
+                        p = subprocess.run([PQR, cmd, src, dst, "1", "2", "1", enc, "none"],
+                                           capture_output=True, timeout=5)
+                        self.assertEqual(p.returncode, 1)
+                        self.assertIn(error, p.stderr)
+                        self.assertFalse(dst.exists())
 
     def test_flat_encoded_reads(self):
         with tempfile.TemporaryDirectory() as d:
@@ -353,6 +355,20 @@ class Flat(unittest.TestCase):
                             for reader in (PQR, RS):
                                 run(reader, "flat-reuse-batch-read", file, back, "2")
                                 self.assertEqual(back.read_bytes(), raw.read_bytes())
+
+    def test_flat_v2_definitions(self):
+        with tempfile.TemporaryDirectory() as d:
+            raw, file = Path(d)/"input", Path(d)/"file"
+            raw.write_bytes(transport([None, 2, 3, None], True))
+            run(PQR, "flat-v2-nocrc-write", raw, file, "1", "4", "4", "plain", "none")
+            data = file.read_bytes()
+            for error, values, crc in [
+                ("definitions", [2, None, None, 3], False),
+                ("counts", [None, None, None, 3], False),
+                ("CRC", [None, 2, 3, None], True),
+            ]:
+                with self.assertRaisesRegex(ValueError, error):
+                    layout(data, 4, True, 4, 4, "plain", "none", v2_columns=[values], crc=crc)
 
     def test_flat_v2_dictionary_fallback(self):
         page = 8192
