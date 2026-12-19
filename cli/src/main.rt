@@ -330,14 +330,15 @@ fn physical_options(enc: &str, compression_name: &str, crc: bool) -> Outcome<par
 // Both benchmark writers take a Parquet seed and decode it before timing.
 fn float_io(args: &[String], input: &[u8]) -> Outcome<Vec<u8>> {
     let n = number(&args[4])?;
-    let reuse = args[1].starts_with("fp-reuse-");
+    let reuse = args[1].contains("-reuse-");
+    let optional = args[1].starts_with("fp-nullable-");
     let typ = match args[5].as_str() {
         "FLOAT" => 4, "DOUBLE" => 5, _ => return Err("expected FLOAT or DOUBLE"),
     };
     let validate = |table: &parquet::PhysicalTable| {
         let cols = table.columns();
-        if cols.len() != 1 || cols[0].typ != typ || cols[0].max_def != 0 {
-            return Err("expected one required floating-point column");
+        if cols.len() != 1 || cols[0].typ != typ || cols[0].max_def != optional as usize || cols[0].max_rep != 0 {
+            return Err("wrong floating-point column shape");
         }
         Ok(())
     };
@@ -345,12 +346,16 @@ fn float_io(args: &[String], input: &[u8]) -> Outcome<Vec<u8>> {
         let table = flat_cli::output(n, reuse, |out| parquet::read_physical_into(input, out))?
             .ok_or("missing physical table")?;
         validate(&table)?;
-        Ok(table.columns()[0].values.clone())
-    } else if args[1].ends_with("-write") && args.len() == 8 {
+        let col = &table.columns()[0];
+        let mut bytes = col.definitions.clone();
+        bytes.extend_from_slice(&col.values);
+        Ok(bytes)
+    } else if args[1].ends_with("-write") && args.len() == 8 + optional as usize {
         let table = parquet::decode_physical(input)?;
         validate(&table)?;
         let options = physical_options(&args[6], &args[7], false)?;
-        flat_cli::output(n, reuse, |out| table.write_v2(out, options))
+        let page = if optional { number(&args[8])? } else { usize::MAX };
+        flat_cli::output(n, reuse, |out| table.write_v2_pages(out, options, page))
     } else { Err("invalid floating-point arguments") }
 }
 
@@ -429,7 +434,8 @@ fn run() -> Outcome<()> {
         return parquet::validate_variant_parts(&m, &v);
     }
     let command = args.get(1).map(|s| s.as_str()).unwrap_or("");
-    if matches!(command, "fp-write" | "fp-reuse-write" | "fp-read" | "fp-reuse-read") && args.len() >= 6 {
+    if matches!(command, "fp-write" | "fp-reuse-write" | "fp-read" | "fp-reuse-read" |
+                "fp-nullable-write" | "fp-nullable-reuse-write" | "fp-nullable-read" | "fp-nullable-reuse-read") && args.len() >= 6 {
         let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
         let out = float_io(&args, &data)?;
         return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write output");
