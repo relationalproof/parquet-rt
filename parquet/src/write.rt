@@ -41,10 +41,7 @@ fn page(out: &mut Vec<u8>, values: &[i64]) {
     int(out, 0x15, 3);
     out.extend_from_slice(&[0, 0]);
 
-    let start = out.len();
-    out.resize(start + values.len() * 8, 0);
-    let (words, _) = out[start..].as_chunks_mut::<8>();
-    crate::plain::put_values(words, values);
+    crate::plain::put_values(out, values);
 }
 
 // A single bit-packed run, padded to a multiple of eight levels. Required

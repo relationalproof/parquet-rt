@@ -20,8 +20,17 @@ pub fn append_values(values: &mut Vec<i64>, words: &[[u8; 8]]) {
     }
 }
 
-pub fn put_values(words: &mut [[u8; 8]], values: &[i64]) {
-    for (word, &v) in words.iter_mut().zip(values) {
-        *word = v.to_le_bytes();
+// Avoid zero-filling the entire output page before overwriting it.
+// Only append initialized words, including the final short tile.
+pub fn put_values(out: &mut Vec<u8>, values: &[i64]) {
+    let mut tile = [0u8; 1024];
+    let (blocks, tail) = values.as_chunks::<128>();
+    for chunk in blocks {
+        let (words, _) = tile.as_chunks_mut::<8>();
+        for (word, &v) in words.iter_mut().zip(chunk) {
+            *word = v.to_le_bytes();
+        }
+        out.extend_from_slice(&tile);
     }
+    for &v in tail { out.extend_from_slice(&v.to_le_bytes()); }
 }

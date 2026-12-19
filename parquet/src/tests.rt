@@ -496,3 +496,17 @@ fn brotli_validation() {
         assert!(decompress(data, 0).is_err());
     }
 }
+
+#[test]
+fn plain_tile_boundaries() {
+    let mut expected = vec![17, 23, 41];
+    let mut values = Vec::new();
+    for n in 0..=259 {
+        let mut bytes = vec![17, 23, 41];
+        crate::plain::put_values(&mut bytes, &values);
+        assert_eq!(bytes, expected);
+        let v = if n % 2 == 0 { i64::MIN + n } else { i64::MAX - n };
+        expected.extend_from_slice(&v.to_le_bytes());
+        values.push(v);
+    }
+}
