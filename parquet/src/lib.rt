@@ -13,7 +13,7 @@ mod read;
 mod write;
 
 pub use read::{decode, decode_into, decode_table, Field};
-pub use write::{encode, encode_into};
+pub use write::{encode, encode_into, encode_table};
 
 pub type Outcome<T> = Result<T, &'static str>;
 

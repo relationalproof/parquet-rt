@@ -1,7 +1,7 @@
 # Feature evidence
 
 Reference [parquet-format 2.14.0](https://github.com/apache/parquet-format/blob/04d56f291ff963e98bc37ab8100e2fc133ff583c/src/main/thrift/parquet.thrift).
-20 read and 7 write entries have passing examples
+20 read and 12 write entries have passing examples
 among 87 tracked items. Each link covers the **tested subset** only.
 A dash means no positive claim. Counts include legacy features and do not
 measure a percentage of the full standard. See [scope](../README.md).
@@ -14,7 +14,7 @@ signed legacy representation. No claim is made for all combinations.
 | Item | Reader evidence | Writer evidence |
 |---|---|---|
 | `Type.BOOLEAN` | — | — |
-| `Type.INT32` | [test_apache_int32_checksums](../conformance/test_pages.py) | — |
+| `Type.INT32` | [test_apache_int32_checksums](../conformance/test_pages.py) | [test_write_table](../conformance/test_writer.py) |
 | `Type.INT64` | [test_five_engines](../conformance/test_matrix.py) | [test_five_engines](../conformance/test_matrix.py) |
 | `Type.INT96` | — | — |
 | `Type.FLOAT` | — | — |
@@ -22,7 +22,7 @@ signed legacy representation. No claim is made for all combinations.
 | `Type.BYTE_ARRAY` | — | — |
 | `Type.FIXED_LEN_BYTE_ARRAY` | — | — |
 | `FieldRepetitionType.REQUIRED` | [test_empty_pages](../conformance/test_pages.py) | [test_five_engines](../conformance/test_matrix.py) |
-| `FieldRepetitionType.OPTIONAL` | [test_null_page](../conformance/test_pages.py) | — |
+| `FieldRepetitionType.OPTIONAL` | [test_null_page](../conformance/test_pages.py) | [test_write_table](../conformance/test_writer.py) |
 | `FieldRepetitionType.REPEATED` | — | — |
 | `LogicalType.STRING` | — | — |
 | `LogicalType.MAP` | — | — |
@@ -66,7 +66,7 @@ signed legacy representation. No claim is made for all combinations.
 | `ConvertedType.INTERVAL` | — | — |
 | `Encoding.PLAIN` | [test_five_engines](../conformance/test_matrix.py) | [test_five_engines](../conformance/test_matrix.py) |
 | `Encoding.PLAIN_DICTIONARY` | [test_legacy_dictionary](../conformance/test_encodings.py) | — |
-| `Encoding.RLE` | [test_nullable_round_trips](../conformance/test_pages.py) | — |
+| `Encoding.RLE` | [test_nullable_round_trips](../conformance/test_pages.py) | [test_write_table](../conformance/test_writer.py) |
 | `Encoding.BIT_PACKED` | — | — |
 | `Encoding.DELTA_BINARY_PACKED` | [test_delta_binary_packed](../conformance/test_encodings.py) | — |
 | `Encoding.DELTA_LENGTH_BYTE_ARRAY` | — | — |
@@ -85,7 +85,7 @@ signed legacy representation. No claim is made for all combinations.
 | `PageType.DATA_PAGE` | [test_empty_pages](../conformance/test_pages.py) | [test_five_engines](../conformance/test_matrix.py) |
 | `PageType.INDEX_PAGE` | — | — |
 | `PageType.DICTIONARY_PAGE` | [test_dictionary](../conformance/test_encodings.py) | — |
-| `PageType.DATA_PAGE_V2` | [test_empty_pages](../conformance/test_pages.py) | — |
+| `PageType.DATA_PAGE_V2` | [test_empty_pages](../conformance/test_pages.py) | [test_write_table](../conformance/test_writer.py) |
 | `ColumnOrder.TYPE_ORDER` | — | — |
 | `ColumnOrder.IEEE_754_TOTAL_ORDER` | — | — |
 | `ColumnOrder.INT96_TIMESTAMP_ORDER` | — | — |
@@ -93,7 +93,7 @@ signed legacy representation. No claim is made for all combinations.
 | `EncryptionAlgorithm.AES_GCM_CTR_V1` | — | — |
 | `FileMetaData.version` | [test_file_version](../conformance/test_wire.py) | [test_file_version](../conformance/test_wire.py) |
 | `FileMetaData.row_groups` | [test_generated_tables](../conformance/test_wire.py) | [test_generated_tables](../conformance/test_wire.py) |
-| `PageHeader.crc` | [test_checksum](../conformance/test_pages.py) | — |
+| `PageHeader.crc` | [test_checksum](../conformance/test_pages.py) | [test_write_table](../conformance/test_writer.py) |
 | `ColumnMetaData.statistics` | — | — |
 | `ColumnMetaData.bloom_filter_offset` | — | — |
 | `ColumnChunk.column_index_offset` | — | — |

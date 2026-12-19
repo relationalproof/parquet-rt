@@ -30,6 +30,11 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
 "PageHeader.crc" = "test_checksum"
 
 [write]
+"Type.INT32" = "test_write_table"
+"FieldRepetitionType.OPTIONAL" = "test_write_table"
+"Encoding.RLE" = "test_write_table"
+"PageType.DATA_PAGE_V2" = "test_write_table"
+"PageHeader.crc" = "test_write_table"
 "Type.INT64" = "test_five_engines"
 "FieldRepetitionType.REQUIRED" = "test_five_engines"
 "Encoding.PLAIN" = "test_five_engines"

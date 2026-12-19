@@ -165,3 +165,21 @@ fn dictionary_runs() {
     }
     assert!(dictionary(&[1, 5, 0, 0], 2, &dict).is_err());
 }
+
+#[test]
+fn checked_table_writer() {
+    let cols = [col("x", &[i32::MIN as i64, i64::MAX, i32::MAX as i64])];
+    let mut fields = [Field { width: 4, optional: true, valid: vec![true, false, true] }];
+    let bytes = encode_table(&cols, &fields, 2, 2).unwrap();
+    let (result, info) = decode_table(&bytes).unwrap();
+    assert_eq!(info[0].valid, fields[0].valid);
+    assert_eq!(result[0].values, vec![i32::MIN as i64, 0, i32::MAX as i64]);
+    assert!(encode_table(&cols, &[], 3, 3).is_err());
+    fields[0].valid[1] = true;
+    assert!(encode_table(&cols, &fields, 3, 3).is_err());
+    fields[0].optional = false;
+    assert!(encode_table(&cols, &fields, 3, 3).is_err());
+    fields[0].valid.clear();
+    fields[0].width = 2;
+    assert!(encode_table(&cols, &fields, 3, 3).is_err());
+}

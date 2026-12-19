@@ -1,7 +1,7 @@
-use crate::{Column, Outcome};
+use crate::{Column, Field, Outcome};
 
 // Compact Protocol. Field headers encode (field id delta << 4) | type.
-// All metadata integers we emit are nonnegative, so zigzag is just 2*n.
+// Counts, sizes and tags are nonnegative. CRC bits use full signed zigzag.
 fn varint(out: &mut Vec<u8>, mut x: usize) {
     while x >= 128 {
         out.push((x as u8) | 128);
@@ -47,10 +47,56 @@ fn page(out: &mut Vec<u8>, values: &[i64]) {
     crate::plain::put_values(words, values);
 }
 
-fn chunk_meta(out: &mut Vec<u8>, name: &str, rows: usize, offset: usize, size: usize) {
+// A single bit-packed run, padded to a multiple of eight levels. Required
+// columns omit the level stream. Nulls consume no bytes in the value stream.
+fn page_v2(out: &mut Vec<u8>, values: &[i64], field: &Field, start: usize) -> Outcome<()> {
+    let mut body = Vec::new();
+    if field.optional {
+        let valid = &field.valid[start..start + values.len()];
+        varint(&mut body, ((valid.len() + 7) / 8) * 2 + 1);
+        for group in valid.chunks(8) {
+            let mut bits = 0;
+            for (i, &v) in group.iter().enumerate() {
+                bits |= (v as u8) << i;
+            }
+            body.push(bits);
+        }
+    }
+    let levels = body.len();
+    let mut nulls = 0;
+    for (i, &v) in values.iter().enumerate() {
+        if field.optional && !field.valid[start + i] {
+            nulls += 1;
+        } else if field.width == 4 {
+            let word = i32::try_from(v).map_err(|_| "INT32 out of range")?;
+            body.extend_from_slice(&word.to_le_bytes());
+        } else {
+            body.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    if body.len() > 0x7fffffff { return Err("V2 page too large"); }
+    int(out, 0x15, 3); // DATA_PAGE_V2
+    int(out, 0x15, body.len());
+    int(out, 0x15, body.len());
+    let crc = crate::crc::checksum(&body);
+    out.push(0x15);
+    varint(out, ((crc << 1) ^ ((crc as i32 >> 31) as u32)) as usize);
+    out.push(0x4c); // field 8 after field 4
+    int(out, 0x15, values.len());
+    int(out, 0x15, nulls);
+    int(out, 0x15, values.len());
+    int(out, 0x15, 0); // PLAIN
+    int(out, 0x15, levels);
+    int(out, 0x15, 0); // no repetition levels
+    out.extend_from_slice(&[0x12, 0, 0]); // is_compressed = false
+    out.extend_from_slice(&body);
+    Ok(())
+}
+
+fn chunk_meta(out: &mut Vec<u8>, name: &str, width: usize, rows: usize, offset: usize, size: usize) {
     int(out, 0x26, 0); // deprecated file_offset
     out.push(0x1c); // ColumnMetaData
-    int(out, 0x15, 2); // INT64
+    int(out, 0x15, width / 4);
     out.extend_from_slice(&[0x19, 0x25, 0, 6]); // encodings [PLAIN, RLE]
     out.extend_from_slice(&[0x19, 0x18]); // path_in_schema
     binary(out, name);
@@ -62,15 +108,19 @@ fn chunk_meta(out: &mut Vec<u8>, name: &str, rows: usize, offset: usize, size: u
     out.extend_from_slice(&[0, 0]);
 }
 
-fn schema(out: &mut Vec<u8>, cols: &[Column]) {
+fn schema(out: &mut Vec<u8>, cols: &[Column], fields: Option<&[Field]>) {
     structs(out, cols.len() + 1);
     out.push(0x48); // root name
     binary(out, "schema");
     int(out, 0x15, cols.len());
     out.push(0);
-    for col in cols {
-        int(out, 0x15, 2); // INT64
-        int(out, 0x25, 0); // REQUIRED
+    for (i, col) in cols.iter().enumerate() {
+        let (width, optional) = match fields {
+            Some(f) => (f[i].width, f[i].optional),
+            None => (8, false),
+        };
+        int(out, 0x15, width / 4);
+        int(out, 0x25, optional as usize);
         out.push(0x18);
         binary(out, &col.name);
         out.push(0);
@@ -86,6 +136,24 @@ pub fn encode(cols: &[Column], group_rows: usize, page_rows: usize) -> Outcome<V
 
 /// Overwrite an existing buffer. Discard the contents on error.
 pub fn encode_into(cols: &[Column], group_rows: usize, page_rows: usize, out: &mut Vec<u8>) -> Outcome<()> {
+    write(cols, None, group_rows, page_rows, out)
+}
+
+/// Write checked INT32/INT64 data pages (V2) with CRC32, retaining nulls.
+/// Required fields must have empty validity vectors.
+pub fn encode_table(cols: &[Column], fields: &[Field], group_rows: usize, page_rows: usize) -> Outcome<Vec<u8>> {
+    if cols.len() != fields.len() { return Err("schema length mismatch"); }
+    for (col, f) in cols.iter().zip(fields) {
+        if (f.width != 4 && f.width != 8) || f.valid.len() != (if f.optional { col.values.len() } else { 0 }) {
+            return Err("invalid width or validity length");
+        }
+    }
+    let mut bytes = Vec::new();
+    write(cols, Some(fields), group_rows, page_rows, &mut bytes)?;
+    Ok(bytes)
+}
+
+fn write(cols: &[Column], fields: Option<&[Field]>, group_rows: usize, page_rows: usize, out: &mut Vec<u8>) -> Outcome<()> {
     if cols.is_empty() || group_rows == 0 || crate::plain::page_size(page_rows).is_none() {
         return Err("invalid column count or group/page size");
     }
@@ -108,7 +176,7 @@ pub fn encode_into(cols: &[Column], group_rows: usize, page_rows: usize, out: &m
     out.extend_from_slice(b"PAR1");
     let mut footer = Vec::new();
     int(&mut footer, 0x15, 1);
-    schema(&mut footer, cols);
+    schema(&mut footer, cols, fields);
     int(&mut footer, 0x16, rows);
     structs(&mut footer, groups);
     let mut start = 0;
@@ -116,12 +184,20 @@ pub fn encode_into(cols: &[Column], group_rows: usize, page_rows: usize, out: &m
         let count = group_rows.min(rows - start);
         let group_offset = out.len();
         structs(&mut footer, cols.len());
-        for col in cols {
+        for (i, col) in cols.iter().enumerate() {
             let offset = out.len();
+            let mut width = 8;
+            let mut pos = start;
             for values in col.values[start..start + count].chunks(page_rows) {
-                page(out, values);
+                if let Some(f) = fields {
+                    width = f[i].width;
+                    page_v2(out, values, &f[i], pos)?;
+                    pos += values.len();
+                } else {
+                    page(out, values);
+                }
             }
-            chunk_meta(&mut footer, &col.name, count, offset, out.len() - offset);
+            chunk_meta(&mut footer, &col.name, width, count, offset, out.len() - offset);
         }
         int(&mut footer, 0x16, out.len() - group_offset);
         int(&mut footer, 0x16, count);
