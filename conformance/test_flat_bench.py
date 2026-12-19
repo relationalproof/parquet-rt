@@ -148,3 +148,24 @@ class FlatBench(unittest.TestCase):
         self.assertEqual(transport(increasing)[:level_bytes], transport(plain)[:level_bytes])
         nums = [v for row in increasing if row for v in row if v is not None]
         self.assertEqual({b-a for a, b in zip(nums, nums[1:])}, set(range(1, 17)))
+
+    def test_published_list_v2_samples(self):
+        root = Path(__file__).resolve().parents[1]
+        path = root / "results/list-v2.csv"
+        revision = "19edd860e9eea94f41f2238e5eb73693e3268a00"
+        expected, losses = flat.report(path, revision, lists="v2")
+        self.assertEqual((root / "reports/list-v2.md").read_text(), expected)
+        self.assertEqual(losses, 0)
+        with self.assertRaises(ValueError):
+            flat.load(path, lists="codecs")
+        with tempfile.TemporaryDirectory() as d:
+            rows = list(csv.reader(path.read_text().splitlines()))
+            self.assertEqual(len(rows), 1 + 120 * 2 * bench.ROUNDS)
+            changed = Path(d) / "raw.csv"
+            for field, value in [("codec", "snappy"), ("encoding", "split"), ("page_rows", "1")]:
+                row = rows[1].copy()
+                row[rows[0].index(field)] = value
+                with changed.open("w", newline="") as f:
+                    csv.writer(f).writerows([rows[0], row, *rows[2:]])
+                with self.assertRaises(ValueError):
+                    flat.load(changed, lists="v2")
