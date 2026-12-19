@@ -10,7 +10,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from conformance.idl import exact, footer, replace_footer, spec
+from conformance.idl import exact, footer, pack, parse, replace_footer, spec
 from conformance.test_matrix import run
 from conformance.test_page_index import modify, region
 from conformance.test_pages import CORPUS, PQR
@@ -232,6 +232,43 @@ class Scan(unittest.TestCase):
                             with self.assertRaisesRegex(ValueError, "unsupported integer annotation"):
                                 scan(path, 0, 0, 1, kind=kind)
 
+    def test_required_scan_page_checks(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "input"
+            mid = 1 << 63
+            schema = pa.schema([pa.field("id", pa.uint64(), nullable=False)])
+            table = pa.Table.from_arrays([pa.array(range(mid-32, mid+32), pa.uint64())], schema=schema)
+            for version in ("1.0", "2.0"):
+                pq.write_table(table, src, data_page_version=version, write_page_checksum=True,
+                               write_page_index=True, compression=None, use_dictionary=False,
+                               max_rows_per_page=32, write_batch_size=32)
+                raw = src.read_bytes()
+                chunk = footer(raw).row_groups[0].columns[0]
+                first, second = exact(spec.OffsetIndex, region(raw, chunk, "offset_index")).page_locations
+                data = bytearray(raw)
+                data[second.offset-1] ^= 1
+                src.write_bytes(data)
+                self.assertEqual(scan(src, 0, mid, mid, kind="scan-unsigned"), (1, 1, [(32, mid)]))
+                with self.assertRaisesRegex(ValueError, "checksum"):
+                    scan(src, 0, mid-1, mid, kind="scan-unsigned")
+                # A smaller count with an unchanged payload still has a valid CRC.
+                header, n = parse(spec.PageHeader, raw[first.offset:])
+                if version == "1.0":
+                    header.data_page_header.num_values -= 1
+                else:
+                    header.data_page_header_v2.num_values -= 1
+                    header.data_page_header_v2.num_rows -= 1
+                edited = pack(header)
+                self.assertEqual(len(edited), n)
+                src.write_bytes(raw[:first.offset] + edited + raw[first.offset+n:])
+                with self.assertRaisesRegex(ValueError, "inconsistent PLAIN page size"):
+                    scan(src, 0, mid-1, mid, kind="scan-unsigned")
+                if version == "2.0":
+                    header.data_page_header_v2.num_nulls = 1
+                    src.write_bytes(raw[:first.offset] + pack(header) + raw[first.offset+n:])
+                    with self.assertRaisesRegex(ValueError, "inconsistent required levels"):
+                        scan(src, 0, mid-1, mid, kind="scan-unsigned")
+
     def test_skip_crc_only_for_pruned_pages(self):
         with tempfile.TemporaryDirectory() as d:
             src, dst = Path(d) / "input", Path(d) / "output"
@@ -292,7 +329,6 @@ class Scan(unittest.TestCase):
                     self.assertEqual(scan(src, col, top-1, top, bloom=0, kind="scan-unsigned")[2], hits[2])
 
     def test_bloom_group_pruning(self):
-        from conformance.idl import parse
         with tempfile.TemporaryDirectory() as d:
             src, dst = Path(d) / "input", Path(d) / "output"
             for typ in (pa.int32(), pa.int64()):
