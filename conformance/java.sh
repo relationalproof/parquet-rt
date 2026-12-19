@@ -5,7 +5,9 @@ mkdir -p .cache/java .cache/classes
 while read -r digest artifact; do
     dest=".cache/java/${artifact##*/}"
     if [[ ! -e "$dest" ]]; then
-        curl -fsSL --retry 3 "https://repo.maven.apache.org/maven2/$artifact" -o "$dest.part"
+        # GitHub runners sometimes share a rate-limited Maven Central egress IP.
+        curl -fsSL --retry 1 "https://repo.maven.apache.org/maven2/$artifact" -o "$dest.part" ||
+            curl -fsSL --retry 3 "https://maven-central.storage-download.googleapis.com/maven2/$artifact" -o "$dest.part"
         echo "$digest  $dest.part" | sha256sum -c --status
         mv "$dest.part" "$dest"
     fi
