@@ -232,6 +232,20 @@ fn run() -> Outcome<()> {
         };
         return fs::write(args[3].as_str(), &output[..]).map_err(|_| "cannot write output");
     }
+    if args.len() == 7 && args[1] == "scan" {
+        let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
+        let low = args[5].parse::<i64>().map_err(|_| "invalid lower bound")?;
+        let high = args[6].parse::<i64>().map_err(|_| "invalid upper bound")?;
+        let matches = parquet::scan_range(&data, number(&args[4])?, low, high)?;
+        let mut out = Vec::new();
+        put(&mut out, matches.decoded_pages);
+        put(&mut out, matches.skipped_pages);
+        for (i, &value) in matches.values.iter().enumerate() {
+            put(&mut out, matches.rows[i]);
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write scan");
+    }
     if args.len() == 6 && args[1] == "index-page" {
         let raw = fs::read(args[2].as_str()).map_err(|_| "cannot read integers")?;
         let payload = fs::read(args[4].as_str()).map_err(|_| "cannot read index page")?;

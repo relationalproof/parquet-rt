@@ -11,7 +11,7 @@ pub struct Field {
 
 use crate::wire::{self, Chunk, Page};
 
-fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Field, chunk: &mut Chunk) -> Outcome<usize> {
+pub fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Field, chunk: &mut Chunk) -> Outcome<usize> {
     let width = desc.width;
     let mut scratch = Vec::new();
     let Page { kind, n, encoding, nulls, levels, payload, packed_def, .. } =
