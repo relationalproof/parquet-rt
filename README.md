@@ -72,7 +72,7 @@ The full check fetches pinned Apache fixtures and checksum-verified Java depende
 | Evidence | Scope |
 |---|---|
 | [Interoperability](reports/compatibility.md) | 25 writer/reader pairs across Rattle, arrow-rs, PyArrow, DuckDB and parquet-java for a shared dense INT64 fixture |
-| [Apache fixtures](conformance/test_corpus.py) | 261 files scanned by the integer API. The [corpus report](reports/compatibility.md) separates independent value checks through both APIs from unsupported inputs and CRC rejections. |
+| [Apache fixtures](conformance/test_corpus.py) | Both the integer and physical APIs scan 261 files. The [corpus report](reports/compatibility.md) separates independent value checks through both APIs from unsupported inputs and CRC rejections. |
 | [Specification](reports/coverage.md) | Named tests for selected read and write features, with gaps left visible |
 | [Native contracts](reports/verification.md) | AnTT checks file version recognition, slice bounds and the INT64 writer page size. Whole-file correctness remains open. |
 

@@ -41,6 +41,8 @@ fn main() {
 
 ## 完整測試
 
+整數與實體欄位兩條路徑各自掃描 261 份 Apache 檔案。[相容性報告](reports/compatibility.md) 分開列出已比對值、只完成重寫及讀取失敗的案例。
+
 本機使用 Python 3.12、JDK 21、Rust、Bazel 9.3.1 及已建置的 Rattle。官方測資和 Java 依賴會下載到 `.cache/`。
 
 ```sh

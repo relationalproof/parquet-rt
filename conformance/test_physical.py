@@ -22,6 +22,8 @@ PHYSICAL = SHREDDED | GEO | {ALP} | {f"data/{name}.parquet" for name in (
     "byte_stream_split_extended.gzip", "rle_boolean_encoding",
     "delta_length_byte_array", "byte_stream_split.zstd", "nested_structs.rust",
     "page_v2_empty_compressed",
+    "column_chunk_key_value_metadata", "datapage_v1-snappy-compressed-checksum",
+    "datapage_v1-uncompressed-checksum",
     "alltypes_tiny_pages_plain", "binary", "binary_truncated_min_max", "bson",
     "byte_array_decimal", "datapage_v2_empty_datapage.snappy", "delta_binary_packed",
     "dict-page-offset-zero", "fixed_length_byte_array", "fixed_length_decimal",

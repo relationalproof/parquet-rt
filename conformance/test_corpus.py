@@ -1,7 +1,7 @@
 """Account for every complete file in the pinned upstream corpus.
 
 A rejection is not evidence that the underlying feature is implemented.
-Positive fixtures have independent value checks in test_pages.
+The integer and physical paths have separate value oracles.
 """
 from functools import cache
 import subprocess
@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 
 from conformance.test_pages import PQR, CORPUS
+from conformance.test_physical import PHYSICAL
+from conformance.test_variant import BAD_VARIANTS
 
 GOLDEN = {
     "data/page_v2_empty_compressed.parquet",
@@ -25,8 +27,25 @@ GOLDEN = {
 BAD_CRC = "data/datapage_v1-corrupt-checksum.parquet"
 
 
+# An ordinary binary column may contain an invalid logical payload. Retain
+# this distinction in the report, including upstream negative test inputs.
+STRUCTURAL = BAD_VARIANTS | {
+    "bad_data/ARROW-GH-43605.parquet",
+    "data/file_reference.parquet",
+    "data/file_reference_shapes.parquet",
+    "data/finite_vector_v1.parquet",
+    "data/finite_vector_v2.parquet",
+    "data/incorrect_map_schema.parquet",
+    "data/empty_data_pages_v1.parquet",
+    "data/empty_data_pages_v2.parquet",
+}
+PHYSICAL_CRC = "data/rle-dict-uncompressed-corrupt-checksum.parquet"
+
+
 @cache
-def scan():
+def scan(physical=False):
+    allowed = (PHYSICAL | STRUCTURAL) if physical else GOLDEN
+    command = "physical" if physical else "inspect"
     files = sorted(p for p in CORPUS.rglob("*") if p.name.endswith((".parquet", ".parquet.encrypted")))
     if len(files) != 261:
         raise AssertionError(f"expected 261 pinned files, found {len(files)}")
@@ -35,15 +54,16 @@ def scan():
         out = Path(folder) / "out"
         for path in files:
             name = path.relative_to(CORPUS).as_posix()
-            proc = subprocess.run([PQR, "inspect", path, out], capture_output=True, timeout=5)
+            proc = subprocess.run([PQR, command, path, out], capture_output=True, timeout=5)
             if proc.returncode == 0:
-                if name not in GOLDEN or not out.is_file():
+                if name not in allowed or not out.is_file():
                     raise AssertionError(f"{name}: add a golden test before accepting this file")
                 out.unlink()
                 results[name] = "decoded"
             elif proc.returncode == 1 and proc.stderr and not out.exists():
                 error = proc.stderr.decode().strip()
-                if name in GOLDEN or (name == BAD_CRC and error != "page checksum mismatch"):
+                crc = name == BAD_CRC or (physical and name == PHYSICAL_CRC)
+                if name in allowed or (crc and error != "page checksum mismatch"):
                     raise AssertionError(f"{name}: {error}")
                 results[name] = error
             else:
@@ -54,3 +74,8 @@ def scan():
 class Corpus(unittest.TestCase):
     def test_all_files(self):
         self.assertEqual({k for k, v in scan().items() if v == "decoded"}, GOLDEN)
+
+    def test_all_physical_files(self):
+        decoded = {k for k, v in scan(True).items() if v == "decoded"}
+        self.assertEqual(decoded, PHYSICAL | STRUCTURAL)
+        self.assertFalse(PHYSICAL & STRUCTURAL)

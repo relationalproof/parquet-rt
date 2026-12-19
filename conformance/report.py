@@ -8,7 +8,7 @@ import tomllib
 import unittest
 
 from conformance.performance import performance
-from conformance.test_corpus import BAD_CRC, GOLDEN, scan
+from conformance.test_corpus import BAD_CRC, GOLDEN, PHYSICAL_CRC, STRUCTURAL, scan
 from conformance.test_variant import BAD_VARIANTS
 from conformance.test_physical import PHYSICAL
 from conformance.test_matrix import ENGINES
@@ -97,6 +97,7 @@ def revision(path):
 
 def compatibility():
     results = scan()
+    rewrites = scan(True)
     matrix = ["| Writer ↓ / Reader → | " + " | ".join(ENGINES) + " |",
               "|---|" + "---|" * len(ENGINES)]
     for name in ENGINES:
@@ -105,7 +106,9 @@ def compatibility():
                f"[Pinned corpus](https://github.com/apache/parquet-testing/tree/{revision(CORPUS)}). "
                f"Scanned {len(results)} .parquet and .parquet.encrypted files.",
                f"{len(GOLDEN | PHYSICAL)} distinct files have passing value checks across the two APIs.",
-               f"The integer API scans every file. The physical API rewrites {len(PHYSICAL)} selected files for independent value checks.",
+               f"Both APIs scan all files. The physical path has {len(PHYSICAL)} independent value checks.",
+               f"{len(STRUCTURAL)} additional physical rewrites completed without a value oracle. These include",
+               "negative fixtures. A structural rewrite is not evidence of correct logical interpretation.",
                "The 137 shredded Variant cases check stored fields and values, without reconstructing Variant objects.",
                "Separately, the [Variant validator](../conformance/test_variant.py) accepts 137 binary reference",
                "records and rejects all 14 invalid metadata/value pairs extracted from unannotated binary columns.",
@@ -116,11 +119,16 @@ def compatibility():
     for name, observed in results.items():
         label = "values checked" if name in GOLDEN else (
             "CRC rejection checked" if name == BAD_CRC else f"rejected — {observed}")
-        physical = "values checked" if name in PHYSICAL else "—"
-        if name in BAD_VARIANTS:
-            physical = "separate Variant validator rejected payload"
-        if name == "data/rle-dict-uncompressed-corrupt-checksum.parquet":
+        if name in PHYSICAL:
+            physical = "values checked"
+        elif name in BAD_VARIANTS:
+            physical = "rewritten as binary, separate Variant validator rejected payload"
+        elif name in STRUCTURAL:
+            physical = "rewritten, values unchecked"
+        elif name in (BAD_CRC, PHYSICAL_CRC):
             physical = "CRC rejection checked"
+        else:
+            physical = f"rejected — {rewrites[name]}"
         matrix.append(f"| `{name}` | {label} | {physical} |")
     return """# Compatibility
 
