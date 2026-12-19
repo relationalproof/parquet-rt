@@ -193,3 +193,17 @@ class Lists(unittest.TestCase):
                         meta.schema.pop(1)
                         col.path_in_schema.pop(0)
                         check()
+
+    def test_list_dimension_bounds(self):
+        self.src.write_bytes(transport([[1], [2], [3]]))
+        run(PQR, "list-write", self.src, self.dst, "1", "1", "1", "plain", "none")
+        data = self.dst.read_bytes()
+        for counts in [(0, 2, 1), (33554432, 33554432, 1), (2**63-1, 2**63-1, 5)]:
+            meta = footer(data)
+            for rg, n in zip(meta.row_groups, counts, strict=True):
+                rg.columns[0].meta_data.num_values = n
+            self.dst.write_bytes(replace_footer(data, meta))
+            bad = subprocess.run([PQR, "list-read", self.dst, self.out, "1"], capture_output=True, timeout=5)
+            self.assertEqual(bad.returncode, 1)
+            self.assertIn(b"invalid LIST dimensions", bad.stderr)
+            self.assertFalse(self.out.exists())

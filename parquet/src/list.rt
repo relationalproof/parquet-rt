@@ -111,8 +111,12 @@ impl ListI64 {
         let meta = crate::metadata(file)?;
         let [leaf] = meta.schema.as_slice() else { return Err("expected one LIST column"); };
         let (nullable, items) = shape(leaf)?;
-        let n = meta.groups.iter().map(|g| g.columns[0].values).sum::<usize>();
-        if n > 67108864 || n < meta.rows { return Err("invalid LIST dimensions"); }
+        let mut n = 0;
+        for group in &meta.groups {
+            let count = group.columns[0].values;
+            if count < group.rows || count > 67108864 - n { return Err("invalid LIST dimensions"); }
+            n += count;
+        }
         self.name = leaf.path[0].clone();
         self.repetitions.clear();
         self.definitions.clear();
