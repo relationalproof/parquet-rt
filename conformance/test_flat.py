@@ -423,3 +423,32 @@ class Flat(unittest.TestCase):
                         if codec not in ("lzo", "legacy-lz4"):
                             table = pq.read_table(file, page_checksum_verification=True)
                             self.assertEqual(table.column(0).to_pylist(), values)
+
+    def test_flat_v2_snappy_flags(self):
+        page = 8192
+        rng = random.Random(187)
+        random_page = [rng.randrange(-2**63, 2**63) for _ in range(page)]
+        repeated = [i % 37 for i in range(page)]
+        with tempfile.TemporaryDirectory() as d:
+            raw, file, back = [Path(d)/name for name in ("input", "file", "back")]
+            for optional in (False, True):
+                values = random_page + repeated + random_page
+                if optional:
+                    values = [None if i % 8 == 0 else v for i, v in enumerate(values)]
+                raw.write_bytes(transport(values, optional))
+                for enc in ("plain", "split", "delta"):
+                    with self.subTest(encoding=enc, optional=optional):
+                        run(PQR, "flat-v2-write", raw, file, "1", str(len(values)), str(page), enc, "snappy")
+                        data = file.read_bytes()
+                        self.assertEqual(layout(data, len(values), optional, len(values), page, enc, "snappy",
+                                                v2_columns=[values], crc=True), 1)
+                        pos = footer(data).row_groups[0].columns[0].meta_data.data_page_offset
+                        for compressed in (False, True, False):
+                            h, n = parse(spec.PageHeader, data[pos:pos+256])
+                            self.assertIs(h.data_page_header_v2.is_compressed, compressed)
+                            pos += n + h.compressed_page_size
+                        table = pq.read_table(file, page_checksum_verification=True)
+                        self.assertEqual(table.column(0).to_pylist(), values)
+                        for reader in (PQR, RS):
+                            run(reader, "flat-read", file, back, "1")
+                            self.assertEqual(raw.read_bytes(), back.read_bytes())
