@@ -107,8 +107,8 @@ does not fetch external data. No entry proves complete behavioral coverage.
 | `PageType.DICTIONARY_PAGE` | enum | [test_dictionary](../conformance/test_encodings.py) | [test_write_encodings](../conformance/test_physical.py) |
 | `PageType.DATA_PAGE_V2` | enum | [test_empty_pages](../conformance/test_pages.py) | [test_write_table](../conformance/test_writer.py) |
 | `ColumnOrder.TYPE_ORDER` | union | [test_footer_details](../conformance/test_metadata.py) | [test_write_indexes](../conformance/test_writer.py) |
-| `ColumnOrder.IEEE_754_TOTAL_ORDER` | union | [test_column_orders](../conformance/test_metadata.py) | [test_rewrite_ordering](../conformance/test_metadata.py) |
-| `ColumnOrder.INT96_TIMESTAMP_ORDER` | union | [test_column_orders](../conformance/test_metadata.py) | [test_rewrite_ordering](../conformance/test_metadata.py) |
+| `ColumnOrder.IEEE_754_TOTAL_ORDER` | union | [test_column_orders](../conformance/test_metadata.py) | [test_total_order_page_bounds](../conformance/test_bound_orders.py) |
+| `ColumnOrder.INT96_TIMESTAMP_ORDER` | union | [test_column_orders](../conformance/test_metadata.py) | [test_int96_page_bounds](../conformance/test_bound_orders.py) |
 | `EncryptionAlgorithm.AES_GCM_V1` | union | [test_decrypt_columns](../conformance/test_crypto.py) | [test_encrypt_columns](../conformance/test_crypto.py) |
 | `EncryptionAlgorithm.AES_GCM_CTR_V1` | union | [test_decrypt_columns](../conformance/test_crypto.py) | [test_encrypt_columns](../conformance/test_crypto.py) |
 | `FileMetaData.version` | struct | [test_file_version](../conformance/test_wire.py) | [test_file_version](../conformance/test_wire.py) |
@@ -176,7 +176,7 @@ does not fetch external data. No entry proves complete behavioral coverage.
 | `PageLocation.compressed_page_size` | struct | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
 | `PageLocation.first_row_index` | struct | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
 | `OffsetIndex.page_locations` | struct | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
-| `ColumnIndex.nan_counts` | struct | [test_optional_index_fields](../conformance/test_page_index.py) | [test_physical_indexes](../conformance/test_page_index.py) |
+| `ColumnIndex.nan_counts` | struct | [test_optional_index_fields](../conformance/test_page_index.py) | [test_apache_floating_orders](../conformance/test_bound_orders.py) |
 | `OffsetIndex.unencoded_byte_array_data_bytes` | struct | [test_read_page_indexes](../conformance/test_page_index.py) | [test_physical_indexes](../conformance/test_page_index.py) |
 | `ColumnChunk.file_path` | struct | [summary only · test_summary_files](../conformance/test_summary.py) | [summary only · test_summary_files](../conformance/test_summary.py) |
 | `ColumnChunk.offset_index_length` | struct | [test_footer_details](../conformance/test_metadata.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |

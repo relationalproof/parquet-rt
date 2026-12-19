@@ -103,8 +103,8 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
 "CompressionCodec.LZ4" = "test_legacy_lz4_write"
 "Encoding.PLAIN_DICTIONARY" = "test_legacy_writes"
 "Encoding.BIT_PACKED" = "test_legacy_writes"
-"ColumnOrder.IEEE_754_TOTAL_ORDER" = "test_rewrite_ordering"
-"ColumnOrder.INT96_TIMESTAMP_ORDER" = "test_rewrite_ordering"
+"ColumnOrder.IEEE_754_TOTAL_ORDER" = "test_total_order_page_bounds"
+"ColumnOrder.INT96_TIMESTAMP_ORDER" = "test_int96_page_bounds"
 "RowGroup.sorting_columns" = "test_rewrite_ordering"
 "CompressionCodec.BROTLI" = "test_write_compressed"
 "CompressionCodec.LZO" = "test_lzo_write"
@@ -261,7 +261,7 @@ write = "test_ordered_index_writer"
 [[evidence]]
 members = ["ColumnIndex.nan_counts"]
 read = "test_optional_index_fields"
-write = "test_physical_indexes"
+write = "test_apache_floating_orders"
 
 [[evidence]]
 members = ["OffsetIndex.unencoded_byte_array_data_bytes"]
