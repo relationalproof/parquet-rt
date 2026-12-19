@@ -12,6 +12,7 @@ from conformance.idl import check_page_encodings, exact, footer, level_stream, p
 from conformance.test_alp import decode_vectors
 from conformance.test_matrix import PQR, run
 from conformance.test_page_index import region
+from conformance.test_scan import scan
 
 
 def fixture():
@@ -148,3 +149,21 @@ class PhysicalV2(unittest.TestCase):
                     self.assertTrue(pq.read_table(back).equals(table))
                     if codec not in ("lzo", "legacy-lz4"):
                         self.assertTrue(pq.read_table(dst, page_checksum_verification=True).equals(table))
+
+    def test_physical_v2_dictionary_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp)/"input", Path(tmp)/"file"
+            values = [None if i % 11 == 0 else (i//1024)*100 + i%17 for i in range(3072)]
+            pq.write_table(pa.table({"x": values}), src, row_group_size=1024)
+            run(PQR, "physical-indexed", src, dst, "dict", "snappy")
+            data = dst.read_bytes()
+            middle = footer(data).row_groups[1].columns[0].meta_data
+            expected = [(i, v) for i, v in enumerate(values) if v == 109]
+            self.assertEqual(scan(dst, 0, 109, 109), (1, 2, expected))
+            for offset in (middle.dictionary_page_offset, middle.data_page_offset):
+                h, n = parse(spec.PageHeader, data[offset:])
+                damaged = bytearray(data)
+                damaged[offset+n+h.compressed_page_size-1] ^= 1
+                dst.write_bytes(damaged)
+                with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                    scan(dst, 0, 109, 109)
