@@ -403,6 +403,21 @@ fn run() -> Outcome<()> {
         "lz4" => Some(parquet::Compression::Lz4Raw),
         _ => None,
     };
+    if matches!(command, "variants" | "variants-compatible") && args.len() >= 5 {
+        let file = fs::read(args[2].as_str()).map_err(|_| "cannot read file")?;
+        let table = parquet::decode_physical(&file)?;
+        let path: Vec<_> = args[4..].iter().map(|s| s.as_str()).collect();
+        let rows = if command == "variants" { table.variants(&path)? } else { table.variants_compatible(&path)? };
+        let mut out = Vec::new();
+        for row in rows {
+            if let Some(v) = row {
+                put(&mut out, v.metadata.len() + v.value.len());
+                out.extend_from_slice(v.metadata);
+                out.extend_from_slice(&v.value);
+            } else { put(&mut out, 0); }
+        }
+        return fs::write(args[3].as_str(), out).map_err(|_| "cannot write Variant records");
+    }
     if command == "validate-values" && args.len() == 3 {
         let file = fs::read(args[2].as_str()).map_err(|_| "cannot read file")?;
         return parquet::decode_physical(&file)?.validate_logical_values();

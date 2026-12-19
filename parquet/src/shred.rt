@@ -1,0 +1,335 @@
+//! Reconstruct a binary Variant from physical values and Dremel levels.
+use crate::{Leaf, LogicalType, Outcome, PhysicalTable, compact::Reader, variant};
+
+pub struct VariantRecord<'a> {
+    pub metadata: &'a [u8],
+    pub value: Vec<u8>,
+}
+
+// Select the binary Variant tag once, including for entirely null columns.
+fn primitive(leaf: &Leaf) -> Outcome<u8> {
+    use LogicalType::*;
+    let a = leaf.annotations.last().unwrap();
+    let typ = crate::logical::label(leaf);
+    if typ.is_none() && a.converted.is_some() { return Err("unsupported shredded annotation"); }
+    leaf.validate_logical_values()?;
+    Ok(match (leaf.typ, typ) {
+        (0, None) => 1,
+        (1, Some(Integer { signed: true, bits: 8 })) => 3,
+        (1, Some(Integer { signed: true, bits: 16 })) => 4,
+        (1, None | Some(Integer { signed: true, bits: 32 })) => 5,
+        (2, None | Some(Integer { signed: true, bits: 64 })) => 6,
+        (5, None) => 7,
+        (1, Some(Decimal { .. })) => 8,
+        (2, Some(Decimal { .. })) => 9,
+        (6 | 7, Some(Decimal { precision: 1..=38, .. })) => 10,
+        (1, Some(Date)) => 11,
+        (2, Some(Timestamp { adjusted: true, unit: 2 })) => 12,
+        (2, Some(Timestamp { adjusted: false, unit: 2 })) => 13,
+        (4, None) => 14,
+        (6, None) => 15,
+        (6, Some(String)) => 16,
+        (2, Some(Time { adjusted: false, unit: 2 })) => 17,
+        (2, Some(Timestamp { adjusted: true, unit: 3 })) => 18,
+        (2, Some(Timestamp { adjusted: false, unit: 3 })) => 19,
+        (7, Some(Uuid)) => 20,
+        _ => return Err("unsupported shredded type"),
+    })
+}
+
+fn encode(leaf: &Leaf, tag: u8, data: &[u8]) -> Outcome<Vec<u8>> {
+    let mut out = vec![tag << 2];
+    match tag {
+        1 => if data[0] == 0 { out[0] = 8; },
+        3 => out.push(data[0]),
+        4 => out.extend_from_slice(&data[..2]),
+        8..=10 => {
+            let Some(LogicalType::Decimal { scale, .. }) = crate::logical::label(leaf)
+                else { return Err("missing decimal annotation"); };
+            out.push(scale as u8);
+            if tag == 10 {
+                let sign = if data[0] >= 128 { 255 } else { 0 };
+                out.extend(data.iter().rev().take(16).copied());
+                out.resize(18, sign);
+            } else { out.extend_from_slice(data); }
+        }
+        15 | 16 => {
+            if tag == 16 && data.len() < 64 {
+                out[0] = 1 | ((data.len() as u8) << 2);
+            } else { out.extend_from_slice(&(data.len() as u32).to_le_bytes()); }
+            out.extend_from_slice(data);
+        }
+        _ => out.extend_from_slice(data),
+    }
+    Ok(out)
+}
+
+fn width(n: usize) -> usize {
+    ((usize::BITS - n.leading_zeros()) as usize + 7).max(8) / 8
+}
+
+// For objects the keys are dictionary IDs in lexical name order.
+// Arrays have no key table. All offsets are relative to the data area.
+fn container(keys: Option<&[usize]>, parts: Vec<Vec<u8>>) -> Outcome<Vec<u8>> {
+    let n = parts.len();
+    let bytes: usize = parts.iter().map(|v| v.len()).sum();
+    if n > 0xffffffff || bytes > 0xffffffff { return Err("Variant container too large"); }
+    let large = n > 255;
+    let offsets = width(bytes);
+    let ids = keys.map_or(1, |k| width(k.iter().copied().max().unwrap_or(0)));
+    let mut header = (offsets - 1) << 2;
+    header |= if keys.is_some() { 2 | ((ids-1) << 4) | ((large as usize) << 6) }
+              else { 3 | ((large as usize) << 4) };
+    let mut out = vec![header as u8];
+    out.extend_from_slice(&n.to_le_bytes()[..if large { 4 } else { 1 }]);
+    if let Some(keys) = keys {
+        for &key in keys { out.extend_from_slice(&key.to_le_bytes()[..ids]); }
+    }
+    let mut pos = 0usize;
+    for v in &parts {
+        out.extend_from_slice(&pos.to_le_bytes()[..offsets]);
+        pos += v.len();
+    }
+    out.extend_from_slice(&pos.to_le_bytes()[..offsets]);
+    for v in parts { out.extend_from_slice(&v); }
+    Ok(out)
+}
+
+// A group borrows its first descendant for the name and annotation. Only
+// leaves consume positions. An empty list consumes one position on every leaf.
+struct Node<'a> {
+    leaf: &'a Leaf,
+    depth: usize,
+    def: u8,
+    rep: u8,
+    children: Vec<Node<'a>>,
+    index: usize,
+    bytes: Reader<'a>,
+    tag: u8,
+}
+
+impl<'a> Node<'a> {
+    fn build(cols: &[&'a Leaf], depth: usize, def: u8, rep: u8) -> Outcome<Self> {
+        let leaf = cols[0];
+        let mode = leaf.annotations[depth].repetition;
+        let def = def + (mode != 0) as u8;
+        let rep = rep + (mode == 2) as u8;
+        let mut children = Vec::new();
+        if cols.iter().any(|l| l.path.len() == depth+1) {
+            if cols.len() != 1 { return Err("duplicate Variant path"); }
+        } else {
+            for group in cols.chunk_by(|a,b| a.path[depth+1] == b.path[depth+1]) {
+                children.push(Self::build(group, depth+1, def, rep)?);
+            }
+            let mut names: Vec<&str> = children.iter().map(|c| c.name()).collect();
+            names.sort_unstable();
+            if names.windows(2).any(|pair| pair[0] == pair[1]) { return Err("duplicate Variant field"); }
+        }
+        Ok(Self { leaf, depth, def, rep, children, index: 0, bytes: Reader::new(&leaf.values), tag: 0 })
+    }
+
+    fn name(&self) -> &'a str { self.leaf.path[self.depth].as_str() }
+    fn mode(&self) -> usize { self.leaf.annotations[self.depth].repetition }
+    fn list(&self) -> bool {
+        let a = &self.leaf.annotations[self.depth];
+        matches!(a.logical, Some(LogicalType::List)) || a.converted == Some(3)
+    }
+    fn plain(&self) -> bool {
+        let a = &self.leaf.annotations[self.depth];
+        a.logical.is_none() && a.converted.is_none()
+    }
+    fn binary(&self) -> bool {
+        self.children.is_empty() && self.leaf.typ == 6 && self.plain()
+    }
+
+    fn check_pair(&mut self, root: bool, element: bool, compat: bool) -> Outcome<()> {
+        let mut metadata = false;
+        let mut raw = None;
+        let mut typed = false;
+        for c in &mut self.children {
+            match c.name() {
+                "metadata" if root && c.binary() && c.mode() == 0 => metadata = true,
+                "value" if c.binary() && c.mode() != 2 => raw = Some(c.mode()),
+                "typed_value" if c.mode() == 1 => {
+                    typed = true;
+                    if c.children.is_empty() {
+                        c.tag = primitive(c.leaf)?;
+                    } else if c.list() {
+                        let [list] = c.children.as_mut_slice() else { return Err("invalid Variant list"); };
+                        if list.mode() != 2 || !list.plain() { return Err("invalid Variant repetition"); }
+                        let [item] = list.children.as_mut_slice() else { return Err("invalid Variant element"); };
+                        if item.mode() != 0 || !item.plain() { return Err("expected required Variant element"); }
+                        item.check_pair(false, true, compat)?;
+                    } else if c.plain() {
+                        for field in &mut c.children {
+                            if !field.plain() || (field.mode() != 0 && !(compat && field.mode() == 1)) {
+                                return Err("expected required Variant field");
+                            }
+                            field.check_pair(false, false, compat)?;
+                        }
+                    } else { return Err("unsupported shredded group"); }
+                }
+                _ => return Err("invalid Variant child"),
+            }
+        }
+        if metadata != root || (raw.is_none() && (!typed || (!compat && !element))) ||
+            (raw == Some(0) && (typed || !root)) {
+            return Err("invalid Variant value layout");
+        }
+        Ok(())
+    }
+
+    fn first(&self) -> &Self {
+        match self.children.first() { Some(c) => c.first(), None => self }
+    }
+
+    fn repetition(&self) -> u8 {
+        let c = self.first();
+        c.leaf.repetitions.get(c.index).copied().unwrap_or(0)
+    }
+
+    fn level(&self) -> Outcome<u8> {
+        let c = self.first();
+        if c.def == 0 { return Ok(0); }
+        c.leaf.definitions.get(c.index).copied().ok_or("short Variant column")
+    }
+
+    fn absent(&mut self, d: u8, rep: u8) -> Outcome<()> {
+        if self.children.is_empty() {
+            if self.level()? != d || self.repetition() != rep { return Err("inconsistent Variant levels"); }
+            self.index += 1;
+        }
+        for c in &mut self.children { c.absent(d, rep)?; }
+        Ok(())
+    }
+
+    fn present(&mut self, rep: u8) -> Outcome<bool> {
+        let d = self.level()?;
+        if self.repetition() != rep { return Err("inconsistent Variant repetition"); }
+        if d >= self.def { return Ok(true); }
+        if self.mode() == 0 || d+1 != self.def { return Err("inconsistent Variant definition"); }
+        self.absent(d, rep)?;
+        Ok(false)
+    }
+
+    fn take(&mut self) -> Outcome<&'a [u8]> {
+        self.index += 1;
+        let n = match self.leaf.typ {
+            0 => 1,
+            6 => u32::from_le_bytes(self.bytes.take(4)?.try_into().unwrap()) as usize,
+            _ => self.leaf.width,
+        };
+        self.bytes.take(n)
+    }
+
+    fn finish(&self) -> Outcome<()> {
+        if self.children.is_empty() &&
+            ((self.def > 0 && self.index != self.leaf.definitions.len()) || self.bytes.pos != self.bytes.data.len()) {
+            return Err("trailing Variant column data");
+        }
+        for c in &self.children { c.finish()?; }
+        Ok(())
+    }
+
+    fn pair(&mut self, dict: &[&str], rep: u8, compat: bool) -> Outcome<Option<Vec<u8>>> {
+        let mut raw = None;
+        let mut typed = None;
+        for c in &mut self.children {
+            match c.name() {
+                "value" => if c.present(rep)? { raw = Some(c.take()?); },
+                "typed_value" => if c.present(rep)? { typed = Some(c); },
+                _ => {} // metadata is read first, irrespective of column order
+            }
+        }
+        let Some(typed) = typed else { return Ok(raw.map(|b| b.to_vec())); };
+        if !typed.children.is_empty() && !typed.list() {
+            return Ok(Some(typed.object(dict, raw, rep, compat)?));
+        }
+        if raw.is_some() { return Err("conflicting value and typed_value"); }
+        if typed.list() {
+            let list = &mut typed.children[0];
+            let mut parts = Vec::new();
+            if list.present(rep)? {
+                let mut next = rep;
+                loop {
+                    let item = &mut list.children[0];
+                    if !item.present(next)? { return Err("missing Variant element"); }
+                    parts.push(item.pair(dict, next, compat)?.unwrap_or_else(|| vec![0]));
+                    next = list.rep;
+                    if list.repetition() != next { break; }
+                }
+            }
+            return Ok(Some(container(None, parts)?));
+        }
+        Ok(Some(encode(typed.leaf, typed.tag, typed.take()?)?))
+    }
+
+    fn object(&mut self, dict: &[&str], raw: Option<&[u8]>, rep: u8, compat: bool) -> Outcome<Vec<u8>> {
+        let mut entries = Vec::new();
+        if let Some(bytes) = raw {
+            for (id, data) in variant::object_fields(bytes, dict)? {
+                if self.children.iter().any(|c| c.name() == dict[id]) {
+                    if compat { continue; }
+                    return Err("duplicate shredded Variant field");
+                }
+                entries.push((id, data.to_vec()));
+            }
+        }
+        for field in &mut self.children {
+            if !field.present(rep)? { continue; }
+            if let Some(v) = field.pair(dict, rep, compat)? {
+                let id = dict.iter().position(|&name| name == field.name()).ok_or("missing Variant key")?;
+                entries.push((id, v));
+            }
+        }
+        entries.sort_unstable_by(|a, b| dict[a.0].cmp(dict[b.0]));
+        let (ids, parts): (Vec<usize>, Vec<Vec<u8>>) = entries.into_iter().unzip();
+        container(Some(&ids), parts)
+    }
+}
+
+impl PhysicalTable {
+    /// Reassemble one binary Variant per row. A null Parquet group is None.
+    pub fn variants(&self, path: &[&str]) -> Outcome<Vec<Option<VariantRecord<'_>>>> {
+        self.reconstruct(path, false)
+    }
+
+    /// Additionally tolerate omitted value columns and optional field groups.
+    /// Shredded fields take precedence over overlapping residual object keys.
+    pub fn variants_compatible(&self, path: &[&str]) -> Outcome<Vec<Option<VariantRecord<'_>>>> {
+        self.reconstruct(path, true)
+    }
+
+    fn reconstruct(&self, path: &[&str], compat: bool) -> Outcome<Vec<Option<VariantRecord<'_>>>> {
+        let depth = path.len().checked_sub(1).ok_or("empty Variant path")?;
+        let cols: Vec<&Leaf> = self.columns().iter().filter(|l| l.path.len() > depth &&
+            l.path.iter().zip(path).all(|(a, b)| a.as_str() == *b)).collect();
+        let first = cols.first().ok_or("unknown Variant path")?;
+        if !matches!(first.annotations[depth].logical, Some(LogicalType::Variant { version: None | Some(1) })) ||
+            first.annotations[..=depth].iter().any(|a| a.repetition == 2) {
+            return Err("expected non-repeated Variant v1");
+        }
+        let parents = first.annotations[..depth].iter().filter(|a| a.repetition == 1).count();
+        let mut root = Node::build(&cols, depth, parents as u8, 0)?;
+        root.check_pair(true, false, compat)?;
+        let index = root.children.iter().position(|c| c.name() == "metadata").ok_or("missing Variant metadata")?;
+        let mut rows = Vec::new();
+        for _ in 0..self.rows() {
+            let d = root.level()?;
+            if d < root.def {
+                root.absent(d, 0)?;
+                rows.push(None);
+                continue;
+            }
+            let m = &mut root.children[index];
+            if !m.present(0)? { return Err("absent Variant metadata"); }
+            let metadata = m.take()?;
+            let dict = variant::names(metadata)?;
+            let value = root.pair(&dict, 0, compat)?.unwrap_or_else(|| vec![0]);
+            variant::validate_variant_parts(metadata, &value)?;
+            rows.push(Some(VariantRecord { metadata, value }));
+        }
+        root.finish()?;
+        Ok(rows)
+    }
+}
