@@ -424,7 +424,7 @@ fn group_rows(meta: &Reader, groups: usize) -> Outcome<usize> {
 /// are never used by this API. Drop order hints if any label was removed.
 pub fn decode_physical_compatible(file: &[u8]) -> Outcome<(PhysicalTable, Repairs)> {
     let mut repairs = Repairs::default();
-    let table = read_table(file, PhysicalLimits::default(), Some(&mut repairs))?;
+    let table = read_table(file, PhysicalLimits::default(), Some(&mut repairs), None)?;
     Ok((table, repairs))
 }
 
@@ -435,10 +435,18 @@ pub fn decode_physical(file: &[u8]) -> Outcome<PhysicalTable> {
 
 /// Read trusted files with explicit page and dictionary limits.
 pub fn decode_physical_with_limits(file: &[u8], limits: PhysicalLimits) -> Outcome<PhysicalTable> {
-    read_table(file, limits, None)
+    read_table(file, limits, None, None)
 }
 
-fn read_table(file: &[u8], limits: PhysicalLimits, mut repairs: Option<&mut Repairs>) -> Outcome<PhysicalTable> {
+/// Reuse value and level allocations by column position. Parse the schema
+/// anew on every call. An error leaves the output empty.
+pub fn read_physical_into(file: &[u8], out: &mut Option<PhysicalTable>) -> Outcome<()> {
+    *out = Some(read_table(file, PhysicalLimits::default(), None, out.take())?);
+    Ok(())
+}
+
+fn read_table(file: &[u8], limits: PhysicalLimits, mut repairs: Option<&mut Repairs>,
+              previous: Option<PhysicalTable>) -> Outcome<PhysicalTable> {
     let (data, mut meta) = wire::footer(file)?;
     let start = meta.pos;
     let (mut leaves, schema) = if let Some(ref mut report) = repairs {
@@ -449,6 +457,16 @@ fn read_table(file: &[u8], limits: PhysicalLimits, mut repairs: Option<&mut Repa
         let leaves = schema(&mut meta)?;
         (leaves, meta.data[start..meta.pos].to_vec())
     };
+    if let Some(old) = previous {
+        for (leaf, column) in leaves.iter_mut().zip(old.leaves) {
+            leaf.definitions = column.definitions;
+            leaf.repetitions = column.repetitions;
+            leaf.values = column.values;
+            leaf.definitions.clear();
+            leaf.repetitions.clear();
+            leaf.values.clear();
+        }
+    }
     let mut rows = meta.integer(2, 3, 6)?;
     meta.required(3, 4, 9)?;
     let groups = meta.list(12)?;
@@ -526,17 +544,36 @@ pub fn encode_physical(table: &PhysicalTable) -> Outcome<Vec<u8>> {
 
 /// Re-encode compatible leaves with a preferred value encoding.
 pub fn encode_physical_as(table: &PhysicalTable, preferred: crate::Encoding) -> Outcome<Vec<u8>> {
+    let mut out = Vec::new();
+    encode_table_into(table, &mut out, Layout::V1(preferred))?;
+    Ok(out)
+}
+
+impl PhysicalTable {
+    /// Write one group with one V2 data page per leaf. Reuse the output
+    /// allocation. As with encode_physical, omit statistics and indexes.
+    pub fn write_v2(&self, out: &mut Vec<u8>, options: PhysicalV2) -> Outcome<()> {
+        encode_table_into(self, out, options.layout(false)?)
+    }
+}
+
+fn encode_table_into(table: &PhysicalTable, out: &mut Vec<u8>, layout: Layout) -> Outcome<()> {
     use crate::write::{int, structs};
-    let mut out = b"PAR1".to_vec();
+    out.clear();
+    if matches!(layout, Layout::V2(_, _)) {
+        let bytes: usize = table.leaves.iter().map(|leaf| leaf.values.len()).sum();
+        out.reserve(bytes + bytes/128 + 4096);
+    }
+    out.extend_from_slice(b"PAR1");
     let mut footer = Vec::new();
     int(&mut footer, 0x15, 1);
     footer.extend_from_slice(&table.schema);
     int(&mut footer, 0x16, table.rows);
     structs(&mut footer, (table.rows > 0) as usize);
     if table.rows > 0 {
-        write_group(&mut out, &mut footer, &table.leaves, table.rows, &table.sorting, Layout::V1(preferred), None, &[])?;
+        write_group(out, &mut footer, &table.leaves, table.rows, &table.sorting, layout, None, &[])?;
     }
-    finish(out, footer, &table.orders, false)
+    finish_into(out, footer, &table.orders, false)
 }
 
 /// Lossless physical rewrite for trusted files. Preserve row group boundaries,
@@ -632,15 +669,20 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
         write_levels(&mut body, leaf.max_def, &leaf.definitions, legacy, v2);
         let def_bytes = body.len() - rep_bytes;
         let legacy_dict = preferred == crate::Encoding::LegacyDictionary;
+        // Required PLAIN values already have exactly the on-disk representation
+        // except for BOOLEAN. Avoid staging a second copy of the entire page.
+        let direct = v2 && preferred == crate::Encoding::Plain && leaf.typ != 0 &&
+                     body.is_empty() && codec == crate::Compression::Uncompressed;
         let mut raw_dict = 0;
-        let encoding = if (legacy_dict || preferred == crate::Encoding::Dictionary) && leaf.typ != 0 && !leaf.values.is_empty() {
+        let encoding = if direct { 0 } else if (legacy_dict || preferred == crate::Encoding::Dictionary) && leaf.typ != 0 && !leaf.values.is_empty() {
             raw_dict = crate::pack::dictionary(leaf, legacy_dict, out, &mut body, codec, crc)?;
             if legacy_dict { 2 } else { 8 }
         } else {
             crate::pack::values(leaf, preferred, &mut body)?
         };
         let dict_size = out.len() - offset;
-        if body.len() > 0x7fffffff { return Err("physical page too large"); }
+        let raw_size = if direct { leaf.values.len() } else { body.len() };
+        if raw_size > 0x7fffffff { return Err("physical page too large"); }
         // The sole data page spans the entire chunk.
         let stats = info.and_then(|c| c.statistics.as_ref()).filter(|_| !indexed);
         let mut nulls = 0;
@@ -650,7 +692,11 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
             let page = crate::write::V2 {
                 positions: count, nulls, rows, encoding, definitions: def_bytes, repetitions: rep_bytes, crc,
             };
-            saved = crate::write::data_v2_with_stats(out, &mut body, codec, page, stats)?;
+            if direct {
+                crate::write::stored_v2(out, &leaf.values, raw_size, page, stats);
+            } else {
+                saved = crate::write::data_v2_with_stats(out, &mut body, codec, page, stats)?;
+            }
         } else {
             int(out, 0x15, 0);
             int(out, 0x15, body.len());
@@ -684,7 +730,11 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
             }
             _ => None,
         };
-        let properties = info.map(|source| ChunkProperties::Physical { source, v2, locations });
+        let properties = match info {
+            Some(source) => Some(ChunkProperties::Physical { source, v2, locations }),
+            None if v2 => Some(ChunkProperties::Compact { v2, pages: 1, fallback: 0 }),
+            None => None,
+        };
         chunk_meta(footer, &leaf.path, leaf.typ, count, &meta, None, properties.as_ref());
     }
     int(footer, 0x16, uncompressed);
@@ -707,7 +757,12 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
     Ok(())
 }
 
-pub(crate) fn finish(mut out: Vec<u8>, mut footer: Vec<u8>, orders: &[usize], properties: bool) -> Outcome<Vec<u8>> {
+pub(crate) fn finish(mut out: Vec<u8>, footer: Vec<u8>, orders: &[usize], properties: bool) -> Outcome<Vec<u8>> {
+    finish_into(&mut out, footer, orders, properties)?;
+    Ok(out)
+}
+
+fn finish_into(out: &mut Vec<u8>, mut footer: Vec<u8>, orders: &[usize], properties: bool) -> Outcome<()> {
     use crate::write::structs;
     // Only the three known empty union arms can be reconstituted from
     // their tags. Omit the optional list if a future arm carries data.
@@ -724,7 +779,7 @@ pub(crate) fn finish(mut out: Vec<u8>, mut footer: Vec<u8>, orders: &[usize], pr
     out.extend_from_slice(&footer);
     out.extend_from_slice(&(footer.len() as u32).to_le_bytes());
     out.extend_from_slice(b"PAR1");
-    Ok(out)
+    Ok(())
 }
 
 pub(crate) fn variant_table(rows: usize, fields: Vec<u8>, columns: Vec<crate::shred_write::Data>) -> Outcome<Vec<u8>> {

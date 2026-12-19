@@ -1159,3 +1159,30 @@ fn physical_v2_codecs_and_layouts() {
         assert!(rewrite_v2_as(&file, PhysicalV2 { encoding, ..PhysicalV2::default() }, false).is_err());
     }
 }
+
+#[test]
+fn physical_v2_buffers_and_schema_changes() {
+    let wide = encode(&[col("a", &[3, 2, 1]), col("b", &[4, 5, 6])], 2, 1).unwrap();
+    let narrow = encode(&[col("other", &[-9])], 3, 2).unwrap();
+    let mut table = None;
+    let mut out = Vec::with_capacity(8192);
+    let options = PhysicalV2::default();
+    read_physical_into(&wide, &mut table).unwrap();
+    let capacity = table.as_ref().unwrap().columns()[0].values.capacity();
+    for file in [&narrow, &wide] {
+        read_physical_into(file, &mut table).unwrap();
+        let t = table.as_ref().unwrap();
+        assert!(t.columns()[0].values.capacity() >= capacity);
+        t.write_v2(&mut out, options).unwrap();
+        let before = decode(file).unwrap();
+        let after = decode(&out).unwrap();
+        assert_eq!(before.len(), after.len());
+        for (a, b) in before.iter().zip(after.iter()) {
+            assert_eq!(a.name, b.name);
+            assert_eq!(a.values, b.values);
+        }
+        assert_eq!(metadata(&out).unwrap().groups.len(), 1);
+    }
+    assert!(read_physical_into(&wide[..wide.len()-1], &mut table).is_err());
+    assert!(table.is_none());
+}
