@@ -93,6 +93,28 @@ fn delta(r: &mut Reader, n: usize, width: usize, out: &mut Vec<i64>) -> Outcome<
                         out.extend_from_slice(&batch);
                         i += 8;
                     }
+                } else if bits <= 16 {
+                    // Eight residuals occupy exactly 'bits' bytes. Two
+                    // overlapping loads give four values each, including
+                    // widths whose middle value ends on a half byte.
+                    let mask = (1u64 << bits) - 1;
+                    while i + 8 <= count {
+                        let start = i/8 * bits;
+                        let block = &bytes[start..start+bits];
+                        let lo = u64::from_le_bytes(block[..8].try_into().unwrap());
+                        let hi = u64::from_le_bytes(block[bits-8..].try_into().unwrap()) >> (64-4*bits);
+                        let mut batch = [0i64; 8];
+                        for j in 0..4 {
+                            prev = narrow(prev.wrapping_add(min).wrapping_add(((lo >> (j*bits)) & mask) as i64), width);
+                            batch[j] = prev;
+                        }
+                        for j in 0..4 {
+                            prev = narrow(prev.wrapping_add(min).wrapping_add(((hi >> (j*bits)) & mask) as i64), width);
+                            batch[4+j] = prev;
+                        }
+                        out.extend_from_slice(&batch);
+                        i += 8;
+                    }
                 }
                 for j in i..count {
                     let d = min.wrapping_add(unpack(bytes, j, bits) as i64);
