@@ -53,6 +53,14 @@ fn excludes<T: Value>(index: &ColumnIndex, i: usize, width: usize, n: usize, low
 }
 
 impl<T> Matches<T> {
+    fn clear(&mut self) {
+        self.rows.clear();
+        self.values.clear();
+        self.decoded_pages = 0;
+        self.skipped_pages = 0;
+        self.bloom_skipped_groups = 0;
+    }
+
     fn collect(&mut self, values: &[i64], field: &Field, base: usize, low: T, high: T) where T: Value {
         self.decoded_pages += 1;
         for (i, &raw) in values.iter().enumerate() {
@@ -83,6 +91,16 @@ pub fn scan_unsigned_range(file: &[u8], column: usize, low: u64, high: u64) -> O
     scan(file, column, low, high, crate::logical::unsigned)
 }
 
+/// Reuse both result vectors for a signed scan. Errors leave no matches.
+pub fn scan_range_into(file: &[u8], column: usize, low: i64, high: i64, out: &mut Matches) -> Outcome<()> {
+    scan_into(file, column, low, high, |leaf| signed(&leaf.annotations[0]), out)
+}
+
+/// Reuse both result vectors for an unsigned scan. Errors leave no matches.
+pub fn scan_unsigned_range_into(file: &[u8], column: usize, low: u64, high: u64, out: &mut Matches<u64>) -> Outcome<()> {
+    scan_into(file, column, low, high, crate::logical::unsigned, out)
+}
+
 /// Inclusive DATE, TIME or TIMESTAMP range in the stored unit. DATE uses
 /// days. No time zone adjustment or unit conversion is applied.
 pub fn scan_temporal_range(file: &[u8], column: usize, low: i64, high: i64) -> Outcome<Matches> {
@@ -100,6 +118,21 @@ pub fn scan_unscaled_range(file: &[u8], column: usize, low: i64, high: i64) -> O
 
 fn scan<T: Value>(file: &[u8], column: usize, low: T, high: T,
                   accepts: fn(&crate::Leaf) -> bool) -> Outcome<Matches<T>> {
+    let mut result = Matches::default();
+    scan_into(file, column, low, high, accepts, &mut result)?;
+    Ok(result)
+}
+
+fn scan_into<T: Value>(file: &[u8], column: usize, low: T, high: T,
+                       accepts: fn(&crate::Leaf) -> bool, result: &mut Matches<T>) -> Outcome<()> {
+    result.clear();
+    let status = scan_pages(file, column, low, high, accepts, result);
+    if status.is_err() { result.clear(); }
+    status
+}
+
+fn scan_pages<T: Value>(file: &[u8], column: usize, low: T, high: T,
+                        accepts: fn(&crate::Leaf) -> bool, result: &mut Matches<T>) -> Outcome<()> {
     if low > high { return Err("reversed range"); }
     let meta = crate::metadata(file)?;
     let leaf = meta.schema.get(column).ok_or("unknown scan column")?;
@@ -111,7 +144,6 @@ fn scan<T: Value>(file: &[u8], column: usize, low: T, high: T,
     }
     if meta.rows > 67108864 { return Err("too many scan rows"); }
     let ordered = meta.orders.get(column).copied() == Some(1);
-    let mut result = Matches::default();
     let mut field = Field { width: leaf.width, optional: leaf.max_def > 0, valid: Vec::new() };
     let mut values = Vec::new();
     let mut base = 0;
@@ -182,5 +214,5 @@ fn scan<T: Value>(file: &[u8], column: usize, low: T, high: T,
         }
         base += group.rows;
     }
-    Ok(result)
+    Ok(())
 }
