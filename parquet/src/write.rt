@@ -1,4 +1,4 @@
-use crate::{Column, Field, Outcome};
+use crate::{Column, Field, Outcome, Compression};
 
 // Compact Protocol. Field headers encode (field id delta << 4) | type.
 // Counts, sizes and tags are nonnegative. CRC bits use full signed zigzag.
@@ -49,7 +49,7 @@ fn page(out: &mut Vec<u8>, values: &[i64]) {
 
 // A single bit-packed run, padded to a multiple of eight levels. Required
 // columns omit the level stream. Nulls consume no bytes in the value stream.
-fn page_v2(out: &mut Vec<u8>, values: &[i64], field: &Field, start: usize) -> Outcome<()> {
+fn page_v2(out: &mut Vec<u8>, values: &[i64], field: &Field, start: usize, codec: Compression) -> Outcome<usize> {
     let mut body = Vec::new();
     if field.optional {
         let valid = &field.valid[start..start + values.len()];
@@ -75,8 +75,16 @@ fn page_v2(out: &mut Vec<u8>, values: &[i64], field: &Field, start: usize) -> Ou
         }
     }
     if body.len() > 0x7fffffff { return Err("V2 page too large"); }
+    let size = body.len();
+    if codec != Compression::Uncompressed && size > levels {
+        let packed = crate::compress::block(codec, &body[levels..]);
+        if packed.len() < size - levels {
+            body.truncate(levels);
+            body.extend_from_slice(&packed);
+        }
+    }
     int(out, 0x15, 3); // DATA_PAGE_V2
-    int(out, 0x15, body.len());
+    int(out, 0x15, size);
     int(out, 0x15, body.len());
     let crc = crate::crc::checksum(&body);
     out.push(0x15);
@@ -88,12 +96,13 @@ fn page_v2(out: &mut Vec<u8>, values: &[i64], field: &Field, start: usize) -> Ou
     int(out, 0x15, 0); // PLAIN
     int(out, 0x15, levels);
     int(out, 0x15, 0); // no repetition levels
-    out.extend_from_slice(&[0x12, 0, 0]); // is_compressed = false
+    let saved = size - body.len();
+    out.extend_from_slice(&[if saved == 0 { 0x12 } else { 0x11 }, 0, 0]);
     out.extend_from_slice(&body);
-    Ok(())
+    Ok(saved)
 }
 
-pub fn chunk_meta(out: &mut Vec<u8>, path: &[String], typ: usize, rows: usize, offset: usize, size: usize) {
+pub fn chunk_meta(out: &mut Vec<u8>, path: &[String], typ: usize, rows: usize, offset: usize, size: usize, codec: Compression, saved: usize) {
     int(out, 0x26, 0); // deprecated file_offset
     out.push(0x1c); // ColumnMetaData
     int(out, 0x15, typ);
@@ -106,9 +115,9 @@ pub fn chunk_meta(out: &mut Vec<u8>, path: &[String], typ: usize, rows: usize, o
         varint(out, path.len());
     }
     for name in path { binary(out, name); }
-    int(out, 0x15, 0); // UNCOMPRESSED
+    int(out, 0x15, codec.id());
     int(out, 0x16, rows);
-    int(out, 0x16, size);
+    int(out, 0x16, size + saved);
     int(out, 0x16, size);
     int(out, 0x26, offset);
     out.extend_from_slice(&[0, 0]);
@@ -142,12 +151,18 @@ pub fn encode(cols: &[Column], group_rows: usize, page_rows: usize) -> Outcome<V
 
 /// Overwrite an existing buffer. Discard the contents on error.
 pub fn encode_into(cols: &[Column], group_rows: usize, page_rows: usize, out: &mut Vec<u8>) -> Outcome<()> {
-    write(cols, None, group_rows, page_rows, out)
+    write(cols, None, group_rows, page_rows, Compression::Uncompressed, out)
 }
 
 /// Write checked INT32/INT64 data pages (V2) with CRC32, retaining nulls.
 /// Required fields must have empty validity vectors.
 pub fn encode_table(cols: &[Column], fields: &[Field], group_rows: usize, page_rows: usize) -> Outcome<Vec<u8>> {
+    encode_table_compressed(cols, fields, group_rows, page_rows, Compression::Uncompressed)
+}
+
+/// Compress the non-null V2 value stream only when doing so saves space.
+pub fn encode_table_compressed(cols: &[Column], fields: &[Field], group_rows: usize, page_rows: usize,
+                               codec: Compression) -> Outcome<Vec<u8>> {
     if cols.len() != fields.len() { return Err("schema length mismatch"); }
     for (col, f) in cols.iter().zip(fields) {
         if (f.width != 4 && f.width != 8) || f.valid.len() != (if f.optional { col.values.len() } else { 0 }) {
@@ -155,11 +170,11 @@ pub fn encode_table(cols: &[Column], fields: &[Field], group_rows: usize, page_r
         }
     }
     let mut bytes = Vec::new();
-    write(cols, Some(fields), group_rows, page_rows, &mut bytes)?;
+    write(cols, Some(fields), group_rows, page_rows, codec, &mut bytes)?;
     Ok(bytes)
 }
 
-fn write(cols: &[Column], fields: Option<&[Field]>, group_rows: usize, page_rows: usize, out: &mut Vec<u8>) -> Outcome<()> {
+fn write(cols: &[Column], fields: Option<&[Field]>, group_rows: usize, page_rows: usize, codec: Compression, out: &mut Vec<u8>) -> Outcome<()> {
     if cols.is_empty() || group_rows == 0 || crate::plain::page_size(page_rows).is_none() {
         return Err("invalid column count or group/page size");
     }
@@ -189,23 +204,26 @@ fn write(cols: &[Column], fields: Option<&[Field]>, group_rows: usize, page_rows
     while start < rows {
         let count = group_rows.min(rows - start);
         let group_offset = out.len();
+        let mut group_saved = 0;
         structs(&mut footer, cols.len());
         for (i, col) in cols.iter().enumerate() {
             let offset = out.len();
+            let mut saved = 0;
             let mut width = 8;
             let mut pos = start;
             for values in col.values[start..start + count].chunks(page_rows) {
                 if let Some(f) = fields {
                     width = f[i].width;
-                    page_v2(out, values, &f[i], pos)?;
+                    saved += page_v2(out, values, &f[i], pos, codec)?;
                     pos += values.len();
                 } else {
                     page(out, values);
                 }
             }
-            chunk_meta(&mut footer, std::slice::from_ref(&col.name), width / 4, count, offset, out.len() - offset);
+            chunk_meta(&mut footer, std::slice::from_ref(&col.name), width / 4, count, offset, out.len() - offset, codec, saved);
+            group_saved += saved;
         }
-        int(&mut footer, 0x16, out.len() - group_offset);
+        int(&mut footer, 0x16, out.len() - group_offset + group_saved);
         int(&mut footer, 0x16, count);
         footer.push(0);
         start += count;

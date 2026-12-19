@@ -39,6 +39,8 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
 "PageHeader.crc" = "test_checksum"
 
 [write]
+"CompressionCodec.SNAPPY" = "test_write_compressed"
+"CompressionCodec.LZ4_RAW" = "test_write_compressed"
 "FieldRepetitionType.REPEATED" = "test_nested"
 "Type.BOOLEAN" = "test_physical_types"
 "Type.INT96" = "test_physical_types"

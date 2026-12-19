@@ -323,7 +323,7 @@ pub fn encode_physical(table: &PhysicalTable) -> Outcome<Vec<u8>> {
             int(&mut out, 0x15, count);
             out.extend_from_slice(&[0x15, 0, 0x15, 6, 0x15, 6, 0, 0]);
             out.extend_from_slice(&body);
-            chunk_meta(&mut footer, &leaf.path, leaf.typ, count, offset, out.len() - offset);
+            chunk_meta(&mut footer, &leaf.path, leaf.typ, count, offset, out.len() - offset, crate::Compression::Uncompressed, 0);
         }
         int(&mut footer, 0x16, out.len() - 4);
         int(&mut footer, 0x16, table.rows);

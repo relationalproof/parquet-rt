@@ -1,10 +1,12 @@
-//! In-memory Parquet for flat integer columns.
+//! In-memory Parquet for typed integers and nested physical columns.
 #![targets("x86_64-linux")]
 #![dialect(Rust)]
 
 mod bounds;
 mod codec;
 mod compact;
+mod compress;
+pub use compress::Compression;
 mod crc;
 mod encoding;
 mod levels;
@@ -16,7 +18,7 @@ mod wire;
 mod write;
 
 pub use read::{decode, decode_into, decode_table, Field};
-pub use write::{encode, encode_into, encode_table};
+pub use write::{encode, encode_into, encode_table, encode_table_compressed};
 
 pub type Outcome<T> = Result<T, &'static str>;
 

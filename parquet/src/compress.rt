@@ -1,0 +1,91 @@
+//! Raw block compression. A 16-bit history distance works with both formats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Compression {
+    Uncompressed,
+    Snappy,
+    Lz4Raw,
+}
+
+impl Compression {
+    pub fn id(self) -> usize {
+        match self {
+            Self::Uncompressed => 0,
+            Self::Snappy => 1,
+            Self::Lz4Raw => 7,
+        }
+    }
+}
+
+fn literal(out: &mut Vec<u8>, data: &[u8]) {
+    if data.is_empty() { return; }
+    let len = data.len() - 1;
+    if len < 60 {
+        out.push((len as u8) << 2);
+    } else {
+        let n = ((usize::BITS - len.leading_zeros()) as usize + 7) / 8;
+        out.push(((59 + n) as u8) << 2);
+        out.extend_from_slice(&len.to_le_bytes()[..n]);
+    }
+    out.extend_from_slice(data);
+}
+
+fn extra(out: &mut Vec<u8>, mut n: usize) {
+    if n >= 15 {
+        n -= 15;
+        while n >= 255 {
+            out.push(255);
+            n -= 255;
+        }
+        out.push(n as u8);
+    }
+}
+
+fn sequence(out: &mut Vec<u8>, codec: Compression, literals: &[u8], offset: u16, mut len: usize) {
+    if codec == Compression::Snappy {
+        literal(out, literals);
+        while len > 0 {
+            let take = len.min(64);
+            out.push((((take - 1) as u8) << 2) | 2);
+            out.extend_from_slice(&offset.to_le_bytes());
+            len -= take;
+        }
+    } else {
+        let code = if len == 0 { 0 } else { len - 4 };
+        out.push(((literals.len().min(15) << 4) | code.min(15)) as u8);
+        extra(out, literals.len());
+        out.extend_from_slice(literals);
+        if len != 0 {
+            out.extend_from_slice(&offset.to_le_bytes());
+            extra(out, code);
+        }
+    }
+}
+
+pub fn block(codec: Compression, input: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    if codec == Compression::Snappy { crate::write::varint(&mut out, input.len()); }
+    let mut last = vec![usize::MAX; 4096];
+    let mut pos = 0;
+    let mut start = 0;
+    // LZ4 requires a final literal run of at least five bytes and the
+    // last match must begin at least twelve bytes before the end.
+    while pos + 12 <= input.len() {
+        let word = u32::from_le_bytes(input[pos..pos + 4].try_into().unwrap());
+        let slot = (word.wrapping_mul(2654435761) >> 20) as usize;
+        let prev = last[slot];
+        last[slot] = pos;
+        if prev >= pos || pos - prev > 65535 || input[prev..prev + 4] != input[pos..pos + 4] {
+            pos += 1;
+            continue;
+        }
+        let mut len = 4;
+        while pos + len + 5 < input.len() && input[prev + len] == input[pos + len] {
+            len += 1;
+        }
+        sequence(&mut out, codec, &input[start..pos], (pos - prev) as u16, len);
+        pos += len;
+        start = pos;
+    }
+    sequence(&mut out, codec, &input[start..], 0, 0);
+    out
+}

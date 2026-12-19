@@ -61,15 +61,19 @@ fn inspect(file: &[u8]) -> Outcome<Vec<u8>> {
 
 fn run() -> Outcome<()> {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() == 4 && (args[1] == "inspect" || args[1] == "rewrite" || args[1] == "physical") {
+    if args.len() == 4 && (args[1] == "inspect" || args[1] == "rewrite" || args[1] == "physical" || args[1] == "snappy" || args[1] == "lz4") {
         let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
         let bytes = if args[1] == "physical" {
             parquet::encode_physical(&parquet::decode_physical(&data)?)?
         } else if args[1] == "rewrite" {
             let (cols, fields) = parquet::decode_table(&data)?;
             parquet::encode_table(&cols, &fields, 257, 63)?
-        } else {
+        } else if args[1] == "inspect" {
             inspect(&data)?
+        } else {
+            let (cols, fields) = parquet::decode_table(&data)?;
+            let codec = if args[1] == "snappy" { parquet::Compression::Snappy } else { parquet::Compression::Lz4Raw };
+            parquet::encode_table_compressed(&cols, &fields, 1024, 256, codec)?
         };
         return fs::write(args[3].as_str(), &bytes[..]).map_err(|_| "cannot write output");
     }
