@@ -69,7 +69,14 @@ class FloatBench(unittest.TestCase):
         self.check_archive("nullable-floats", "3ee2baa88ffdb0dcec25eb059e9c6be09323fa35", True)
 
     def test_binary_archive(self):
-        self.check_archive("binary", "c11c1379ba9f95c42d59d4c2c076fcb1f894f55b", True, blobs=True)
+        self.check_archive("binary", "284c54619b08dec498f6d3e7a66845296304f964", True, blobs=True)
+
+    def test_binary_repeat_archive(self):
+        self.check_archive("binary-repeat", "284c54619b08dec498f6d3e7a66845296304f964", True, blobs=True)
+        root = Path(__file__).resolve().parents[1] / "results"
+        _, sizes, cpu = floats.load(root/"binary.csv", True, True)
+        _, repeat_sizes, repeat_cpu = floats.load(root/"binary-repeat.csv", True, True)
+        self.assertEqual((sizes, cpu), (repeat_sizes, repeat_cpu))
 
     def check_archive(self, name, revision, nullable, blobs=False):
         root = Path(__file__).resolve().parents[1]
@@ -78,7 +85,7 @@ class FloatBench(unittest.TestCase):
         self.assertEqual((root/f"reports/{name}.md").read_text(), text)
         with self.assertRaisesRegex(ValueError, "header"):
             floats.load(path, not nullable)
-        self.assertEqual(losses, 1 if blobs else 0)
+        self.assertEqual(losses, 0)
         with tempfile.TemporaryDirectory() as tmp:
             changed = Path(tmp)/"timings"
             rows = list(csv.reader(path.read_text().splitlines()))
