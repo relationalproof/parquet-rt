@@ -721,3 +721,22 @@ fn multiple_flat_columns() {
     cols[0].values.pop();
     assert!(write(&cols, &mut file).is_err());
 }
+
+#[test]
+fn compact_single_writer_and_legacy_levels() {
+    let batch = FlatI64 {
+        name: "events".to_string(), definitions: Some(vec![0,1,1,0,1,0,0,1,0]),
+        values: vec![i64::MIN, 3, -5, i64::MAX],
+    };
+    let mut file = Vec::new();
+    assert!(batch.write(&mut file, 0, 1, Encoding::Plain, Compression::Snappy).is_err());
+    assert!(batch.write(&mut file, 3, 1, Encoding::Delta, Compression::Snappy).is_err());
+    batch.write(&mut file, 4, 2, Encoding::Plain, Compression::Uncompressed).unwrap();
+    let table = decode_physical(&file).unwrap();
+    let packed = encode_physical_as(&table, Encoding::LegacyLevels).unwrap();
+    let mut back = FlatI64::default();
+    back.read(&packed).unwrap();
+    assert_eq!(back.name, batch.name);
+    assert_eq!(back.definitions, batch.definitions);
+    assert_eq!(back.values, batch.values);
+}
