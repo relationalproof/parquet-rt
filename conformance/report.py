@@ -10,7 +10,7 @@ import unittest
 from conformance.performance import performance
 from conformance.test_compatible import COMPATIBLE
 from conformance.test_crypto import FILES as ENCRYPTED_FILES
-from conformance.test_corpus import BAD_CRC, GOLDEN, PHYSICAL_CRC, STRUCTURAL, scan
+from conformance.test_corpus import BAD_CRC, GOLDEN, PHYSICAL_CRC, REJECTIONS, scan
 from conformance.test_variant import BAD_VARIANTS
 from conformance.test_physical import PHYSICAL
 from conformance.test_matrix import ENGINES
@@ -110,8 +110,9 @@ def compatibility():
     rewrites = scan(True)
     encrypted = {p.relative_to(CORPUS).as_posix() for p in ENCRYPTED_FILES}
     checked = GOLDEN | PHYSICAL | COMPATIBLE | encrypted | {"data/large_string_map.brotli.parquet"}
-    if not checked <= results.keys():
-        raise ValueError("unknown corpus paths")
+    categories = [checked, BAD_VARIANTS, {BAD_CRC, PHYSICAL_CRC}, set(REJECTIONS)]
+    if set().union(*categories) != results.keys() or sum(map(len, categories)) != len(results):
+        raise ValueError("each fixture needs exactly one physical value or rejection check")
     matrix = ["| Writer ↓ / Reader → | " + " | ".join(ENGINES) + " |",
               "|---|" + "---|" * len(ENGINES)]
     for name in ENGINES:
@@ -129,8 +130,9 @@ def compatibility():
                "and a zero file count with six rows in its group. The strict reader still rejects these files.",
                "The [large map check](../conformance/test_physical.py) raises the physical reader limits",
                "and checks all bytes and levels using lossless runs. It does not rewrite the 2 GiB column.",
-               f"{len(STRUCTURAL)} additional physical rewrites completed without a value oracle. These include",
-               "negative fixtures. A structural rewrite is not evidence of correct logical interpretation.",
+               "For incorrect_map_schema, copies of both footers omit MAP group labels so PyArrow can",
+               "compare the stored optional keys and values. This does not validate the input MAP schema.",
+               "The zero-bit dictionary fixture ARROW-GH-43605 is compared against PyArrow.",
                "For FILE and FINITE_VECTOR, the [annotation tests](../conformance/test_annotations.py) check",
                "the tags and compare values as structs or lists in copies with the new logical tags removed.",
                "The 137 shredded Variant cases check stored fields and values, without reconstructing Variant objects.",
@@ -138,7 +140,8 @@ def compatibility():
                "The [Variant validator](../conformance/test_variant.py) accepts 137 binary reference",
                "records and rejects all 14 invalid metadata/value pairs extracted from unannotated binary columns.",
                "Both APIs have explicit corrupt-page CRC rejection checks.",
-               "All other rejections are observations, including unsupported features and malformed fixtures.",
+               f"Both bad CRC files and {len(REJECTIONS)} other malformed files have pinned physical rejection tests.",
+               "A pinned error records the observed failure path. It may precede the reported upstream defect.",
                "Rejection alone does not establish correct error handling for a format feature.", "",
                "| File | Integer API | Physical rewrite |", "|---|---|---|"]
     for name, observed in results.items():
@@ -154,12 +157,10 @@ def compatibility():
             physical = "default limit exceeded, values checked with raised limits"
         elif name in BAD_VARIANTS:
             physical = "binary values checked, Variant validator rejected payload"
-        elif name in STRUCTURAL:
-            physical = "rewritten, values unchecked"
         elif name in (BAD_CRC, PHYSICAL_CRC):
             physical = "CRC rejection checked"
         else:
-            physical = f"rejected — {rewrites[name]}"
+            physical = f"rejection checked — {rewrites[name]}"
         matrix.append(f"| `{name}` | {label} | {physical} |")
     return """# Compatibility
 

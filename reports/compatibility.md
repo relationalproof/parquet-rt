@@ -16,8 +16,8 @@ These cells reflect this fixture only.
 ## Apache corpus
 
 [Pinned corpus](https://github.com/apache/parquet-testing/tree/dd09f3582a7aa86ad6cc6d8445972c845b7b9698). Scanned 261 .parquet and .parquet.encrypted files.
-234 distinct files have passing value checks, excluding invalid binary Variant payloads.
-Both keyless APIs scan all files. The default physical rewrite accounts for 216 checks.
+236 distinct files have passing value checks, excluding invalid binary Variant payloads.
+Both keyless APIs scan all files. The default physical rewrite accounts for 218 checks.
 The [provider tests](../conformance/test_crypto.py) compare 14 encrypted files
 with parquet-java, including the external key fixture. These use public test keys.
 The comparison checks every leaf value and repetition count, including binary and float bits.
@@ -26,8 +26,9 @@ These verify INT32 bytes under an invalid UUID label, 96-bit physical timestamp 
 and a zero file count with six rows in its group. The strict reader still rejects these files.
 The [large map check](../conformance/test_physical.py) raises the physical reader limits
 and checks all bytes and levels using lossless runs. It does not rewrite the 2 GiB column.
-2 additional physical rewrites completed without a value oracle. These include
-negative fixtures. A structural rewrite is not evidence of correct logical interpretation.
+For incorrect_map_schema, copies of both footers omit MAP group labels so PyArrow can
+compare the stored optional keys and values. This does not validate the input MAP schema.
+The zero-bit dictionary fixture ARROW-GH-43605 is compared against PyArrow.
 For FILE and FINITE_VECTOR, the [annotation tests](../conformance/test_annotations.py) check
 the tags and compare values as structs or lists in copies with the new logical tags removed.
 The 137 shredded Variant cases check stored fields and values, without reconstructing Variant objects.
@@ -35,20 +36,21 @@ Another 14 negative fixtures have byte-for-byte checks of both binary columns af
 The [Variant validator](../conformance/test_variant.py) accepts 137 binary reference
 records and rejects all 14 invalid metadata/value pairs extracted from unannotated binary columns.
 Both APIs have explicit corrupt-page CRC rejection checks.
-All other rejections are observations, including unsupported features and malformed fixtures.
+Both bad CRC files and 9 other malformed files have pinned physical rejection tests.
+A pinned error records the observed failure path. It may precede the reported upstream defect.
 Rejection alone does not establish correct error handling for a format feature.
 
 | File | Integer API | Physical rewrite |
 |---|---|---|
-| `bad_data/ARROW-GH-41317.parquet` | rejected — nested schema | rejected — wrong page header |
-| `bad_data/ARROW-GH-41321.parquet` | rejected — nested schema | rejected — truncated input |
-| `bad_data/ARROW-GH-43605.parquet` | rejected — unsupported logical or nested type | rewritten, values unchecked |
-| `bad_data/ARROW-GH-45185.parquet` | rejected — nested schema | rejected — chunk or V2 page begins inside a record |
-| `bad_data/ARROW-GH-47662.parquet` | rejected — expected flat INT32 or INT64 | rejected — truncated input |
-| `bad_data/ARROW-RS-GH-11261-FLBA-DICT.parquet` | rejected — nested schema | rejected — invalid PLAIN dictionary |
-| `bad_data/ARROW-RS-GH-6229-DICTHEADER.parquet` | rejected — expected flat INT32 or INT64 | rejected — missing or invalid required field |
-| `bad_data/ARROW-RS-GH-6229-LEVELS.parquet` | rejected — nested schema | rejected — inconsistent page size |
-| `bad_data/PARQUET-1481.parquet` | rejected — negative metadata integer | rejected — negative metadata integer |
+| `bad_data/ARROW-GH-41317.parquet` | rejected — nested schema | rejection checked — wrong page header |
+| `bad_data/ARROW-GH-41321.parquet` | rejected — nested schema | rejection checked — truncated input |
+| `bad_data/ARROW-GH-43605.parquet` | rejected — unsupported logical or nested type | values checked |
+| `bad_data/ARROW-GH-45185.parquet` | rejected — nested schema | rejection checked — chunk or V2 page begins inside a record |
+| `bad_data/ARROW-GH-47662.parquet` | rejected — expected flat INT32 or INT64 | rejection checked — truncated input |
+| `bad_data/ARROW-RS-GH-11261-FLBA-DICT.parquet` | rejected — nested schema | rejection checked — invalid PLAIN dictionary |
+| `bad_data/ARROW-RS-GH-6229-DICTHEADER.parquet` | rejected — expected flat INT32 or INT64 | rejection checked — missing or invalid required field |
+| `bad_data/ARROW-RS-GH-6229-LEVELS.parquet` | rejected — nested schema | rejection checked — inconsistent page size |
+| `bad_data/PARQUET-1481.parquet` | rejected — negative metadata integer | rejection checked — negative metadata integer |
 | `bad_data/variants/duplicate_field_offsets.parquet` | rejected — expected flat INT32 or INT64 | binary values checked, Variant validator rejected payload |
 | `bad_data/variants/field_id_out_of_range.parquet` | rejected — expected flat INT32 or INT64 | binary values checked, Variant validator rejected payload |
 | `bad_data/variants/int_overflow_in_bounds_check.parquet` | rejected — expected flat INT32 or INT64 | binary values checked, Variant validator rejected payload |
@@ -128,7 +130,7 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/geospatial/geospatial.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/hadoop_lz4_compressed.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/hadoop_lz4_compressed_larger.parquet` | rejected — expected flat INT32 or INT64 | values checked |
-| `data/incorrect_map_schema.parquet` | rejected — nested schema | rewritten, values unchecked |
+| `data/incorrect_map_schema.parquet` | rejected — nested schema | values checked |
 | `data/int32_decimal.parquet` | rejected — unsupported logical or nested type | values checked |
 | `data/int32_with_null_pages.parquet` | values checked | values checked |
 | `data/int32_with_uuid_logical_type.parquet` | rejected — unsupported logical or nested type | strict rejection, values checked with compatibility reader |
@@ -142,7 +144,7 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/lz4_raw_compressed_larger.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/map_no_value.parquet` | rejected — nested schema | values checked |
 | `data/nan_in_stats.parquet` | rejected — expected flat INT32 or INT64 | values checked |
-| `data/nation.dict-malformed.parquet` | rejected — expected flat INT32 or INT64 | rejected — invalid uncompressed size |
+| `data/nation.dict-malformed.parquet` | rejected — expected flat INT32 or INT64 | rejection checked — invalid uncompressed size |
 | `data/nested_lists.snappy.parquet` | rejected — nested schema | values checked |
 | `data/nested_maps.snappy.parquet` | rejected — nested schema | values checked |
 | `data/nested_structs.rust.parquet` | rejected — nested schema | values checked |

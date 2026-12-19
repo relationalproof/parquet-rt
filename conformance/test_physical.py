@@ -15,7 +15,8 @@ ALP = "data/alp_extended.zstd.parquet"
 FILE_GROUPS = {"data/file_reference.parquet", "data/file_reference_shapes.parquet"}
 VECTORS = {f"data/finite_vector_v{v}.parquet" for v in (1, 2)}
 EMPTY_PAGES = {f"data/empty_data_pages_v{v}.parquet" for v in (1, 2)}
-ARROW_FIXTURES = SHREDDED | GEO | {f"data/{name}.parquet" for name in (
+LEGACY_MAP = "data/incorrect_map_schema.parquet"
+ARROW_FIXTURES = SHREDDED | GEO | {"bad_data/ARROW-GH-43605.parquet"} | {f"data/{name}.parquet" for name in (
     "delta_byte_array", "delta_encoding_optional_column", "delta_encoding_required_column",
     "alltypes_tiny_pages", "datapage_v2.snappy", "list_columns", "map_no_value",
     "nested_lists.snappy", "nested_maps.snappy", "nonnullable.impala", "null_list",
@@ -40,7 +41,7 @@ ARROW_FIXTURES = SHREDDED | GEO | {f"data/{name}.parquet" for name in (
 )}
 
 
-PHYSICAL = VECTORS | FILE_GROUPS | EMPTY_PAGES | {ALP} | ARROW_FIXTURES
+PHYSICAL = VECTORS | FILE_GROUPS | EMPTY_PAGES | {ALP, LEGACY_MAP} | ARROW_FIXTURES
 
 
 def rewrite(src, dst):
@@ -270,3 +271,25 @@ class Physical(unittest.TestCase):
                         # MSB first. PyArrow 23 disagrees on this nested case.
                         java("compare", src, dst)
                     self.assertTrue(rewrite(dst, Path(d) / "modern").equals(table))
+
+    def test_legacy_optional_map_key(self):
+        # Presto's optional map keys violate the MAP schema. For a physical
+        # oracle, remove only the two group labels from copies of each footer.
+        # The key itself stays optional and the level streams are untouched.
+        expected = [{"my_map": {"key_value": [{"key": "parent", "value": "another"},
+                                            {"key": "name", "value": "report"}]}}]
+        with tempfile.TemporaryDirectory() as d:
+            src = CORPUS / LEGACY_MAP
+            dst = Path(d) / "out"
+            subprocess.run([PQR, "physical", src, dst], timeout=5, check=True)
+            for path in (src, dst):
+                data = path.read_bytes()
+                start = len(data) - 8 - int.from_bytes(data[-8:-4], "little")
+                footer = data[start:-8]
+                for field, labels in ((b"my_map\x15\x02", b"\x15\x02L,\0\0"),
+                                      (b"key_value\x15\x04", b"\x15\x04")):
+                    annotated = field + labels + b"\0"
+                    self.assertEqual(footer.count(annotated), 1)
+                    footer = footer.replace(annotated, field + b"\0")
+                plain = data[:start] + footer + len(footer).to_bytes(4, "little") + b"PAR1"
+                self.assertEqual(pq.ParquetFile(pa.BufferReader(plain)).read().to_pylist(), expected)

@@ -27,18 +27,25 @@ GOLDEN = {
 BAD_CRC = "data/datapage_v1-corrupt-checksum.parquet"
 
 
-# An ordinary binary column may contain an invalid logical payload. Retain
-# this distinction in the report, including upstream negative test inputs.
-STRUCTURAL = {
-    "bad_data/ARROW-GH-43605.parquet",
-    "data/incorrect_map_schema.parquet",
+# Pinned error paths for upstream malformed inputs. These assertions do
+# not establish which defect a reader should encounter first.
+REJECTIONS = {
+    "bad_data/ARROW-GH-41317.parquet": "wrong page header",
+    "bad_data/ARROW-GH-41321.parquet": "truncated input",
+    "bad_data/ARROW-GH-45185.parquet": "chunk or V2 page begins inside a record",
+    "bad_data/ARROW-GH-47662.parquet": "truncated input",
+    "bad_data/ARROW-RS-GH-11261-FLBA-DICT.parquet": "invalid PLAIN dictionary",
+    "bad_data/ARROW-RS-GH-6229-DICTHEADER.parquet": "missing or invalid required field",
+    "bad_data/ARROW-RS-GH-6229-LEVELS.parquet": "inconsistent page size",
+    "bad_data/PARQUET-1481.parquet": "negative metadata integer",
+    "data/nation.dict-malformed.parquet": "invalid uncompressed size",
 }
 PHYSICAL_CRC = "data/rle-dict-uncompressed-corrupt-checksum.parquet"
 
 
 @cache
 def scan(physical=False):
-    allowed = (PHYSICAL | STRUCTURAL | BAD_VARIANTS) if physical else GOLDEN
+    allowed = (PHYSICAL | BAD_VARIANTS) if physical else GOLDEN
     command = "physical" if physical else "inspect"
     files = sorted(p for p in CORPUS.rglob("*") if p.name.endswith((".parquet", ".parquet.encrypted")))
     if len(files) != 261:
@@ -71,6 +78,11 @@ class Corpus(unittest.TestCase):
 
     def test_all_physical_files(self):
         decoded = {k for k, v in scan(True).items() if v == "decoded"}
-        self.assertEqual(decoded, PHYSICAL | STRUCTURAL | BAD_VARIANTS)
-        self.assertFalse(PHYSICAL & (STRUCTURAL | BAD_VARIANTS))
-        self.assertFalse(STRUCTURAL & BAD_VARIANTS)
+        self.assertEqual(decoded, PHYSICAL | BAD_VARIANTS)
+        self.assertFalse(PHYSICAL & BAD_VARIANTS)
+
+    def test_malformed_file_rejections(self):
+        results = scan(True)
+        for name, reason in REJECTIONS.items():
+            with self.subTest(file=name):
+                self.assertEqual(results[name], reason)
