@@ -35,3 +35,8 @@ class Acceptance(unittest.TestCase):
             path.write_text("\n".join(lines + [lines[-1]]))
             with self.assertRaises(ValueError):
                 summary(path)
+
+    def test_published_allocator_samples(self):
+        root = Path(__file__).resolve().parents[1]
+        table, _ = summary(root / "results/allocator-matrix.csv")
+        self.assertIn(table, (root / "reports/allocators.md").read_text())
