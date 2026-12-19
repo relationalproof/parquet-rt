@@ -15,7 +15,7 @@ pub fn int(out: &mut Vec<u8>, header: u8, n: usize) {
     varint(out, n * 2);
 }
 
-fn binary(out: &mut Vec<u8>, s: &str) {
+pub(crate) fn binary(out: &mut Vec<u8>, s: &str) {
     varint(out, s.len());
     out.extend_from_slice(s.as_bytes());
 }

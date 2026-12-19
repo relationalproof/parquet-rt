@@ -1,0 +1,108 @@
+"""Low-level compact INT64 values and optional i16 definition levels."""
+from pathlib import Path
+import random
+import struct
+import subprocess
+import tempfile
+import unittest
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from conformance.idl import footer, parse, spec
+from conformance.test_matrix import PQR, RS, run
+
+
+def transport(values, optional):
+    levels = b"".join(b"\x00\x00" if v is None else b"\x01\x00" for v in values) if optional else b""
+    return (struct.pack("<BQ", optional, len(values)) + levels +
+            b"".join(struct.pack("<q", v) for v in values if v is not None))
+
+
+def layout(data, rows, optional, group, page, encoding, codec):
+    """Check the actual V1 wire layout before timing either implementation."""
+    meta = footer(data)
+    if (meta.num_rows, len(meta.schema), len(meta.row_groups)) != (rows, 2, (rows+group-1)//group):
+        raise ValueError("unexpected flat table dimensions")
+    field = meta.schema[1]
+    if (field.type, field.repetition_type, field.name) != (spec.Type.INT64, int(optional), "c0"):
+        raise ValueError("unexpected flat schema")
+    pos = 4
+    for g, rg in enumerate(meta.row_groups):
+        chunk, = rg.columns
+        col = chunk.meta_data
+        count = min(group, rows - g * group)
+        if (rg.num_rows, col.num_values, col.codec) != (count, count, int(codec == "snappy")):
+            raise ValueError("unexpected group size or codec")
+        if (col.statistics is not None or chunk.offset_index_offset is not None or
+                chunk.column_index_offset is not None):
+            raise ValueError("unexpected statistics or page indexes")
+        start = pos
+        raw = 0
+        if (col.dictionary_page_offset is not None) != (encoding == "dict"):
+            raise ValueError("unexpected dictionary fallback")
+        if encoding == "dict":
+            h, n = parse(spec.PageHeader, data[pos:pos+256])
+            if h.type != 2 or h.dictionary_page_header.encoding != 0 or col.dictionary_page_offset != pos:
+                raise ValueError("unexpected dictionary header")
+            pos += n + h.compressed_page_size
+            raw += n + h.uncompressed_page_size
+        if col.data_page_offset != pos:
+            raise ValueError("wrong data offset")
+        for first in range(0, count, page):
+            h, n = parse(spec.PageHeader, data[pos:pos+256])
+            if h.type != 0 or h.crc is not None:
+                raise ValueError("expected data page V1 without checksum")
+            header = h.data_page_header
+            if (header.num_values, header.encoding) != (min(page, count-first), 8 if encoding == "dict" else 0):
+                raise ValueError("unexpected page rows or encoding")
+            pos += n + h.compressed_page_size
+            raw += n + h.uncompressed_page_size
+        if (pos - start, raw, raw) != (col.total_compressed_size, col.total_uncompressed_size, rg.total_byte_size):
+            raise ValueError("unexpected chunk size")
+    if pos != len(data)-8-int.from_bytes(data[-8:-4], "little"):
+        raise ValueError("unexpected auxiliary data")
+
+
+class Flat(unittest.TestCase):
+    def test_flat_interop(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst, back = [Path(d) / name for name in ("input", "parquet", "back")]
+            for optional in (True, False):
+                values = [None if optional and i % 4 == 0 else (i*157) % 101 - 51 for i in range(1037)]
+                values[1:3] = [-2**63, 2**63-1]
+                src.write_bytes(transport(values, optional))
+                for enc in ("plain", "dict"):
+                    for codec in ("none", "snappy"):
+                        for writer in (PQR, RS):
+                            with self.subTest(optional=optional, encoding=enc, codec=codec, writer=writer):
+                                run(writer, "flat-reuse-write", src, dst, "2", "513", "127", enc, codec)
+                                layout(dst.read_bytes(), len(values), optional, 513, 127, enc, codec)
+                                self.assertEqual(pq.ParquetFile(dst).read().column(0).to_pylist(), values)
+                                for reader in (PQR, RS):
+                                    run(reader, "flat-reuse-read", dst, back, "2")
+                                    self.assertEqual(back.read_bytes(), src.read_bytes())
+
+    def test_flat_edges(self):
+        rng = random.Random(99)
+        with tempfile.TemporaryDirectory() as d:
+            src, dst, back = [Path(d) / name for name in ("input", "parquet", "back")]
+            for values in ([], [None]*101, [42]*16 + [None]*33, list(range(65537)),
+                           list(range(800)), [rng.randrange(-2**63, 2**63) for _ in range(513)]):
+                src.write_bytes(transport(values, True))
+                run(PQR, "flat-write", src, dst, "1", "100000", "16", "dict", "snappy")
+                self.assertEqual(pq.ParquetFile(dst).read().column(0).to_pylist(), values)
+                for reader in (PQR, RS):
+                    run(reader, "flat-read", dst, back, "1")
+                    self.assertEqual(back.read_bytes(), src.read_bytes())
+                if values:
+                    col = footer(dst.read_bytes()).row_groups[0].columns[0].meta_data
+                    self.assertEqual(col.dictionary_page_offset is None,
+                                     len(values) > 65536 or all(v is None for v in values))
+            pq.write_table(pa.table({"n": [1, None, -3]*50}), dst, data_page_version="2.0",
+                           compression="snappy", write_page_checksum=True)
+            run(PQR, "flat-read", dst, back, "1")
+            self.assertEqual(back.read_bytes(), transport([1, None, -3]*50, True))
+            for typ in (pa.int32(), pa.uint64(), pa.timestamp("us")):
+                pq.write_table(pa.table({"v": pa.array([1, 2], typ)}), dst)
+                self.assertEqual(subprocess.run([PQR, "flat-read", dst, back, "1"], capture_output=True).returncode, 1)

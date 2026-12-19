@@ -1,0 +1,71 @@
+//! Benchmark transport. One byte for optionality, a little-endian u64
+//! row count, optional i16 definition levels and dense non-null i64 values.
+use parquet::{FlatI64, Outcome, Compression, Encoding};
+use std::hint::black_box;
+use super::{number, timed, put};
+
+fn parse(input: &[u8]) -> Outcome<FlatI64> {
+    if input.len() < 9 || input[0] > 1 { return Err("bad flat transport"); }
+    let rows = u64::from_le_bytes(input[1..9].try_into().unwrap()) as usize;
+    if rows > 67108864 { return Err("too many rows"); }
+    let start = 9 + 2 * rows * input[0] as usize;
+    if start > input.len() || (input.len() - start) % 8 != 0 { return Err("invalid transport size"); }
+    let definitions = if input[0] == 1 {
+        Some(input[9..start].chunks_exact(2).map(|d| i16::from_le_bytes(d.try_into().unwrap())).collect())
+    } else { None };
+    let values = input[start..].chunks_exact(8).map(|b| i64::from_le_bytes(b.try_into().unwrap())).collect();
+    let col = FlatI64 { name: "c0".to_string(), definitions, values };
+    if col.rows() != rows { return Err("wrong transport row count"); }
+    Ok(col)
+}
+
+fn output<T: Default>(n: usize, reuse: bool, mut f: impl FnMut(&mut T) -> Outcome<()>) -> Outcome<T> {
+    if reuse {
+        let mut out = T::default();
+        timed(n, || {
+            f(&mut out)?;
+            black_box(&out);
+            Ok(())
+        })?;
+        Ok(out)
+    } else {
+        timed(n, || {
+            let mut out = T::default();
+            f(&mut out)?;
+            Ok(out)
+        })
+    }
+}
+
+pub fn run(args: &[String], input: &[u8]) -> Outcome<Vec<u8>> {
+    if args.len() < 5 { return Err("missing flat arguments"); }
+    let n = number(&args[4])?;
+    let reuse = args[1].starts_with("flat-reuse-");
+    match args[1].as_str() {
+        "flat-read" | "flat-reuse-read" if args.len() == 5 => {
+            let col = output(n, reuse, |out: &mut FlatI64| out.read(input))?;
+            let mut bytes = vec![col.definitions.is_some() as u8];
+            put(&mut bytes, col.rows());
+            if let Some(d) = col.definitions {
+                for v in d { bytes.extend_from_slice(&v.to_le_bytes()); }
+            }
+            for v in col.values { bytes.extend_from_slice(&v.to_le_bytes()); }
+            Ok(bytes)
+        }
+        "flat-write" | "flat-reuse-write" if args.len() == 9 => {
+            let column = parse(input)?;
+            let group = number(&args[5])?;
+            let page = number(&args[6])?;
+            let enc = match args[7].as_str() {
+                "plain" => Encoding::Plain, "dict" => Encoding::Dictionary,
+                _ => return Err("unknown flat encoding"),
+            };
+            let codec = match args[8].as_str() {
+                "none" => Compression::Uncompressed, "snappy" => Compression::Snappy,
+                _ => return Err("unknown flat codec"),
+            };
+            output(n, reuse, |out| column.write(out, group, page, enc, codec))
+        }
+        _ => Err("unknown flat command"),
+    }
+}
