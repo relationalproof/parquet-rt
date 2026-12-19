@@ -138,3 +138,30 @@ class Shredding(unittest.TestCase):
             meta.schema[1].logicalType = spec.LogicalType(VARIANT=spec.VariantType())
             src.write_bytes(replace_footer(data, meta))
             self.check(src, expected)
+
+    def test_shredded_field_ids(self):
+        # Input columns in reverse lexical order. "z" has ID 0, "a" has ID 256.
+        keys = [b"z"] + [str(i).encode() for i in range(255)] + [b"a"]
+        offsets = [0]
+        for k in keys:
+            offsets.append(offsets[-1] + len(k))
+        names = b"\x41" + struct.pack("<H", len(keys)) + b"".join(
+            struct.pack("<H", i) for i in offsets) + b"".join(keys)
+        field = pa.struct([("value", pa.binary()), ("typed_value", pa.int32())])
+        obj = pa.struct([pa.field(k, field, nullable=False) for k in ("z", "a")])
+        typ = pa.struct([("typed_value", obj), pa.field("metadata", pa.binary(), nullable=False),
+                         ("value", pa.binary())])
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "input"
+            for meta, result in [
+                (names, [names + bytes([18, 2, 0, 1, 0, 0, 0, 5, 6, 20, 7, 0, 0, 0, 0])]),
+                (b"\1\0\0", "missing Variant key"), (names + b"x", "extra Variant metadata"),
+            ]:
+                rows = [{"metadata": meta, "typed_value": {"z": {"value": b"\0"},
+                                                            "a": {"typed_value": 7}}}]
+                pq.write_table(pa.table({"var": pa.array(rows, typ)}), src, store_schema=False)
+                data = src.read_bytes()
+                footer_data = footer(data)
+                footer_data.schema[1].logicalType = spec.LogicalType(VARIANT=spec.VariantType())
+                src.write_bytes(replace_footer(data, footer_data))
+                self.check(src, result)
