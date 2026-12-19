@@ -1109,3 +1109,28 @@ fn compact_v2_snappy_sampling() {
         assert_eq!(chunk.uncompressed_size, chunk.compressed_size);
     }
 }
+
+#[test]
+fn packed_dictionary_periods() {
+    for count in [2, 7, 64, 128, 257, 1024] {
+        let dict: Vec<i64> = (0..count).map(|i| 99-i as i64).collect();
+        let ids: Vec<u16> = (0..4096).map(|i| (i % count) as u16).collect();
+        let mut bytes = Vec::new();
+        flat::pack_ids(&mut bytes, &ids);
+        for n in [4089, 4096] {
+            let mut out = vec![-999];
+            encoding::dictionary_into(&bytes, n, &dict, &mut out).unwrap();
+            assert_eq!(out[0], -999);
+            assert_eq!(&out[1..], &ids[..n].iter().map(|&i| dict[i as usize]).collect::<Vec<_>>());
+        }
+        // The final group breaks an otherwise exact period.
+        *bytes.last_mut().unwrap() ^= 128;
+        let result = encoding::dictionary(&bytes, 4096, &dict);
+        let last = (ids[4095] as usize) ^ (1 << (bytes[0]-1));
+        if last >= count {
+            assert!(result.is_err());
+        } else {
+            assert_eq!(result.unwrap()[4095], dict[last]);
+        }
+    }
+}

@@ -236,6 +236,22 @@ pub fn hybrid(bytes: &[u8], n: usize, count: usize, bits: usize) -> Outcome<Vec<
     Ok(out)
 }
 
+// A packed group occupies exactly 'bits' bytes. Probe for a short
+// repeating sequence of whole groups, then compare the entire suffix
+// before reusing any decoded values. Try only one candidate so a late
+// mismatch on nearly constant input costs at most one extra pass.
+fn packed_period(data: &[u8], bits: usize, groups: usize) -> usize {
+    if bits == 0 || groups < 16 { return 0; }
+    for period in 1..=(groups / 3).min(32) {
+        let offset = period * bits;
+        if data[..8] == data[offset..offset+8] {
+            if data[offset..] == data[..data.len()-offset] { return period * 8; }
+            break;
+        }
+    }
+    0
+}
+
 fn hybrid_into<T: Copy>(bytes: &[u8], n: usize, count: usize, bits: usize,
                         out: &mut Vec<T>, map: impl Fn(usize) -> T) -> Outcome<()> {
     let mut r = Reader::new(bytes);
@@ -255,7 +271,9 @@ fn hybrid_into<T: Copy>(bytes: &[u8], n: usize, count: usize, bits: usize,
         } else {
             if run > (left + 7) / 8 { return Err("excess dictionary groups"); }
             let data = r.take(run * bits)?;
-            let len = left.min(run * 8);
+            let total = left.min(run * 8);
+            let period = packed_period(data, bits, run);
+            let len = if period == 0 { total } else { period };
             let mut i = 0;
             // Eight small indices fit in one word. A complete key space
             // removes per-index validation. Never interpret trailing padding.
@@ -286,7 +304,16 @@ fn hybrid_into<T: Copy>(bytes: &[u8], n: usize, count: usize, bits: usize,
                 }
             }
             for j in i..len { out.push(map(lookup(count, unpack(data, j, bits) as usize)?)); }
-            left -= len;
+            if len < total {
+                let start = out.len()-len;
+                let mut done = len;
+                while done < total {
+                    let n = done.min(total-done);
+                    out.extend_from_within(start..start+n);
+                    done += n;
+                }
+            }
+            left -= total;
         }
     }
     if r.pos != bytes.len() { return Err("trailing dictionary data"); }
