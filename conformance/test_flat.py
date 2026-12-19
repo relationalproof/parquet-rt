@@ -19,47 +19,64 @@ def transport(values, optional):
             b"".join(struct.pack("<q", v) for v in values if v is not None))
 
 
+def batch_transport(columns, optional):
+    chunks = []
+    for values, flag in zip(columns, optional, strict=True):
+        data = transport(values, flag)
+        chunks.append(struct.pack("<Q", len(data)) + data)
+    return b"".join(chunks)
+
+
 def layout(data, rows, optional, group, page, encoding, codec):
     """Check the actual V1 wire layout before timing either implementation."""
     meta = footer(data)
-    if (meta.num_rows, len(meta.schema), len(meta.row_groups)) != (rows, 2, (rows+group-1)//group):
+    flags = [optional] if isinstance(optional, (bool, int)) else optional
+    if (meta.num_rows, len(meta.schema), len(meta.row_groups)) != (rows, len(flags)+1, (rows+group-1)//group):
         raise ValueError("unexpected flat table dimensions")
-    field = meta.schema[1]
-    if (field.type, field.repetition_type, field.name) != (spec.Type.INT64, int(optional), "c0"):
-        raise ValueError("unexpected flat schema")
+    for i, field in enumerate(meta.schema[1:]):
+        if (field.type, field.repetition_type, field.name) != (spec.Type.INT64, int(flags[i]), f"c{i}"):
+            raise ValueError("unexpected flat schema")
     pos = 4
     for g, rg in enumerate(meta.row_groups):
-        chunk, = rg.columns
-        col = chunk.meta_data
-        count = min(group, rows - g * group)
-        if (rg.num_rows, col.num_values, col.codec) != (count, count, int(codec == "snappy")):
-            raise ValueError("unexpected group size or codec")
-        if (col.statistics is not None or chunk.offset_index_offset is not None or
-                chunk.column_index_offset is not None):
-            raise ValueError("unexpected statistics or page indexes")
-        start = pos
-        raw = 0
-        if (col.dictionary_page_offset is not None) != (encoding == "dict"):
-            raise ValueError("unexpected dictionary fallback")
-        if encoding == "dict":
-            h, n = parse(spec.PageHeader, data[pos:pos+256])
-            if h.type != 2 or h.dictionary_page_header.encoding != 0 or col.dictionary_page_offset != pos:
-                raise ValueError("unexpected dictionary header")
-            pos += n + h.compressed_page_size
-            raw += n + h.uncompressed_page_size
-        if col.data_page_offset != pos:
-            raise ValueError("wrong data offset")
-        for first in range(0, count, page):
-            h, n = parse(spec.PageHeader, data[pos:pos+256])
-            if h.type != 0 or h.crc is not None:
-                raise ValueError("expected data page V1 without checksum")
-            header = h.data_page_header
-            if (header.num_values, header.encoding) != (min(page, count-first), 8 if encoding == "dict" else 0):
-                raise ValueError("unexpected page rows or encoding")
-            pos += n + h.compressed_page_size
-            raw += n + h.uncompressed_page_size
-        if (pos - start, raw, raw) != (col.total_compressed_size, col.total_uncompressed_size, rg.total_byte_size):
-            raise ValueError("unexpected chunk size")
+        if len(rg.columns) != len(flags):
+            raise ValueError("wrong chunk count")
+        total = 0
+        for i, chunk in enumerate(rg.columns):
+            if chunk.meta_data.path_in_schema != [f"c{i}"]:
+                raise ValueError("wrong column path")
+            col = chunk.meta_data
+            count = min(group, rows - g * group)
+            if (rg.num_rows, col.num_values, col.codec) != (count, count, int(codec == "snappy")):
+                raise ValueError("unexpected group size or codec")
+            if (col.statistics is not None or chunk.offset_index_offset is not None or
+                    chunk.column_index_offset is not None):
+                raise ValueError("unexpected statistics or page indexes")
+            start = pos
+            raw = 0
+            if (col.dictionary_page_offset is not None) != (encoding == "dict"):
+                raise ValueError("unexpected dictionary fallback")
+            if encoding == "dict":
+                h, n = parse(spec.PageHeader, data[pos:pos+256])
+                if h.type != 2 or h.dictionary_page_header.encoding != 0 or col.dictionary_page_offset != pos:
+                    raise ValueError("unexpected dictionary header")
+                pos += n + h.compressed_page_size
+                raw += n + h.uncompressed_page_size
+            if col.data_page_offset != pos:
+                raise ValueError("wrong data offset")
+            for first in range(0, count, page):
+                h, n = parse(spec.PageHeader, data[pos:pos+256])
+                if h.type != 0 or h.crc is not None:
+                    raise ValueError("expected data page V1 without checksum")
+                header = h.data_page_header
+                if (header.num_values, header.encoding) != (min(page, count-first), 8 if encoding == "dict" else 0):
+                    raise ValueError("unexpected page rows or encoding")
+                pos += n + h.compressed_page_size
+                raw += n + h.uncompressed_page_size
+            if (pos - start, raw) != (col.total_compressed_size, col.total_uncompressed_size):
+                raise ValueError("unexpected chunk size")
+            total += raw
+        if total != rg.total_byte_size:
+            raise ValueError("unexpected row group size")
     if pos != len(data)-8-int.from_bytes(data[-8:-4], "little"):
         raise ValueError("unexpected auxiliary data")
 
@@ -163,3 +180,21 @@ class Flat(unittest.TestCase):
                     p = subprocess.run([PQR, "flat-read", src, dst, "1"], capture_output=True)
                     self.assertEqual(p.returncode, 1)
                     self.assertIn(b"checksum mismatch", p.stderr)
+
+    def test_batch_interop(self):
+        with tempfile.TemporaryDirectory() as d:
+            raw, file, back = [Path(d) / name for name in ("input", "out", "back")]
+            optional = [True, False, True, True]
+            for rows in (0, 1031):
+                columns = [[None if flag and (i+j) % (j+2) == 0 else i%41-j
+                            for i in range(rows)] for j, flag in enumerate(optional)]
+                raw.write_bytes(batch_transport(columns, optional))
+                for enc, codec in (("plain", "none"), ("dict", "none"), ("plain", "snappy"), ("dict", "snappy")):
+                    for writer in (PQR, RS):
+                        run(writer, "flat-reuse-batch-write", raw, file, "2", "511", "73", enc, codec)
+                        layout(file.read_bytes(), rows, optional, 511, 73, enc, codec)
+                        self.assertEqual(pq.ParquetFile(file).read().to_pydict(),
+                                         {f"c{i}": col for i, col in enumerate(columns)})
+                        for reader in (PQR, RS):
+                            run(reader, "flat-reuse-batch-read", file, back, "2")
+                            self.assertEqual(raw.read_bytes(), back.read_bytes())
