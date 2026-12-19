@@ -1,4 +1,5 @@
 """Cross-check the timed UINT64 APIs on the same indexed pages."""
+import csv
 from pathlib import Path
 import subprocess
 import tempfile
@@ -29,3 +30,38 @@ class ScanBench(unittest.TestCase):
                                 self.assertEqual(len(times), 2)
                                 self.assertTrue(all(int(t) > 0 for t in times))
                                 self.assertEqual(out.read_bytes(), expected)
+
+    def test_scan_archive(self):
+        revision = "c9e7e53a5986763e78221e5c4f0af145ff2767c3"
+        runs = []
+        for name, expected_losses in (("uint-scan", 41), ("uint-scan-repeat", 36)):
+            src = bench.ROOT / "results" / (name + ".csv")
+            runs.append(scan.load(src))
+            report, losses = scan.report(src, revision)
+            self.assertEqual(report, (bench.ROOT / "reports" / (name + ".md")).read_text())
+            self.assertEqual(losses, expected_losses)
+        self.assertEqual(runs[0][1:], runs[1][1:])
+        self.assertNotEqual(runs[0][0], runs[1][0])
+
+    def test_scan_archive_guardrails(self):
+        src = bench.ROOT / "results" / "uint-scan.csv"
+        with src.open(newline="") as f:
+            rows = list(csv.reader(f))
+        self.assertEqual(len(rows), 1 + 96*2*bench.ROUNDS)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"edited.csv"
+            def reject(edited):
+                with path.open("w", newline="") as f:
+                    csv.writer(f).writerows(edited)
+                with self.assertRaises(ValueError):
+                    scan.load(path)
+            reject(rows[1:])
+            reject(rows[:-1])
+            reject([*rows, rows[1]])
+            for field, value in (("low", "1"), ("page_rows", "128"), ("hits", "10"),
+                                 ("decoded", "1"), ("sha256", "00"*32), ("cpu", "0"),
+                                 ("command", scan.command("reuse")), ("sample_0_ns", "0")):
+                with self.subTest(field=field):
+                    changed = rows[1].copy()
+                    changed[rows[0].index(field)] = value
+                    reject([rows[0], changed, *rows[2:]])
