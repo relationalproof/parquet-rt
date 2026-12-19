@@ -957,3 +957,19 @@ fn wide_dictionary_ids() {
         assert!(encoding::dictionary(&data, 24, &dict).is_err());
     }
 }
+
+#[test]
+fn page_local_dictionary_widths() {
+    let mut bytes = Vec::new();
+    flat::pack_ids(&mut bytes, &[]);
+    assert_eq!(bytes, [1]);
+    for bits in 1..=16 {
+        let max = ((1u32 << bits)-1) as u16;
+        let ids = [0, 1, 0, max, max/2, 0, 1, 0, max];
+        bytes.clear();
+        flat::pack_ids(&mut bytes, &ids);
+        assert_eq!(bytes[0], bits);
+        let indices = encoding::indices(&bytes, ids.len(), 65536).unwrap();
+        assert_eq!(indices, ids.map(|i| i as usize));
+    }
+}

@@ -159,8 +159,11 @@ pub(crate) fn dictionary(values: &[i64], complete: impl FnOnce(usize) -> usize) 
     Some((keys, ids))
 }
 
-pub(crate) fn pack_ids(body: &mut Vec<u8>, ids: &[u16], count: usize) {
-    let bits = (usize::BITS - (count - 1).leading_zeros()).max(1) as usize;
+pub(crate) fn pack_ids(body: &mut Vec<u8>, ids: &[u16]) {
+    // Each data page carries its own bit width, even when later pages
+    // add keys or switch to PLAIN.
+    let max = ids.iter().copied().max().unwrap_or(0);
+    let bits = (u16::BITS - max.leading_zeros()).max(1) as usize;
     body.push(bits as u8);
     if ids.is_empty() { return; }
     varint(body, ((ids.len() + 7) / 8) * 2 + 1);
@@ -304,8 +307,8 @@ impl FlatI64 {
                 out.extend_from_slice(body);
                 crate::plain::put_values(out, values);
             } else {
-                if let Some((keys, ids)) = active {
-                    pack_ids(body, &ids[pos-base..pos-base+n], keys.len());
+                if let Some((_, ids)) = active {
+                    pack_ids(body, &ids[pos-base..pos-base+n]);
                 } else {
                     crate::plain::put_values(body, values);
                 }

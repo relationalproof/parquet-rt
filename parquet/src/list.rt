@@ -418,8 +418,8 @@ impl ListI64 {
                 // Preserve compression of the levels even if sampled INT64
                 // values are diverse enough to skip the Snappy match finder.
                 let literal = !v2 && code == 0 && codec == Compression::Snappy && crate::flat::diverse(values);
-                if let Some((keys, ids)) = active {
-                    crate::flat::pack_ids(&mut body, &ids[pos-base..pos-base+present], keys.len());
+                if let Some((_, ids)) = active {
+                    crate::flat::pack_ids(&mut body, &ids[pos-base..pos-base+present]);
                 } else if encoding == Encoding::Delta {
                     crate::pack::delta(values, 8, &mut body);
                 } else if encoding == Encoding::ByteStreamSplit {
