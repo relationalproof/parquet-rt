@@ -34,6 +34,60 @@ with reused outputs, both allocators tuned with fresh outputs, and the original
 asymmetric glibc-only control. The glibc thresholds are 128 MiB for mmap and
 256 MiB for trim. No profile is silently substituted for another.
 
+## Indexed UINT64 scans
+
+```sh
+./run.sh --check-only
+./perf/build-retained.sh
+python3 -m perf.scan --measure --strict --cpu 6 .cache/uint-scan.csv "$(git rev-parse HEAD)"
+```
+
+This read benchmark measures inclusive range predicates on one required
+UINT64 column. PyArrow writes the same indexed file for both readers.
+Each file has 262,144 rows in four row groups, 16 V2 pages per group and
+4,096 rows per page. Files use PLAIN or DELTA_BINARY_PACKED with Snappy
+or no compression. They have no dictionary, Bloom filter or CRC. The
+runner checks the page headers and unsigned bounds against the generated
+values with the Apache Thrift IDL and reads the file back with PyArrow.
+
+The sorted values are even integers starting at 2⁶³ − 262,144. The
+permuted case takes the value at position `(i * 104729) % 262144`.
+This spreads values above and below the signed boundary across each page.
+The test checks the following counts independently of either reader.
+
+| Query | Inclusive bounds relative to 2⁶³ | Hits | Sorted pages read | Permuted pages read |
+|---|---|---:|---:|---:|
+| Absent | +262,144 through +262,145 | 0 | 0 | 0 |
+| Narrow | −2,048 through +2,047 | 2,048 | 2 | 64 |
+| Half | −131,072 through +131,071 | 131,072 | 32 | 64 |
+
+Each timed call parses metadata and both indexes, skips pages by bounds
+and compares candidate values. The [typed arrow-rs reader](../arrow/src/scan.rs)
+uses `with_page_index`, opens column readers only on demand, skips contiguous
+gaps with `skip_records` and calls `read_records` for each selected page.
+It interprets physical INT64 words and bounds as unsigned for these known
+fixtures. The [parquet-rt reader](../parquet/src/scan.rt) checks the schema
+and column order, then seeks directly to candidate page offsets.
+Both return separate vectors of file row positions and UINT64 values.
+The reuse profile retains both output vectors. Temporary decoding buffers
+live for one scan. Disk I/O and comparison of the final outputs and page
+counts against a Python oracle are outside the timer.
+
+There are 96 comparisons across three queries, eight files and the four
+[allocation policies](#acceptance-matrix). Each CSV includes the input
+SHA-256 digest, file length, matched row count, decoded and skipped page
+counts and raw nanoseconds. Drop `--measure` and supply the original CSV
+and driver revision to replay. The strict check fails for any pooled
+ratio at or below one. Individual rounds appear separately.
+
+The [baseline](https://github.com/relationalproof/parquet-rt/blob/d3d8224d914da00538d9c32d96c41193a1a54729/reports/uint-scan.md)
+and [repeat](https://github.com/relationalproof/parquet-rt/blob/d3d8224d914da00538d9c32d96c41193a1a54729/reports/uint-scan-repeat.md)
+led in 55 and 60 of 96 comparisons. Permuted delta reads used the scalar
+bit unpacker for 20-bit residuals. The updated decoder reads pairs of
+20, 24, 28 or 32 bit residuals with bounded word loads. It also appends
+arithmetic progressions in batches. Required PLAIN scans now read 64-bit
+words from the page payload directly and batch runs of hits or misses.
+
 ## Segmented output
 
 Use `python3 -m perf.compare --measure --segmented --cpu 6 --strict segments.csv`
