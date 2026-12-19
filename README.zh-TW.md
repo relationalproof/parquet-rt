@@ -136,6 +136,8 @@ cmp input.raw decoded.raw
 
 [單欄 INT64 比較](reports/flat.md) 另測可空值、字典及 Snappy。四種條件都對照 arrow-rs 低階 API，報告列出各組讀寫倍率、三輪皆領先的組數及壓縮檔案大小。
 
+[字典回退比較](reports/flat-fallback.md) 使用平面 INT64，每個欄塊包含 512 KiB 字典、12 個字典編碼的 V1 資料頁與 4 個 PLAIN 資料頁。雙方讀取相同的 arrow-rs 檔案。在高負載共用主機的四組配置下，三輪合併後 64 組都領先，62 組每輪都領先。讀寫各 32 組的合併中位數比值再取中位數，讀取為 1.46 倍，寫入為 3.38 倍。未壓縮的可空隨機資料在重用緩衝區與只調校 glibc 時，讀取各落後一輪。八個檔案都略小（0.02–0.18%）。[最初量測](https://github.com/relationalproof/parquet-rt/blob/e78f7b810b4f6447a05ad5a266f010273c96faa8/reports/flat-fallback.md)的 32 組讀取在合併後全部落後。
+
 [多欄可空 INT64 比較](reports/nullable.md) 固定 262,144 個位置，每格空值機率 20%，欄數從 2 到 128。兩個 reader 都輸出非空值與 i16 定義層級。這台機器上，PLAIN 與字典加 Snappy 的 64 組讀寫比較在三輪中都領先 arrow-rs 低階 API。此測試的頁面和資料量都比必填 INT64 的多欄比較小。
 
 [可空 LIST 比較](reports/lists.md) 涵蓋三種長度分布、null 清單、空清單與可空 INT64 元素。這台機器上，24 組比較在三輪中都領先 arrow-rs 低階 API。合併中位數比值為讀取 1.52–2.47 倍、寫入 3.46–6.80 倍。每個 row group 只有一個未壓縮 V1 PLAIN 頁面，未量測 Variant 重組。
