@@ -67,8 +67,13 @@ class BinaryBench(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             src, dst = (Path(tmp)/name for name in ("seed", "file"))
             for kind, shape, enc in (("BYTE_ARRAY", "random", "plain"),
-                                     ("FIXED_LEN_BYTE_ARRAY", "periodic", "split")):
-                with self.subTest(kind=kind):
+                                     ("FIXED_LEN_BYTE_ARRAY", "periodic", "split"),
+                                     ("BYTE_ARRAY", "skewed", "plain"),
+                                     ("BYTE_ARRAY", "prefix", "plain"),
+                                     ("BYTE_ARRAY", "prefix", "length"),
+                                     ("FIXED_LEN_BYTE_ARRAY", "prefix", "plain"),
+                                     ("FIXED_LEN_BYTE_ARRAY", "skewed", "plain")):
+                with self.subTest(kind=kind, shape=shape, enc=enc):
                     binary.seed(src, kind, shape, 16601)
                     run(PQR, "physical-indexed", src, dst, enc, "snappy", "8192")
                     data = dst.read_bytes()
