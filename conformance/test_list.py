@@ -677,12 +677,13 @@ class Lists(unittest.TestCase):
         for v2 in (False, True):
             for enc in ("plain", "split", "delta", "dict"):
                 for codec in ("none", "snappy"):
-                    with self.subTest(v2=v2, enc=enc, codec=codec):
-                        args = 41, 9, enc, codec
-                        cmd = "list-v2-nocrc-write" if v2 else "list-write"
-                        run(PQR, cmd, self.src, self.dst, "1", *map(str, args))
-                        layout(self.dst.read_bytes(), rows, *args, v2=v2)
-                        self.assertEqual(pq.read_table(self.dst).column(0).to_pylist(), rows)
-                        for engine in (PQR, RS):
-                            run(engine, "list-read", self.dst, self.out, "1")
-                            self.assertEqual(self.out.read_bytes(), expected)
+                    for writer in (PQR, RS):
+                        with self.subTest(v2=v2, enc=enc, codec=codec, writer=writer):
+                            args = 41, 9, enc, codec
+                            cmd = "list-v2-nocrc-write" if v2 else "list-write"
+                            run(writer, cmd, self.src, self.dst, "1", *map(str, args))
+                            layout(self.dst.read_bytes(), rows, *args, v2=v2)
+                            self.assertEqual(pq.read_table(self.dst).column(0).to_pylist(), rows)
+                            for engine in (PQR, RS):
+                                run(engine, "list-read", self.dst, self.out, "1")
+                                self.assertEqual(self.out.read_bytes(), expected)

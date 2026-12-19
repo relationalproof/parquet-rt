@@ -74,6 +74,7 @@ impl List {
     fn encode(
         &self,
         group: usize,
+        page: usize,
         schema: Arc<Type>,
         props: Arc<WriterProperties>,
         out: &mut Vec<u8>,
@@ -84,25 +85,32 @@ impl List {
         let mut first = 0;
         let mut pos = 0;
         while first < self.reps.len() {
-            let end = self.reps[first..]
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| **r == 0)
-                .nth(group)
-                .map_or(self.reps.len(), |(i, _)| first + i);
             let mut rg = file.next_row_group().unwrap();
             let mut col = rg.next_column().unwrap().unwrap();
-            pos += col
-                .typed::<Int64Type>()
-                .write_batch(
-                    &self.values[pos..],
-                    Some(&self.defs[first..end]),
-                    Some(&self.reps[first..end]),
-                )
-                .unwrap();
+            let writer = col.typed::<Int64Type>();
+            // write_batch_size counts level positions, whereas the page
+            // limit counts rows. Submit one whole page at a time.
+            let mut left = group;
+            while left != 0 && first < self.reps.len() {
+                let take = left.min(page);
+                let end = self.reps[first..]
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, r)| **r == 0)
+                    .nth(take)
+                    .map_or(self.reps.len(), |(i, _)| first + i);
+                pos += writer
+                    .write_batch(
+                        &self.values[pos..],
+                        Some(&self.defs[first..end]),
+                        Some(&self.reps[first..end]),
+                    )
+                    .unwrap();
+                first = end;
+                left -= take;
+            }
             col.close().unwrap();
             rg.close().unwrap();
-            first = end;
         }
         assert_eq!(pos, self.values.len());
         file.into_inner().unwrap();
@@ -116,8 +124,8 @@ pub fn run(args: &[String], input: Bytes, n: usize) -> Vec<u8> {
     }
     let col = List::parse(&input);
     let group = args[5].parse().unwrap();
-    assert!(group > 0);
-    assert_eq!(args[5], args[6]); // Benchmark a single data page per group.
+    let page = args[6].parse().unwrap();
+    assert!(group > 0 && page > 0);
     let version = if args[1].ends_with("v2-nocrc-write") {
         WriterVersion::PARQUET_2_0
     } else {
@@ -140,16 +148,17 @@ pub fn run(args: &[String], input: Bytes, n: usize) -> Vec<u8> {
             .set_writer_version(version)
             .set_compression(codec)
             .set_dictionary_enabled(args[7] == "dict")
+            .set_dictionary_page_size_limit(65_536 * 8)
             .set_encoding(encoding)
             .set_statistics_enabled(EnabledStatistics::None)
             .set_offset_index_disabled(true)
             .set_data_page_size_limit(usize::MAX)
-            .set_data_page_row_count_limit(group)
+            .set_data_page_row_count_limit(page)
             .set_write_batch_size(col.reps.len().max(1))
             .set_max_row_group_row_count(Some(group))
             .build(),
     );
     timed_output(n, reuse, |out| {
-        col.encode(group, schema.clone(), config.clone(), out)
+        col.encode(group, page, schema.clone(), config.clone(), out)
     })
 }
