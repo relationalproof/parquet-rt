@@ -6,6 +6,7 @@ from pathlib import Path
 
 import bench
 from perf import flat
+from conformance.test_list import transport
 
 
 class FlatBench(unittest.TestCase):
@@ -133,3 +134,17 @@ class FlatBench(unittest.TestCase):
                     csv.writer(f).writerows([rows[0], row, *rows[2:]])
                 with self.assertRaises(ValueError):
                     flat.load(changed, lists="codecs")
+
+    def test_v2_list_inputs(self):
+        self.assertEqual(len(flat.LIST_V2), 15)
+        self.assertEqual(flat.command("reuse", "write", lists="v2"), "list-reuse-v2-nocrc-write")
+        self.assertEqual(flat.command("default", "read", lists="v2"), "list-read")
+        label = next(reversed(flat.LIST_LENGTHS))
+        plain = flat.fixture(label)
+        for kind in ("PLAIN", "split", "delta random"):
+            self.assertEqual(flat.fixture(f"{label} / V2 {kind}"), plain)
+        increasing = flat.fixture(f"{label} / V2 delta increasing")
+        level_bytes = 8 + 4 * sum(len(r) if r else 1 for r in plain)
+        self.assertEqual(transport(increasing)[:level_bytes], transport(plain)[:level_bytes])
+        nums = [v for row in increasing if row for v in row if v is not None]
+        self.assertEqual({b-a for a, b in zip(nums, nums[1:])}, set(range(1, 17)))

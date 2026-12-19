@@ -223,3 +223,25 @@ behind. The follow-up reader borrows all-literal Snappy fragments on
 PLAIN V1 LIST pages when both level streams fit in the first fragment.
 It assembles split words across fragment boundaries and uses the standard
 decoder for other Snappy streams. The timing protocol stays the same.
+
+## V2 LIST value encodings
+
+```sh
+python3 -m perf.flat --list-v2 --cpu 6 --strict --measure .cache/list-v2.csv "$(git rev-parse HEAD)"
+```
+
+The V2 run uses the LIST row counts and four allocation policies above.
+It times five cases for each length distribution. PLAIN, BYTE_STREAM_SPLIT
+and random DELTA_BINARY_PACKED share the original signed INT64 values.
+The increasing delta case starts at zero and adds 1 plus the low four bits
+of each non-null input value. Nulls leave the accumulator unchanged. The
+dictionary case maps the same values to 64 keys. All cases preserve level
+positions and row boundaries.
+
+Both writers emit one uncompressed V2 data page per group, without page
+checksums, statistics or indexes. The arrow-rs driver uses PARQUET_2_0 with
+explicit encodings. The Rattle driver selects `write_v2_without_crc`.
+The Apache IDL checks page types, encodings, row and null counts, level
+lengths, dictionary pages, offsets and byte counts before timing. Both
+readers consume the same arrow-rs file. The usual `write_v2` method keeps
+its page checksums. V2 Snappy interoperability is tested separately.

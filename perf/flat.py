@@ -43,14 +43,24 @@ LIST_CODECS = {
 }
 
 
+LIST_V2 = {
+    f"{length} / {label}": (True, enc, "none")
+    for length in LIST_LENGTHS
+    for label, enc in (("V2 PLAIN", "plain"), ("V2 dict", "dict"), ("V2 split", "split"),
+                       ("V2 delta random", "delta"), ("V2 delta increasing", "delta"))
+}
+
+
 def cases_for(batch, lists):
+    if lists == "v2":
+        return LIST_V2
     if lists == "codecs":
         return LIST_CODECS
     return LISTS if lists else BATCHES if batch else CASES
 
 
 def dimensions(name):
-    if name in LISTS or name in LIST_CODECS:
+    if name in LISTS or name in LIST_CODECS or name in LIST_V2:
         rows = ROWS // LIST_LENGTHS[name.partition(" / ")[0]]
         return 1, rows, rows // 4, rows // 4
     if name in BATCHES:
@@ -68,10 +78,20 @@ HEADER = ["case", "optional", "encoding", "codec", "rows", "group_rows", "page_r
 
 
 def fixture(name):
-    if name in LIST_CODECS:
+    if name in LIST_CODECS or name in LIST_V2:
         # Keep list boundaries and nulls byte-identical across all policies.
         source = fixture(name.partition(" / ")[0])
-        if LIST_CODECS[name][1] == "plain":
+        if name.endswith("delta increasing"):
+            total = 0
+            for row in source:
+                if row:
+                    for i, v in enumerate(row):
+                        if v is not None:
+                            total += 1 + v % 16
+                            row[i] = total
+            return source
+        cases = LIST_CODECS if name in LIST_CODECS else LIST_V2
+        if cases[name][1] != "dict":
             return source
         return [[None if v is None else v % 64 - 32 for v in row] if row else row for row in source]
     if name in LISTS:
@@ -98,6 +118,8 @@ def fixture(name):
 
 def command(profile, op, batch=False, lists=False):
     if lists:
+        if lists == "v2" and op == "write":
+            op = "v2-nocrc-write"
         return ("list-reuse-" if profile == "reuse" else "list-") + op
     if batch:
         op = "batch-" + op
@@ -138,7 +160,7 @@ def measure(cpu, path, batch=False, lists=False):
             for engine, dst in files.items():
                 bench.invoke(engine, command("default", "write", batch, lists), raw, dst, 1, *args)
                 if lists:
-                    test_list.layout(dst.read_bytes(), values, *args)
+                    test_list.layout(dst.read_bytes(), values, *args, v2=lists == "v2")
                 else:
                     layout(dst.read_bytes(), rows, flags, *args)
                 if pq.ParquetFile(dst).read().to_pydict() != {f"c{i}": v for i, v in enumerate(columns)}:
@@ -216,6 +238,14 @@ def report(path, revision, batch=False, lists=False):
             "Each range describes nonempty lists. The inputs also include null and empty lists",
             "and 20% null probability per element. Row counts are 131,072, 32,768 and 4,096.",
         ]
+        if lists == "v2":
+            title, archive = "V2 LIST of", "list-v2.csv"
+            shape = "Four row groups per file and one uncompressed V2 data page per group"
+            representation.extend([
+                "The wire check requires V2 data pages without CRCs from both writers.",
+                "PLAIN, split and random delta use identical signed INT64 values. Increasing delta",
+                "uses steps of 1 to 16. Dictionary inputs have 64 keys. All share the same levels.",
+            ])
         if lists == "codecs":
             title, archive = "PLAIN and dictionary LIST of", "list-codecs.csv"
             shape = "Four row groups per file and one V1 data page per group"
@@ -283,6 +313,8 @@ if __name__ == "__main__":
     parser.add_argument("--strict", action="store_true")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--lists", action="store_true", help="measure nullable lists of nullable integers")
+    modes.add_argument("--list-v2", dest="lists", action="store_const", const="v2",
+                       help="measure uncompressed V2 LIST encodings without page CRCs")
     modes.add_argument("--list-codecs", dest="lists", action="store_const", const="codecs",
                        help="measure PLAIN and dictionary lists with and without Snappy")
     modes.add_argument("--batch", action="store_true", help="measure 2 to 128 optional columns")
