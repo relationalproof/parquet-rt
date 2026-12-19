@@ -191,6 +191,11 @@ fn invalid_delta_strings() {
     let negative = [128, 1, 4, 1, 1];
     let prefix = [128, 1, 4, 1, 2, 128, 1, 4, 1, 0];
     let trailing = [128, 1, 4, 1, 0, 7];
+    let valid = [128, 1, 4, 1, 2, 42];
+    let mut out = vec![255];
+    byte_arrays(&valid, 1, false, 0, &mut out).unwrap();
+    assert_eq!(out, [255, 1, 0, 0, 0, 42]);
+    assert!(byte_arrays(&valid[..5], 1, false, 0, &mut Vec::new()).is_err());
     assert!(byte_arrays(&negative, 1, false, 0, &mut Vec::new()).is_err());
     assert!(byte_arrays(&prefix, 1, true, 0, &mut Vec::new()).is_err());
     assert!(byte_arrays(&trailing, 1, false, 0, &mut Vec::new()).is_err());

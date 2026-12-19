@@ -329,9 +329,23 @@ pub fn byte_arrays(bytes: &[u8], n: usize, prefix: bool, width: usize, out: &mut
     if prefix { delta(&mut r, n, 4, &mut prefixes)?; }
     let mut lengths = Vec::new();
     delta(&mut r, n, 4, &mut lengths)?;
+    if !prefix {
+        if width != 0 { return Err("delta lengths require BYTE_ARRAY"); }
+        let size = bytes.len() - r.pos + n * 4;
+        if out.len() + size > 536870912 { return Err("invalid reconstructed size"); }
+        out.reserve(size);
+        for &len in &lengths {
+            if len < 0 { return Err("invalid delta byte array length"); }
+            let value = r.take(len as usize)?;
+            out.extend_from_slice(&(len as u32).to_le_bytes());
+            out.extend_from_slice(value);
+        }
+        if r.pos != bytes.len() { return Err("trailing delta suffix bytes"); }
+        return Ok(());
+    }
     let mut prev = out.len();
     for i in 0..n {
-        let keep = if prefix { prefixes[i] } else { 0 };
+        let keep = prefixes[i];
         if keep < 0 || keep as usize > out.len() - prev || lengths[i] < 0 {
             return Err("invalid delta byte array length");
         }
