@@ -691,3 +691,33 @@ fn matrix_column_order_and_reuse() {
     assert_eq!(m.values.capacity(), cap);
     assert!(m.read(b"PAR1").is_err());
 }
+
+#[test]
+fn multiple_flat_columns() {
+    let mut cols = [
+        FlatI64 { name: "id".to_string(), definitions: None, values: vec![1,2,3,4,5] },
+        FlatI64 { name: "opt".to_string(), definitions: Some(vec![0,0,1,0,1]), values: vec![7,8] },
+    ];
+    let mut file = Vec::new();
+    let mut back = Vec::new();
+    let write = |cols: &[FlatI64], file: &mut Vec<u8>| {
+        write_flat_i64(cols, file, 2, 1, Encoding::Dictionary, Compression::Snappy)
+    };
+    write(&cols, &mut file).unwrap();
+    read_flat_i64(&file, &mut back).unwrap();
+    assert_eq!(back.len(), 2);
+    for i in 0..2 {
+        assert_eq!(cols[i].name, back[i].name);
+        assert_eq!(cols[i].definitions, back[i].definitions);
+        assert_eq!(cols[i].values, back[i].values);
+    }
+    write(&cols[..1], &mut file).unwrap();
+    read_flat_i64(&file, &mut back).unwrap();
+    assert_eq!(back.len(), 1);
+    assert!(write(&[], &mut file).is_err());
+    cols[1].name = "id".to_string();
+    assert!(write(&cols, &mut file).is_err());
+    cols[1].name = "other".to_string();
+    cols[0].values.pop();
+    assert!(write(&cols, &mut file).is_err());
+}

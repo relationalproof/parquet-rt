@@ -1,4 +1,4 @@
-//! One signed INT64 column with optional definition levels, in the same
+//! Flat signed INT64 columns with optional definition levels, in the same
 //! compact representation as low-level Parquet column readers and writers.
 use crate::{Outcome, compact::Reader, wire};
 
@@ -21,7 +21,11 @@ impl FlatI64 {
     pub fn read(&mut self, file: &[u8]) -> Outcome<()> {
         let meta = crate::metadata(file)?;
         if meta.schema.len() != 1 || meta.rows > 67108864 { return Err("expected one bounded column"); }
-        let leaf = &meta.schema[0];
+        self.read_column(file, &meta, 0)
+    }
+
+    fn read_column(&mut self, file: &[u8], meta: &crate::Metadata, i: usize) -> Outcome<()> {
+        let leaf = &meta.schema[i];
         let a = &leaf.annotations[0];
         if leaf.path.len() != 1 || leaf.typ != 2 || leaf.max_rep != 0 ||
             !matches!(a.logical, None | Some(crate::LogicalType::Integer { signed: true, bits: 64 })) ||
@@ -37,7 +41,7 @@ impl FlatI64 {
             d.reserve(meta.rows);
         } else { self.definitions = None; }
         for group in &meta.groups {
-            let col = &group.columns[0];
+            let col = &group.columns[i];
             if col.values != group.rows { return Err("wrong INT64 row count"); }
             let start = col.end - col.compressed_size;
             let mut r = Reader::new(&file[start..col.end]);
@@ -227,97 +231,140 @@ impl FlatI64 {
     /// Dictionary is a preference. Discard partial output on error.
     pub fn write(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
                  encoding: Encoding, codec: Compression) -> Outcome<()> {
-        let rows = self.rows();
-        if self.name.is_empty() || self.name.len() > 0x7fffffff || rows > 67108864 ||
-            group == 0 || page_rows == 0 || page_rows > 67108864 {
-            return Err("invalid flat column dimensions");
-        }
-        if !matches!(encoding, Encoding::Plain | Encoding::Dictionary)
-            || !matches!(codec, Compression::Uncompressed | Compression::Snappy) {
-            return Err("unsupported flat encoding or compression");
-        }
-        out.clear();
-        out.reserve(rows * 8 + rows / 16 + 4096);
-        out.extend_from_slice(b"PAR1");
-        let mut footer = Vec::new();
-        int(&mut footer, 0x15, 1);
-        structs(&mut footer, 2);
-        footer.push(0x48);
-        binary(&mut footer, "schema");
-        int(&mut footer, 0x15, 1);
-        footer.push(0);
-        int(&mut footer, 0x15, 2);
-        int(&mut footer, 0x25, self.definitions.is_some() as usize);
-        footer.push(0x18);
-        binary(&mut footer, &self.name);
-        footer.push(0);
-        int(&mut footer, 0x16, rows);
-        structs(&mut footer, rows / group + (rows % group != 0) as usize);
-        let mut body = Vec::with_capacity(rows.min(page_rows) * 9 + 16);
-        let mut pos = 0;
-        let mut first = 0;
-        while first < rows {
-            let end = first + group.min(rows - first);
-            let offset = out.len();
-            let base = pos;
-            let dict = if encoding == Encoding::Dictionary {
-                let n = self.definitions.as_ref().map_or(end - first, |d| {
-                    d[first..end].iter().filter(|&&v| v == 1).count()
-                });
-                dictionary(self.values.get(pos..pos+n).ok_or("missing INT64 values")?)
-            } else { None };
-            let mut size = 0;
-            if let Some((keys, _)) = &dict {
-                body.clear();
-                crate::plain::put_values(&mut body, keys);
-                size += page(out, &body, keys.len(), true, 0, codec)?;
-            }
-            let dict_size = out.len() - offset;
-            let code = if dict.is_some() { 8 } else { 0 };
-            let mut start = first;
-            while start < end {
-                let next = start + page_rows.min(end - start);
-                body.clear();
-                let n = if let Some(d) = &self.definitions { definitions(&mut body, &d[start..next])? }
-                        else { next - start };
-                let values = self.values.get(pos..pos+n).ok_or("missing INT64 values")?;
-                if dict.is_none() && body.is_empty() &&
-                    (codec == Compression::Uncompressed || diverse(values)) {
-                    if codec == Compression::Snappy {
-                        varint(&mut body, n * 8);
-                        crate::compress::literal_header(&mut body, n * 8);
-                    }
-                    size += header(out, n * 8, n * 8 + body.len(), n, false, 0);
-                    out.extend_from_slice(&body);
-                    crate::plain::put_values(out, values);
-                } else {
-                    if let Some((keys, ids)) = &dict {
-                        pack_ids(&mut body, &ids[pos-base..pos-base+n], keys.len());
-                    } else {
-                        crate::plain::put_values(&mut body, values);
-                    }
-                    size += page(out, &body, next-start, false, code, codec)?;
-                }
-                pos += n;
-                start = next;
-            }
-            structs(&mut footer, 1);
-            let meta = ChunkMeta {
-                offset, size: out.len() - offset, uncompressed: size, codec, encoding: code,
-                dict_size, root_index: None, level_encoding: 3,
-            };
-            chunk_meta(&mut footer, std::slice::from_ref(&self.name), 2, end-first, &meta, None, None);
-            int(&mut footer, 0x16, size);
-            int(&mut footer, 0x16, end - first);
-            footer.push(0);
-            first = end;
-        }
-        if pos != self.values.len() { return Err("surplus INT64 values"); }
-        footer.push(0);
-        if footer.len() > 0xffffffff { return Err("flat footer too large"); }
-        out.extend_from_slice(&footer);
-        out.extend_from_slice(&(footer.len() as u32).to_le_bytes());
-        out.extend_from_slice(b"PAR1");
-        Ok(())
+        write_flat_i64(std::slice::from_ref(self), out, group, page_rows, encoding, codec)
     }
+
+    fn write_chunk(&self, out: &mut Vec<u8>, footer: &mut Vec<u8>, body: &mut Vec<u8>,
+                   position: &mut usize, first: usize, end: usize, page_rows: usize,
+                   encoding: Encoding, codec: Compression) -> Outcome<usize> {
+        let offset = out.len();
+        let base = *position;
+        let mut pos = base;
+        let dict = if encoding == Encoding::Dictionary {
+            let n = self.definitions.as_ref().map_or(end - first, |d| {
+                d[first..end].iter().filter(|&&v| v == 1).count()
+            });
+            dictionary(self.values.get(pos..pos+n).ok_or("missing INT64 values")?)
+        } else { None };
+        let mut size = 0;
+        if let Some((keys, _)) = &dict {
+            body.clear();
+            crate::plain::put_values(body, keys);
+            size += page(out, body, keys.len(), true, 0, codec)?;
+        }
+        let dict_size = out.len() - offset;
+        let code = if dict.is_some() { 8 } else { 0 };
+        let mut start = first;
+        while start < end {
+            let next = start + page_rows.min(end - start);
+            body.clear();
+            let n = if let Some(d) = &self.definitions { definitions(body, &d[start..next])? }
+                    else { next - start };
+            let values = self.values.get(pos..pos+n).ok_or("missing INT64 values")?;
+            if dict.is_none() && body.is_empty() &&
+                (codec == Compression::Uncompressed || diverse(values)) {
+                if codec == Compression::Snappy {
+                    varint(body, n * 8);
+                    crate::compress::literal_header(body, n * 8);
+                }
+                size += header(out, n * 8, n * 8 + body.len(), n, false, 0);
+                out.extend_from_slice(body);
+                crate::plain::put_values(out, values);
+            } else {
+                if let Some((keys, ids)) = &dict {
+                    pack_ids(body, &ids[pos-base..pos-base+n], keys.len());
+                } else {
+                    crate::plain::put_values(body, values);
+                }
+                size += page(out, body, next-start, false, code, codec)?;
+            }
+            pos += n;
+            start = next;
+        }
+        let meta = ChunkMeta {
+            offset, size: out.len() - offset, uncompressed: size, codec, encoding: code,
+            dict_size, root_index: None, level_encoding: 3,
+        };
+        chunk_meta(footer, std::slice::from_ref(&self.name), 2, end-first, &meta, None, None);
+        *position = pos;
+        Ok(size)
+    }
+}
+
+/// Read required and optional signed INT64 columns in schema order. Reuse by
+/// position. On error the caller should discard all partially decoded values.
+pub fn read_flat_i64(file: &[u8], columns: &mut Vec<FlatI64>) -> Outcome<()> {
+    let meta = crate::metadata(file)?;
+    if meta.schema.is_empty() || meta.rows > 67108864 / meta.schema.len() {
+        return Err("invalid flat table dimensions");
+    }
+    columns.resize_with(meta.schema.len(), FlatI64::default);
+    for (i, col) in columns.iter_mut().enumerate() { col.read_column(file, &meta, i)?; }
+    Ok(())
+}
+
+/// Write a rectangular table of compact INT64 columns. Each column has an
+/// independent dictionary per row group and its own cursor into dense values.
+pub fn write_flat_i64(columns: &[FlatI64], out: &mut Vec<u8>, group: usize, page_rows: usize,
+                      encoding: Encoding, codec: Compression) -> Outcome<()> {
+    let rows = columns.first().ok_or("empty flat table")?.rows();
+    if columns.len() >= 0x7fffffff || rows > 67108864 / columns.len() ||
+        group == 0 || page_rows == 0 || page_rows > 67108864 {
+        return Err("invalid flat column dimensions");
+    }
+    for (i, col) in columns.iter().enumerate() {
+        if col.rows() != rows || col.name.is_empty() || col.name.len() > 0x7fffffff ||
+           columns[..i].iter().any(|other| other.name == col.name) {
+            return Err("invalid flat column");
+        }
+    }
+    let cells = rows * columns.len();
+    if !matches!(encoding, Encoding::Plain | Encoding::Dictionary)
+        || !matches!(codec, Compression::Uncompressed | Compression::Snappy) {
+        return Err("unsupported flat encoding or compression");
+    }
+    out.clear();
+    out.reserve(cells * 8 + cells / 16 + 4096);
+    out.extend_from_slice(b"PAR1");
+    let mut footer = Vec::new();
+    int(&mut footer, 0x15, 1);
+    structs(&mut footer, columns.len()+1);
+    footer.push(0x48);
+    binary(&mut footer, "schema");
+    int(&mut footer, 0x15, columns.len());
+    footer.push(0);
+    for col in columns {
+        int(&mut footer, 0x15, 2);
+        int(&mut footer, 0x25, col.definitions.is_some() as usize);
+        footer.push(0x18);
+        binary(&mut footer, &col.name);
+        footer.push(0);
+    }
+    int(&mut footer, 0x16, rows);
+    structs(&mut footer, rows / group + (rows % group != 0) as usize);
+    let mut body = Vec::with_capacity(rows.min(page_rows) * 9 + 16);
+    let mut positions = vec![0usize; columns.len()];
+    let mut first = 0;
+    while first < rows {
+        let end = first + group.min(rows - first);
+        structs(&mut footer, columns.len());
+        let mut size = 0;
+        for (column, position) in columns.iter().zip(&mut positions) {
+            size += column.write_chunk(out, &mut footer, &mut body, position, first, end,
+                                       page_rows, encoding, codec)?;
+        }
+        int(&mut footer, 0x16, size);
+        int(&mut footer, 0x16, end - first);
+        footer.push(0);
+        first = end;
+    }
+    for (col, pos) in columns.iter().zip(positions) {
+        if pos != col.values.len() { return Err("surplus INT64 values"); }
+    }
+    footer.push(0);
+    if footer.len() > 0xffffffff { return Err("flat footer too large"); }
+    out.extend_from_slice(&footer);
+    out.extend_from_slice(&(footer.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"PAR1");
+    Ok(())
 }

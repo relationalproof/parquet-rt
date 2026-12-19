@@ -19,7 +19,7 @@ pub mod crypto;
 mod file_reference;
 pub use file_reference::{FileEntry, FileReference};
 mod flat;
-pub use flat::FlatI64;
+pub use flat::{FlatI64, read_flat_i64, write_flat_i64};
 mod geo;
 pub use geo::{GeospatialStatistics, BoundingBox};
 mod gzip;
