@@ -72,9 +72,55 @@ LIST_V2_SNAPPY.update({
 })
 
 
+MIXED_LIST = "list-fallback"
+LIST_PAGE_ROWS = {"short": 4096, "medium": 1024, "long": 128}
+LIST_FALLBACK = {
+    f"{shape} {version} {order} {codec}": (True, "dict", codec)
+    for shape in LIST_PAGE_ROWS
+    for version in ("V1", "V2")
+    for order in ("ordered", "random")
+    for codec in ("none", "snappy")
+}
+
+
+def is_v2(lists, name):
+    return lists in V2_MODES or (lists == MIXED_LIST and " V2 " in name)
+
+
+def mixed_lists(name):
+    # Use the same 8,192 present values per page as the required flat
+    # fallback fixture. Add nulls before cutting the stream into lists.
+    order = name.split()[2]
+    values = fixture(f"required {order} none")
+    rows = LIST_PAGE_ROWS[name.split()[0]]
+    rng = random.Random(203)
+    result = []
+    for start in range(0, len(values), PAGE):
+        slots = PAGE + PAGE//4
+        nulls = set(rng.sample(range(slots), slots-PAGE))
+        source = iter(values[start:start+PAGE])
+        elements = [None if i in nulls else next(source) for i in range(slots)]
+        nonempty = sum(i % 17 != 0 and i % 13 != 0 for i in range(rows))
+        cuts = sorted(rng.sample(range(1, slots), nonempty-1))
+        ends = iter([*cuts, slots])
+        first = 0
+        for i in range(rows):
+            if i % 17 == 0:
+                result.append(None)
+            elif i % 13 == 0:
+                result.append([])
+            else:
+                end = next(ends)
+                result.append(elements[first:end])
+                first = end
+    return result
+
+
 def cases_for(batch, lists, fallback=False):
     if fallback:
         return FALLBACK
+    if lists == MIXED_LIST:
+        return LIST_FALLBACK
     if lists == V2_SNAPPY:
         return LIST_V2_SNAPPY
     if lists == "v2":
@@ -85,6 +131,9 @@ def cases_for(batch, lists, fallback=False):
 
 
 def dimensions(name):
+    if name in LIST_FALLBACK:
+        page = LIST_PAGE_ROWS[name.split()[0]]
+        return 1, 32*page, 16*page, page
     if name in FALLBACK:
         return 1, ROWS, FALLBACK_GROUP, PAGE
     if name in LISTS or name in LIST_CODECS or name in LIST_V2_SNAPPY:
@@ -105,6 +154,8 @@ HEADER = ["case", "optional", "encoding", "codec", "rows", "group_rows", "page_r
 
 
 def fixture(name):
+    if name in LIST_FALLBACK:
+        return mixed_lists(name)
     if name in FALLBACK:
         optional, _, _ = FALLBACK[name]
         rng = random.Random(845)
@@ -170,9 +221,9 @@ def fixture(name):
     return values
 
 
-def command(profile, op, batch=False, lists=False):
+def command(profile, op, batch=False, lists=False, name=""):
     if lists:
-        if lists in V2_MODES and op == "write":
+        if is_v2(lists, name) and op == "write":
             op = "v2-nocrc-write"
         return ("list-reuse-" if profile == "reuse" else "list-") + op
     if batch:
@@ -181,7 +232,7 @@ def command(profile, op, batch=False, lists=False):
 
 
 def header(batch, lists=False):
-    if lists == V2_SNAPPY:
+    if lists in (V2_SNAPPY, MIXED_LIST):
         return ["compressed_data_pages", *HEADER]
     return ["columns", *HEADER] if batch else HEADER
 
@@ -215,9 +266,11 @@ def measure(cpu, path, batch=False, lists=False, fallback=False):
             bench.ENGINES["rattle"] = (bench.RT, "")
             compressed = {}
             for engine, dst in files.items():
-                bench.invoke(engine, command("default", "write", batch, lists), raw, dst, 1, *args)
+                bench.invoke(engine, command("default", "write", batch, lists, name), raw, dst, 1, *args)
                 if lists:
-                    compressed[engine] = test_list.layout(dst.read_bytes(), values, *args, v2=lists in V2_MODES)
+                    compressed[engine] = test_list.layout(
+                        dst.read_bytes(), values, *args, v2=is_v2(lists, name),
+                        prefix=(12, 65536) if lists == MIXED_LIST else None)
                     if lists == V2_SNAPPY and name.endswith(" periodic") and compressed[engine] != 4:
                         raise ValueError(f"{engine} left periodic V2 data pages uncompressed")
                 else:
@@ -236,7 +289,7 @@ def measure(cpu, path, batch=False, lists=False, fallback=False):
                         os.environ.pop(k, None)
                 bench.ENGINES["rattle"] = (retained if profile == "both-tuned" else bench.RT, "")
                 for op in ("read", "write"):
-                    cmd = command(profile, op, batch, lists)
+                    cmd = command(profile, op, batch, lists, name)
                     for run in range(bench.ROUNDS):
                         order = ENGINES if run % 2 == 0 else ENGINES[::-1]
                         for engine in order:
@@ -248,7 +301,7 @@ def measure(cpu, path, batch=False, lists=False, fallback=False):
                             else:
                                 times = bench.invoke(engine, cmd, raw, result, REPS, *args)
                                 bench.same(file, result)
-                            prefix = [compressed[producer]] if lists == V2_SNAPPY else [width] if batch else []
+                            prefix = [compressed[producer]] if lists in (V2_SNAPPY, MIXED_LIST) else [width] if batch else []
                             writer.writerow(prefix + [name, int(optional), enc, codec, rows, group, page,
                                              cpu, model, profile, engine, cmd, file.stat().st_size, run, *times])
                 f.flush()
@@ -267,7 +320,7 @@ def _load(path, batch, lists, fallback):
         if next(records, None) != header(batch, lists):
             raise ValueError("wrong flat sample header")
         for row in records:
-            pages = int(row.pop(0)) if lists == V2_SNAPPY else None
+            pages = int(row.pop(0)) if lists in (V2_SNAPPY, MIXED_LIST) else None
             width = int(row.pop(0)) if batch else 1
             name, opt, enc, codec, rows, group, page, cpu, model, profile, engine, cmd, size, run, *ns = row
             key = name, profile, engine, cmd, int(run)
@@ -280,11 +333,14 @@ def _load(path, batch, lists, fallback):
             file = name, "typed" if cmd.endswith("read") else engine
             if int(size) <= 0 or sizes.setdefault(file, int(size)) != int(size):
                 raise ValueError(f"inconsistent file size {key}")
-            if pages is not None and (not 0 <= pages <= 4 or compressed.setdefault(file, pages) != pages
-                                      or (name.endswith(" periodic") and pages != 4)):
-                raise ValueError(f"invalid compressed page count {key}")
+            if pages is not None:
+                limit = 0 if codec == "none" else int(rows)//int(page)
+                require_all = name.endswith(" periodic") or not is_v2(lists, name)
+                if (not 0 <= pages <= limit or compressed.setdefault(file, pages) != pages
+                        or (require_all and pages != limit)):
+                    raise ValueError(f"invalid compressed page count {key}")
             samples[key] = timings[bench.WARMUP:]
-    expected = {(name, p, e, command(p, op, batch, lists), i) for name in cases for p in PROFILES
+    expected = {(name, p, e, command(p, op, batch, lists, name), i) for name in cases for p in PROFILES
                 for e in ENGINES for op in ("read", "write") for i in range(bench.ROUNDS)}
     if samples.keys() != expected or len(cpus) != 1 or min(cpus)[0] < 0 or not min(cpus)[1]:
         raise ValueError("expected a complete flat matrix on one CPU")
@@ -320,6 +376,18 @@ def report(path, revision, batch=False, lists=False, fallback=False):
             "Each range describes nonempty lists. The inputs also include null and empty lists",
             "and 20% null probability per element. Row counts are 131,072, 32,768 and 4,096.",
         ]
+        if lists == MIXED_LIST:
+            title, archive = "Dictionary fallback on LIST of", "list-fallback.csv"
+            shape = "Two groups of 16 data pages with 4,096, 1,024 or 128 lists per page"
+            representation[2:] = [
+                "Each page contains null and empty lists, 2,048 null elements and 8,192 values.",
+                "Both writers use a 512 KiB dictionary limit. Each group starts with four pages of",
+                "64 recurring keys, then eight pages covering 65,536 keys. Three pages introduce",
+                "new keys. The last page returns to the first 64 keys and remains PLAIN.",
+                "The wire check verifies both level streams, a 65,536-key dictionary and exactly",
+                "12 RLE_DICTIONARY pages followed by four PLAIN pages. V1 compresses the whole",
+                "page body with Snappy. V2 leaves levels uncompressed and can skip value compression.",
+            ]
         if lists in V2_MODES:
             title, archive = "V2 LIST of", "list-v2.csv"
             shape = "Four row groups per file and one uncompressed V2 data page per group"
@@ -367,14 +435,15 @@ def report(path, revision, batch=False, lists=False, fallback=False):
         for op in ("read", "write"):
             cells = []
             for j, profile in enumerate(PROFILES):
-                times = [[samples[name, profile, e, command(profile, op, batch, lists), i]
+                times = [[samples[name, profile, e, command(profile, op, batch, lists, name), i]
                           for i in range(bench.ROUNDS)] for e in ENGINES]
                 rt, rs = [statistics.median(t for run in runs for t in run) for runs in times]
                 wins[j] += rs > rt
                 rounds = [statistics.median(b) / statistics.median(a) for a, b in zip(*times)]
                 stable += min(rounds) > 1
                 if compressed:
-                    key = name.endswith(" periodic"), op
+                    family = name.split()[1] if lists == MIXED_LIST else ("Periodic" if name.endswith(" periodic") else "Original")
+                    key = family, op
                     subsets.setdefault(key, []).append((rs/rt, min(rounds) > 1))
                 if profile == "default":
                     timings.append(f"| {name} | {op} | {rt/1000:.1f} | {rs/1000:.1f} |")
@@ -393,19 +462,20 @@ def report(path, revision, batch=False, lists=False, fallback=False):
     for name in cases:
         lines.append(f"| {name} | {sizes[name, 'rattle']:,} | {sizes[name, 'typed']:,} |")
     if compressed:
-        lines.extend(["", "## Speed by input family", "",
-                      "Periodic inputs require all four data pages compressed by both writers.",
-                      "Original inputs repeat the uncompressed V2 fixtures with Snappy enabled.",
-                      "The median and minimum summarize pooled ratios within each row.", "",
+        lines.extend(["", "## Speed by input family", ""])
+        if lists == V2_SNAPPY:
+            lines.extend(["Periodic inputs require all four data pages compressed by both writers.",
+                          "Original inputs repeat the uncompressed V2 fixtures with Snappy enabled."])
+        lines.extend(["The median and minimum summarize pooled ratios within each row.", "",
                       "| Inputs | Operation | Pooled wins | Wins in all rounds | Median | Minimum |",
                       "|---|---|---:|---:|---:|---:|"])
-        for (periodic, op), cells in subsets.items():
+        for (label, op), cells in subsets.items():
             ratios, leads = zip(*cells)
             count = len(cells)
-            label = "Periodic" if periodic else "Original"
             lines.append(f"| {label} | {op} | {sum(x > 1 for x in ratios)}/{count} | "
                          f"{sum(leads)}/{count} | {statistics.median(ratios):.3f}× | {min(ratios):.3f}× |")
-        lines.extend(["", "## Snappy-compressed data pages out of four", "",
+        pages = "32" if lists == MIXED_LIST else "four"
+        lines.extend(["", f"## Snappy-compressed data pages out of {pages}", "",
                       "| Case | parquet-rt | arrow-rs |", "|---|---:|---:|"])
         for name in cases:
             lines.append(f"| {name} | {compressed[name, 'rattle']} | {compressed[name, 'typed']} |")
@@ -432,6 +502,8 @@ if __name__ == "__main__":
                        help="measure uncompressed V2 LIST encodings without page CRCs")
     modes.add_argument("--list-v2-snappy", dest="lists", action="store_const", const=V2_SNAPPY,
                        help="measure Snappy V2 LIST encodings and track compressed data pages")
+    modes.add_argument("--list-fallback", dest="lists", action="store_const", const=MIXED_LIST,
+                       help="measure LIST dictionary fallback on matched V1 and V2 page boundaries")
     modes.add_argument("--list-codecs", dest="lists", action="store_const", const="codecs",
                        help="measure PLAIN and dictionary lists with and without Snappy")
     modes.add_argument("--batch", action="store_true", help="measure 2 to 128 optional columns")

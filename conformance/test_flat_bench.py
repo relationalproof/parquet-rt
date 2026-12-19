@@ -277,3 +277,38 @@ class FlatBench(unittest.TestCase):
                     csv.writer(f).writerows([rows[0], row, *rows[2:]])
                 with self.assertRaises(ValueError):
                     flat.load(changed, fallback=True)
+
+    def test_mixed_list_pages(self):
+        from conformance import test_list
+        from conformance.test_matrix import PQR, RS, run
+
+        mode = flat.MIXED_LIST
+        self.assertEqual(len(flat.cases_for(False, mode)), 24)
+        for shape, page in flat.LIST_PAGE_ROWS.items():
+            name = f"{shape} V1 random none"
+            rows = flat.fixture(name)
+            self.assertEqual(flat.dimensions(name), (1, len(rows), 16*page, page))
+            self.assertEqual(rows, flat.fixture(f"{shape} V2 random snappy"))
+            for start in range(0, len(rows), page):
+                batch = rows[start:start+page]
+                self.assertIn(None, batch)
+                self.assertIn([], batch)
+                values = [v for row in batch if row for v in row]
+                self.assertEqual((len(values), values.count(None)), (10240, 2048))
+        with tempfile.TemporaryDirectory() as d:
+            src, dst, back = [Path(d)/n for n in ("input", "file", "back")]
+            src.write_bytes(transport(rows))
+            args = 16*page, page, "dict", "snappy"
+            for version in ("V1", "V2"):
+                name = f"long {version} random snappy"
+                cmd = flat.command("reuse", "write", lists=mode, name=name)
+                for writer in (PQR, RS):
+                    run(writer, cmd, src, dst, "1", *map(str, args))
+                    data = dst.read_bytes()
+                    test_list.layout(data, rows, *args, v2=version=="V2", prefix=(12, 65536))
+                    for mismatch in [(11, 65536), (13, 65536), (12, 65535)]:
+                        with self.assertRaises(ValueError):
+                            test_list.layout(data, rows, *args, v2=version=="V2", prefix=mismatch)
+                    for reader in (PQR, RS):
+                        run(reader, "list-read", dst, back, "1")
+                        self.assertEqual(src.read_bytes(), back.read_bytes())
