@@ -15,6 +15,7 @@ An experimental, in-memory Apache Parquet library written in [Rattle](https://gi
 | Capability | Read | Write |
 |---|---|---|
 | Dense integer API | Flat INT32 widened to i64 and INT64 | Required INT64, V1 |
+| Compact `FlatI64` | One signed INT64 leaf, required or optional | V1 PLAIN or dictionary, uncompressed or Snappy |
 | Nullable integer API | Flat INT32 and INT64 | INT32 and INT64, V2 with page CRCs, statistics and page indexes |
 | Physical API | All eight physical types, including nested columns | V1 with selectable encoding or uncompressed PLAIN V2 |
 | File metadata version | 1 and 2 | 1 |
@@ -24,6 +25,30 @@ An experimental, in-memory Apache Parquet library written in [Rattle](https://gi
 | Compression | Uncompressed, Snappy, LZ4_RAW, legacy LZ4, raw LZO1X, Brotli, GZIP and dictionary-free ZSTD | Uncompressed, Snappy, raw LZO1X, Brotli, GZIP, ZSTD, LZ4_RAW and legacy Hadoop LZ4 on V2 integers |
 
 Use trusted test data. The reader expects increasing Thrift field IDs and non-overlapping in-file chunks in schema order. Limits include 67,108,864 table cells, 512 MiB per decoded page by default and 32 levels of schema nesting. The typed API accepts unannotated integers and matching legacy signed annotations. The physical API parses common logical annotations, checks physical-type compatibility and preserves the serialized schema. Each leaf exposes annotations along its path. Physical rewrites retain known column order tags and single-group sorting keys. Merging groups drops their local sorting keys. FILE groups are checked for field names, types and optionality. The reader does not fetch referenced files or validate their contents. It does not convert individual logical values or reconstruct shredded Variant objects. Encrypted auxiliary structures, general predicate evaluation and full format validation remain open.
+
+`FlatI64` holds a name, compact non-null `values` and optional `definitions` (one i16 per row, 0 for null and 1 for present). `batch.read(file)` reuses both buffers. `batch.write(&mut out, group_rows, page_rows, encoding, codec)` reuses the output vector and omits statistics, indexes and page CRCs. Dictionary mode falls back to PLAIN per group for all-null data, more than 65,536 keys or excessive collisions. Required PLAIN Snappy pages can use one literal when sampled words appear diverse. This saves match searches but can miss compression opportunities. Discard partial outputs on error.
+
+For example, this column represents `[17, null, -3]`. The row group has three rows and the first page has two.
+
+```rust
+use parquet::{Compression, Encoding, FlatI64, Outcome};
+
+fn example() -> Outcome<()> {
+    let mut batch = FlatI64 {
+        name: "id".to_string(),
+        definitions: Some(vec![1, 0, 1]),
+        values: vec![17, -3],
+    };
+    let mut file = Vec::new();
+    batch.write(&mut file, 3, 2, Encoding::Dictionary, Compression::Snappy)?;
+    batch.read(&file)?;
+    assert_eq!(batch.rows(), 3);
+    assert_eq!(batch.values, vec![17, -3]);
+    Ok(())
+}
+```
+
+`table.validate_logical_values()` checks selected annotations on decoded physical columns. Run `bazel-bin/cli/pqrt validate-values file.parquet` for the same checks from the command line. Ordinary physical writes also run these checks. They cover signed and unsigned narrow integers, time of day, decimal precision, UTF-8 for STRING, ENUM and JSON, JSON syntax up to 128 levels, and null-only UNKNOWN. For binary decimals the exact threshold calculation is capped at 4,096 digits. Higher precision requires a sufficient byte-length bound. Decoding alone leaves values in physical form. See the [boundary cases](conformance/test_logical.py).
 
 For trusted large inputs, `decode_physical_with_limits(file, PhysicalLimits { max_page_bytes, max_dictionary_output })` accepts explicit byte counts. Each defaults to 512 MiB. The second bound checks the accumulated leaf size when appending dictionary values. Neither is an aggregate memory cap. The full tests need several GiB of free RAM for the Apache large map fixture.
 
@@ -138,4 +163,6 @@ The [hosted workflow](.github/workflows/ci.yml) runs a **portable** suite. It bl
 ./run.sh --cpu 6 --reuse --csv reuse.csv
 ```
 
-Omit `--cpu` to use the first CPU allowed by the process. Read times use identical arrow-rs files. Write times use identical values and verified page boundaries. Timers exclude process startup and file I/O. See the [allocator matrix](reports/allocators.md) and [reproduction commands](perf/README.md) for stock, reused and tuned runs against low-level arrow-rs. All [timings](reports/allocators.md) cover uncompressed required INT64 only.
+Omit `--cpu` to use the first CPU allowed by the process. Read times use identical arrow-rs files. Write times use identical values and verified page boundaries. Timers exclude process startup and file I/O. See the [allocator matrix](reports/allocators.md) and [reproduction commands](perf/README.md) for stock, reused and tuned runs against low-level arrow-rs. That matrix covers uncompressed required INT64.
+
+The [compact INT64 matrix](reports/flat.md) compares nullable, dictionary and Snappy workloads against the typed arrow-rs column API under the same four allocation policies. It reports compressed file sizes, pooled timing ratios and how often the lead holds across all three rounds.

@@ -11,6 +11,8 @@
 [規格追蹤](reports/coverage.md) 列出固定版 Thrift 的 239 個欄位、列舉值及 union 分支，每一項都有讀取與寫入測試連結。測試透過 [thriftpy2](conformance/idl.py) 獨立讀取 Apache IDL，逐項核對指定案例。規格文字中的行為要求仍需另外驗證。
 
 - 整數 API 支援平面 INT32、INT64。原有的 `encode` 寫入必填 INT64、Data Page V1。新增的 `encode_table(&cols, &fields, group_rows, page_rows)` 寫入可含空值的混合整數欄位、V2、頁面 CRC32、欄位統計與頁面索引。兩者預設使用未壓縮 PLAIN。`encode_table_compressed` 最後一個參數可指定 `Compression::Snappy`、`Compression::Gzip`、`Compression::Lzo`、`Compression::Brotli`、`Compression::Zstd` 或 `Compression::Lz4Raw`，只壓縮能縮小的 V2 頁面。
+- `FlatI64` 支援單一帶符號 INT64 欄位。`values` 只存非空值，選填欄位用 `definitions` 的 i16 表示每列是空值 (0) 或有值 (1)。`batch.read(file)` 重用兩個 buffer。`batch.write(&mut out, group_rows, page_rows, encoding, codec)` 重用輸出，寫入 V1 PLAIN 或字典頁，可選 Snappy，不含統計、索引及頁面 CRC。全空、超過 65,536 個鍵或碰撞過多的群組會改寫 PLAIN。必填 PLAIN 欄位若取樣顯示重複率低，Snappy 會直接寫入 literal，可能錯過可壓縮的片段。讀寫失敗時應捨棄部分結果。
+- `table.validate_logical_values()` 會驗證窄整數範圍、一天內的時間、DECIMAL 精度、STRING／ENUM／JSON 的 UTF-8、最多 128 層的 JSON 語法，以及 UNKNOWN 是否全空。可用 `bazel-bin/cli/pqrt validate-values file.parquet` 檢查檔案。一般實體欄位寫入也會執行這些檢查。二進位 DECIMAL 若無法從位元組數判定，精確驗證上限為 4,096 位十進位數。[邊界案例](conformance/test_logical.py)
 - `validate_variant_parts(metadata, value)` 驗證未拆欄的 Variant 結構和字典索引，`validate_variant(record)` 接受串接的位元組。這是獨立的檢查，巢狀深度上限為 128。
 - `encode_with_index_pages` 按 row group 和欄位順序接收每個 chunk 的原始位元組，寫入未壓縮的 INDEX_PAGE、CRC 和 `ColumnInfo::index_page_offset`。Thrift 未定義這種頁面的內容。ColumnIndex 與 OffsetIndex 是另外兩種結構。
 - `encode_table_with_bloom` 可指定每個 column chunk 的 Bloom filter 大小，單位為 byte，必須為 32 的倍數，最多 128 MiB，0 代表停用。用 `ColumnInfo::bloom_filter` 讀取，再用 `might_contain` 查詢不含長度前綴的實體位元組。
@@ -119,7 +121,9 @@ bazel-bin/cli/pqrt read output.parquet decoded.raw 1
 cmp input.raw decoded.raw
 ```
 
-[配置器比較](reports/allocators.md) 涵蓋四種條件和五種資料規模。依照[重跑步驟](perf/README.md)使用 `--strict`，任何一組讀取或寫入的中位數未領先就會失敗。效能範圍限未壓縮的必填 INT64。
+[配置器比較](reports/allocators.md) 涵蓋四種條件和五種資料規模。依照[重跑步驟](perf/README.md)使用 `--strict`，任何一組讀取或寫入的中位數未領先就會失敗。這份比較限未壓縮的必填 INT64。
+
+[單欄 INT64 比較](reports/flat.md) 另測可空值、字典及 Snappy。四種條件都對照 arrow-rs 低階 API，報告列出各組讀寫倍率、三輪皆領先的組數及壓縮檔案大小。
 
 ## 測試與計時方式
 
