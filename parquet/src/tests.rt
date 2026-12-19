@@ -605,3 +605,24 @@ fn read_compact_levels() {
     assert_eq!(batch.values, cols[0].values);
     assert!(batch.read(&encode(&[col("a", &[1]), col("b", &[2])], 1, 1).unwrap()).is_err());
 }
+
+#[test]
+fn packed_indices_and_partial_levels() {
+    for bits in 0..=9 {
+        let dict: Vec<i64> = (0i64..1 << bits).map(|x| -x).collect();
+        let mut bytes = vec![bits as u8, 7];
+        for i in 0..3 * bits { bytes.push((i * 173 + 51) as u8); }
+        let mut out = vec![11];
+        encoding::dictionary_into(&bytes, 19, &dict, &mut out).unwrap();
+        assert_eq!(out.len(), 20);
+        assert_eq!(out[0], 11);
+        for i in 0..19 {
+            assert_eq!(out[i + 1], -(encoding::unpack(&bytes[2..], i, bits) as i64));
+        }
+    }
+    assert_eq!(encoding::dictionary(&[2, 3, 0xfc, 255], 1, &[9, 8, 7]).unwrap(), [9]);
+    assert!(encoding::dictionary(&[2, 3, 0xfc, 255], 2, &[9, 8, 7]).is_err());
+    let mut levels = vec![0i16];
+    assert_eq!(levels::append_to(&[5, 0x81, 0xfe], 11, &mut levels, 0, 1).unwrap(), 4);
+    assert_eq!(levels, [0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1]);
+}

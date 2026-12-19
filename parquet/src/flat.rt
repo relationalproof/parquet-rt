@@ -84,8 +84,7 @@ impl FlatI64 {
                     }
                     2 | 8 => {
                         if chunk.dictionary_bytes == 0 { return Err("missing dictionary"); }
-                        let values = crate::encoding::dictionary(data, present, &chunk.dict)?;
-                        self.values.extend_from_slice(&values);
+                        crate::encoding::dictionary_into(data, present, &chunk.dict, &mut self.values)?;
                     }
                     _ => {
                         let values = crate::encoding::decode(page.encoding, data, present, 8)?;

@@ -29,12 +29,17 @@ pub fn append_to<T: Copy>(bytes: &[u8], n: usize, valid: &mut Vec<T>, zero: T, o
                 return Err("too many packed levels");
             }
             for &byte in input.take(run)? {
-                for bit in 0..left.min(8) {
-                    let v = byte & (1 << bit) != 0;
-                    valid.push(if v { one } else { zero });
-                    if v { present += 1; }
+                let bit = |mask: u8| if byte & mask != 0 { one } else { zero };
+                let values = [bit(1), bit(2), bit(4), bit(8), bit(16), bit(32), bit(64), bit(128)];
+                if left >= 8 {
+                    valid.extend_from_slice(&values);
+                    present += byte.count_ones() as usize;
+                    left -= 8;
+                } else {
+                    valid.extend_from_slice(&values[..left]);
+                    present += (byte & ((1u8 << left) - 1)).count_ones() as usize;
+                    left = 0;
                 }
-                left -= left.min(8);
             }
         }
     }
