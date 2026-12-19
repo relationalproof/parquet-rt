@@ -164,3 +164,28 @@ for column paths, row counts, actual page encodings, codec, chunk offsets,
 compressed and uncompressed sizes, and the absence of auxiliary indexes and
 statistics. The batch CSV includes a column count and separate command names
 so that replay rejects samples from the original single-column comparison.
+
+## Nullable LIST of nullable INT64
+
+Build the stock and retained binaries, then run
+
+```sh
+python3 -m perf.flat --lists --cpu 6 --strict --measure .cache/lists.csv "$(git rev-parse HEAD)"
+```
+
+The three cases use 131,072, 32,768 and 4,096 rows. Each file has four
+equal row groups, each with one uncompressed V1 PLAIN page. Starting at
+row zero, multiples of 17 are null lists. Remaining multiples of 13 are
+empty. Other lists draw lengths uniformly from 1–3, 1–15 or 1–127,
+respectively. The generator restarts at seed 75 per case. Each element
+has 20% null probability and present values span signed INT64.
+
+Both APIs consume or produce two i16 level buffers and a compact i64
+vector. Row group splitting is timed. Transport conversion, input loading,
+and the arrow-rs writer schema and properties are outside the timer.
+Readers reserve space for the number of positions recorded in the footer.
+Writers reserve the same output capacity. Reuse keeps the three reader
+vectors or the writer output buffer. Both readers check both files before
+timing and decode the same arrow-rs file during measurement. PyArrow
+checks nested values and the Apache IDL checks the actual page layout.
+The four allocator profiles and strict median rule match the flat cases.
