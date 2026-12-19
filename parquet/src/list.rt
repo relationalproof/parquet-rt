@@ -12,6 +12,32 @@ pub struct ListI64 {
     pub values: Vec<i64>,
 }
 
+// A literal boundary may bisect any i64. Only the crossing word needs
+// assembly. All intermediate fragments are at least 4096 bytes long.
+fn append_fragments(head: &[u8], tail: &[&[u8]], n: usize, values: &mut Vec<i64>) -> Outcome<()> {
+    if head.len() + tail.iter().map(|s| s.len()).sum::<usize>() != n*8 {
+        return Err("bad fragmented INT64 page length");
+    }
+    let (words, mut rest) = head.as_chunks::<8>();
+    crate::plain::append_values(values, words);
+    for &part in tail {
+        let mut bytes = part;
+        if !rest.is_empty() {
+            let mut word = [0; 8];
+            let split = rest.len();
+            if bytes.len() < 8-split { return Err("short INT64 fragment"); }
+            word[..split].copy_from_slice(rest);
+            word[split..].copy_from_slice(&bytes[..8-split]);
+            values.push(i64::from_le_bytes(word));
+            bytes = &bytes[8-split..];
+        }
+        let (words, next) = bytes.as_chunks::<8>();
+        crate::plain::append_values(values, words);
+        rest = next;
+    }
+    Ok(())
+}
+
 fn levels(body: &mut Reader, n: usize, v2: Option<&[u8]>, packed: bool,
           max: usize, out: &mut Vec<i16>) -> Outcome<()> {
     if packed {
@@ -138,7 +164,8 @@ impl ListI64 {
             let mut rows = 0;
             let mut previous = 0;
             while r.pos < r.data.len() {
-                let page = wire::page(&mut r, left, true, true, 8, &mut chunk, &mut scratch)?;
+                let mut parts = Vec::new();
+                let page = wire::list_page(&mut r, left, &mut chunk, &mut scratch, &mut parts)?;
                 if page.kind == 1 { continue; }
                 if page.kind == 2 {
                     crate::plain::append_values(&mut chunk.dict, page.payload.as_chunks::<8>().0);
@@ -165,7 +192,12 @@ impl ListI64 {
                     return Err("wrong LIST V2 counts");
                 }
                 if let Some(&d) = defs.last() { previous = d; }
-                crate::flat::append_i64(page.encoding, &body.data[body.pos..], present, &chunk, &mut self.values)?;
+                let data = &body.data[body.pos..];
+                if parts.len() > 1 {
+                    append_fragments(data, &parts[1..], present, &mut self.values)?;
+                } else {
+                    crate::flat::append_i64(page.encoding, data, present, &chunk, &mut self.values)?;
+                }
                 rows += starts;
                 left -= page.n;
             }

@@ -31,6 +31,26 @@ pub fn copy(out: &mut Vec<u8>, size: usize, offset: usize, mut n: usize) -> Outc
     Ok(())
 }
 
+// Probe an all-literal Snappy block. Keep large fragments borrowed and
+// bound descriptor memory. Other command layouts use normal decompression.
+pub(crate) fn literals<'a>(bytes: &'a [u8], size: usize) -> Option<Vec<&'a [u8]>> {
+    let mut r = Reader::new(bytes);
+    if r.varint().ok()? != size || r.pos > 5 { return None; }
+    let mut parts = Vec::new();
+    let mut left = size;
+    while left > 0 {
+        let tag = r.take(1).ok()?[0] as usize;
+        if tag & 3 != 0 { return None; }
+        let code = tag >> 2;
+        let n = 1 + if code < 60 { code } else { little(&mut r, code-59).ok()? };
+        if n > left || (n < left && n < 4096) { return None; }
+        parts.push(r.take(n).ok()?);
+        left -= n;
+    }
+    if r.pos != bytes.len() || parts.is_empty() { return None; }
+    Some(parts)
+}
+
 fn snappy(r: &mut Reader, out: &mut Vec<u8>, size: usize) -> Outcome<()> {
     if r.varint()? != size || r.pos > 5 {
         return Err("Snappy length mismatch");
