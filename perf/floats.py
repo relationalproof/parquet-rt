@@ -105,7 +105,7 @@ def layout(path, case, rows, expected, page_rows=None):
         d = p.definition_levels_byte_length
         plain = present * width
         if tag == 6:
-            plain, payload = binary.variable_page(dense, cursor, present)
+            plain, payload, lengths = binary.variable_page(dense, cursor, present)
         raw = h.uncompressed_page_size-d if code == 6 else plain
         if code == 6 and raw <= len(payload):
             raise ValueError("missing delta length stream")
@@ -123,9 +123,9 @@ def layout(path, case, rows, expected, page_rows=None):
             raise ValueError("unexpected raw page")
         values = dense[cursor:cursor+plain]
         if code == 6:
-            # Verify the length stream through both native readers and PyArrow.
             if not body.endswith(payload):
                 raise ValueError("wrong DELTA_LENGTH_BYTE_ARRAY payload")
+            binary.check_lengths(body[:len(body)-len(payload)], lengths)
         elif body != (values if enc == "plain" else b"".join(values[i::width] for i in range(width))):
             raise ValueError("wrong value bytes or byte-stream order")
         pos += n+size

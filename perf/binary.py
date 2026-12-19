@@ -39,4 +39,46 @@ def variable_page(data, cursor, count):
             raise ValueError("invalid expected BYTE_ARRAY length")
         items.append(data[cursor:cursor+size])
         cursor += size
-    return cursor-start, b"".join(items)
+    return cursor-start, b"".join(items), list(map(len, items))
+
+
+def check_lengths(stream, expected):
+    """Decode the DELTA_BINARY_PACKED length prefix independently of the three readers."""
+    cursor = 0
+
+    def take(size):
+        nonlocal cursor
+        if cursor + size > len(stream):
+            raise ValueError("short delta length stream")
+        cursor += size
+        return stream[cursor-size:cursor]
+
+    def varint(signed=False):
+        value = 0
+        for shift in range(0, 35, 7):
+            byte = take(1)[0]
+            value |= (byte & 127) << shift
+            if byte < 128:
+                return (value >> 1) ^ -(value & 1) if signed else value
+        raise ValueError("invalid length varint")
+
+    block, minis, count = varint(), varint(), varint()
+    if (count != len(expected) or not block or block % 128 or not minis or block % minis
+            or (block // minis) % 32):
+        raise ValueError("invalid delta length header")
+    first = varint(True)
+    actual = [first] if count else []
+    per = block // minis
+    while len(actual) < count:
+        base = varint(True)
+        for width in take(minis):
+            if len(actual) == count:
+                break
+            if width > 32:
+                raise ValueError("invalid delta length width")
+            bits = int.from_bytes(take(per*width//8), "little")
+            for _ in range(min(per, count-len(actual))):
+                actual.append(actual[-1] + base + (bits & ((1 << width)-1)))
+                bits >>= width
+    if actual != expected or cursor != len(stream):
+        raise ValueError("wrong delta lengths or trailing bytes")

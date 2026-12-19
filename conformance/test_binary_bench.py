@@ -38,3 +38,12 @@ class BinaryBench(unittest.TestCase):
                         floats.layout(dst, case, 8192, raw[:-1]+bytes([raw[-1]^1]), 4096)
                     with self.assertRaisesRegex(ValueError, "header"):
                         floats.layout(dst, (kind, "periodic", "plain", "snappy"), 8192, raw, 4096)
+
+    def test_binary_length_oracle(self):
+        # Four 32-value miniblocks with a negative minimum delta.
+        stream = bytes([128, 1, 4, 3, 6, 5, 3, 0, 0, 0, 40]) + bytes(11)
+        binary.check_lengths(stream, [3, 0, 2])
+        for data in (stream[:-1], stream+b"x", stream[:6]+bytes([33])+stream[7:],
+                     stream[:4]+bytes([4])+stream[5:], bytes([128])*5):
+            with self.assertRaises(ValueError):
+                binary.check_lengths(data, [3, 0, 2])
