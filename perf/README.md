@@ -246,3 +246,10 @@ lengths, dictionary pages, offsets and byte counts before timing. It also
 requires four 64-value miniblocks per INT64 delta block. Both
 readers consume the same arrow-rs file. The usual `write_v2` method keeps
 its page checksums. V2 Snappy interoperability is tested separately.
+
+The [initial V2 run](https://github.com/relationalproof/parquet-rt/blob/1269cac5a423188bff1cf0ed57b2ece481a048b1/reports/list-v2.md)
+used one bit-packed run per level stream. In the follow-up run the compact
+LIST writer considers hybrid RLE and bit packing for repetition levels on
+pages averaging at least 24 positions per row. It reverts to a packed run
+if the extra headers would make the stream larger. Definition levels and
+the benchmark inputs stay unchanged. Both reports retain their raw samples.
