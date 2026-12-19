@@ -704,10 +704,8 @@ fn rewrite(file: &[u8], layout: Layout) -> Outcome<Vec<u8>> {
         }
         r.end(1, 0)?;
         if !matches!(layout, Layout::V1(_)) {
-            for (leaf, col) in leaves.iter().zip(&mut g.columns) {
-                if let Some(n) = crate::page_index::nan_count(leaf) {
-                    col.statistics.get_or_insert_with(crate::Statistics::default).nan_count = Some(n);
-                }
+            for (i, (leaf, col)) in leaves.iter().zip(&mut g.columns).enumerate() {
+                crate::page_index::refresh_stats(leaf, col, info.orders.get(i).copied().unwrap_or(0));
             }
         }
         write_group(&mut out, &mut footer, &leaves, g.rows, &g.sorting, layout, Some(g), &info.orders)?;
@@ -846,8 +844,8 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
                 let location = crate::page_index::PageLocation { offset: start, size: out.len()-start, first_row };
                 let bytes = if leaf.typ == 6 { values.len()-4*present } else { 0 };
                 positions.push((location, bytes));
-                if orders.get(i) == Some(&1) && bounds.len() == page_number {
-                    if let Some(pair) = crate::page_index::bounds_for_page(leaf, values, missing)? {
+                if i < orders.len() && bounds.len() == page_number {
+                    if let Some(pair) = crate::page_index::bounds_for_page(leaf, values, missing, orders[i])? {
                         bounds.push(pair);
                     }
                 }
@@ -867,10 +865,11 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
     for (i, (meta, nulls, count, pages, positions, bounds)) in chunks.into_iter().enumerate() {
         let leaf = &leaves[i];
         let info = group.map(|g| &g.columns[i]);
+        let order = orders.get(i).copied().unwrap_or(0);
         let locations = match info {
-            Some(_) if !positions.is_empty() => Some(crate::page_index::multiple(out, &positions, leaf, rows, orders.get(i) == Some(&1), &bounds)?),
+            Some(_) if !positions.is_empty() => Some(crate::page_index::multiple(out, &positions, leaf, rows, order, &bounds)?),
             Some(col) if indexed && rows > 0 => {
-                Some(crate::page_index::single(out, &meta, leaf, col, nulls, count, orders.get(i) == Some(&1))?)
+                Some(crate::page_index::single(out, &meta, leaf, col, nulls, count, order)?)
             }
             _ => None,
         };

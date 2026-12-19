@@ -125,3 +125,49 @@ class BoundOrders(unittest.TestCase):
                             dense = [v for v in part if v is not None]
                             expected_bound = raw[3*i + part.index(op(dense))] if dense else b""
                             self.assertEqual(bound, expected_bound)
+
+    def test_total_order_page_bounds(self):
+        for typ, width, inf, quiet in ((pa.float16(), 2, 0x7c00, 1 << 9),
+                                       (pa.float32(), 4, 0x7f800000, 1 << 22),
+                                       (pa.float64(), 8, 0x7ff0000000000000, 1 << 51)):
+            sign = 1 << (8*width-1)
+            neg, pos = sign+inf, inf
+            # Explicit IEEE bit patterns, so signaling NaNs never pass through a Python float.
+            pages = [[neg+1, neg+quiet+7, neg+quiet+1, None],
+                     [pos+quiet+9, pos+1, None, pos+quiet+2],
+                     [pos+1, neg+quiet+1, pos+quiet+4, neg+7],
+                     [None]*4, [sign, sign, pos+1, None], [0, 0, neg+1, None],
+                     [neg+1, 3, sign+5, pos+7], [neg, pos, pos+1, neg+1]]
+            extrema = [(neg+quiet+7, neg+1), (pos+1, pos+quiet+9), (neg+quiet+1, pos+quiet+4),
+                       (None, None), (sign, sign), (0, 0), (sign+5, 3), (neg, pos)]
+
+            def encode(v):
+                return b"" if v is None else v.to_bytes(width, "little")
+
+            for count in (3, 8):
+                raw = [n for page in pages[:count] for n in page]
+                validity = sum((v is not None) << i for i, v in enumerate(raw))
+                values = b"".join(encode(v or 0) for v in raw)
+                array = pa.Array.from_buffers(typ, len(raw), [
+                    pa.py_buffer(validity.to_bytes((len(raw)+7)//8, "little")), pa.py_buffer(values)])
+                pq.write_table(pa.table({"x": array}), self.src, use_dictionary=False, write_statistics=False)
+                data = self.src.read_bytes()
+                meta = footer(data)
+                meta.column_orders = [spec.ColumnOrder(IEEE_754_TOTAL_ORDER=spec.IEEE754TotalOrder())]
+                self.src.write_bytes(replace_footer(data, meta))
+                whole = (neg+quiet+7, pos+quiet+9) if count == 3 else (neg, pos)
+                for enc, size in [("plain", 4), ("split", 4), ("dict", 4), ("plain", 99)]:
+                    with self.subTest(typ=typ, count=count, enc=enc, size=size):
+                        idx, = self.rewrite(enc, size)
+                        bounds = extrema[:count] if size == 4 else [whole]
+                        self.assertEqual(idx.min_values, [encode(lo) for lo, hi in bounds])
+                        self.assertEqual(idx.max_values, [encode(hi) for lo, hi in bounds])
+                        parts = pages[:count] if size == 4 else [raw]
+                        self.assertEqual(idx.null_pages, [all(v is None for v in part) for part in parts])
+                        self.assertEqual(idx.null_counts, [part.count(None) for part in parts])
+                        self.assertEqual(idx.nan_counts, [sum(v is not None and v % sign > inf for v in part)
+                                                          for part in parts])
+                        stats = footer(self.dst.read_bytes()).row_groups[0].columns[0].meta_data.statistics
+                        self.assertEqual((stats.min_value, stats.max_value), tuple(map(encode, whole)))
+                        self.assertEqual(stats.nan_count, sum(idx.nan_counts))
+                        self.assertTrue(stats.is_min_value_exact and stats.is_max_value_exact)

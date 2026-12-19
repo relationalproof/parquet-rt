@@ -448,8 +448,8 @@ class PhysicalV2(unittest.TestCase):
                     self.assertIsNotNone(c.offset_index_offset)
                     if not ordered:
                         self.assertIsNone(c.column_index_offset)
-                self.assertIsNone(group.columns[-1].column_index_offset)
                 if ordered:
+                    self.assertIsNotNone(group.columns[-1].column_index_offset)
                     for c, values in zip(group.columns, [uuids, [b"9", b"10", b"2", b"1"],
                                                          ["車".encode(), b"z", b"", b"a"]]):
                         idx = exact(spec.ColumnIndex, region(result, c, "column_index"))

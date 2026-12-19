@@ -164,20 +164,32 @@ fn word(bytes: &[u8]) -> u64 {
     u64::from_le_bytes(bits)
 }
 
-pub fn nan_count(leaf: &Leaf) -> Option<usize> {
-    let (width, infinity) = float_format(leaf)?;
+pub(crate) fn refresh_stats(leaf: &Leaf, info: &mut ColumnInfo, order: usize) {
+    let Some((width, infinity)) = float_format(leaf) else { return; };
+    let stats = info.statistics.get_or_insert_with(crate::Statistics::default);
+    if order == 2 {
+        let bounds = float_bounds(&leaf.values, 0, width, infinity, true).unwrap();
+        stats.nan_count = bounds.nan;
+        stats.min = bounds.pair.map(|(lo, _)| lo.to_vec());
+        stats.max = bounds.pair.map(|(_, hi)| hi.to_vec());
+        stats.min_exact = stats.min.as_ref().map(|_| true);
+        stats.max_exact = stats.max.as_ref().map(|_| true);
+        stats.deprecated_min = None;
+        stats.deprecated_max = None;
+        return;
+    }
     let mask = (1u64 << (width * 8 - 1)) - 1;
     let mut count = 0;
     for bytes in leaf.values.chunks_exact(width) {
         if (word(bytes) & mask) > infinity { count += 1; }
     }
-    Some(count)
+    stats.nan_count = Some(count);
 }
 
-/// One data page spans the whole chunk. Only reuse trusted TYPE_ORDER bounds.
+/// One data page spans the whole chunk. Reuse trusted TYPE_ORDER or refreshed total-order bounds.
 /// OffsetIndex is independent of the presence of meaningful value bounds.
 pub fn single(out: &mut Vec<u8>, meta: &crate::write::ChunkMeta, leaf: &Leaf,
-              info: &ColumnInfo, nulls: usize, count: usize, ordered: bool) -> Outcome<Locations> {
+              info: &ColumnInfo, nulls: usize, count: usize, order: usize) -> Outcome<Locations> {
     use crate::write::{int, structs, varint};
     let data_size = meta.size - meta.dict_size;
     if data_size > 0x7fffffff { return Err("page location too large"); }
@@ -195,13 +207,14 @@ pub fn single(out: &mut Vec<u8>, meta: &crate::write::ChunkMeta, leaf: &Leaf,
     }
     out.push(0);
     let mut locations = Locations { offset: (pos, out.len() - pos), column: None };
-    if !ordered { return Ok(locations); }
+    let total = order == 2 && float_format(leaf).is_some();
+    if !total && (order != 1 || leaf.typ == 3) { return Ok(locations); }
     let stats = info.statistics.as_ref();
     let nan = stats.and_then(|s| s.nan_count);
     let (low, high): (&[u8], &[u8]) = if present == 0 {
         (&[], &[])
     } else {
-        if nan == Some(present) { return Ok(locations); }
+        if !total && nan == Some(present) { return Ok(locations); }
         let Some((min, max)) = stats.and_then(|s| s.min.as_ref().zip(s.max.as_ref())) else {
             return Ok(locations);
         };
@@ -236,9 +249,10 @@ pub(crate) struct Bounds<'a> {
 
 // TYPE_ORDER excludes NaNs. A nonempty all-NaN page suppresses the
 // entire ColumnIndex, while a null-only page still has empty bounds.
-fn float_bounds(data: &[u8], nulls: usize, width: usize, infinity: u64) -> Option<Bounds<'_>> {
+fn float_bounds(data: &[u8], nulls: usize, width: usize, infinity: u64, total: bool) -> Option<Bounds<'_>> {
     let sign = 1u64 << (width * 8 - 1);
     let mut nan = 0;
+    let mut numeric = false;
     let mut lo = u64::MAX;
     let mut hi = 0;
     let mut min = &data[..0];
@@ -248,11 +262,16 @@ fn float_bounds(data: &[u8], nulls: usize, width: usize, infinity: u64) -> Optio
         let magnitude = bits & (sign - 1);
         if magnitude > infinity {
             nan += 1;
-            continue;
+            if !total || numeric { continue; }
+        } else if !numeric {
+            // Total order retains NaN extrema only until the first number.
+            numeric = true;
+            min = &data[..0];
+            max = &data[..0];
         }
         let key = if bits & sign != 0 { sign - 1 - magnitude } else { sign + magnitude };
-        if key < lo { lo = key; min = value; }
-        if key > hi { hi = key; max = value; }
+        if min.is_empty() || key < lo { lo = key; min = value; }
+        if max.is_empty() || key > hi { hi = key; max = value; }
     }
     if min.is_empty() && nan > 0 { return None; }
     let pair = if data.is_empty() { None } else { Some((min, max)) };
@@ -290,12 +309,14 @@ impl ValueOrder {
     }
 }
 
-pub(crate) fn bounds_for_page<'a>(leaf: &Leaf, data: &'a [u8], nulls: usize) -> Outcome<Option<Bounds<'a>>> {
+pub(crate) fn bounds_for_page<'a>(leaf: &Leaf, data: &'a [u8], nulls: usize, order: usize) -> Outcome<Option<Bounds<'a>>> {
     use crate::LogicalType::{String, Enum, Json, Bson, Uuid, Integer, Decimal, Date, Time, Timestamp};
     let Some(annotation) = leaf.annotations.last() else { return Ok(None); };
     if let Some((width, infinity)) = float_format(leaf) {
-        return Ok(float_bounds(data, nulls, width, infinity));
+        if !matches!(order, 1 | 2) { return Ok(None); }
+        return Ok(float_bounds(data, nulls, width, infinity, order == 2));
     }
+    if order != 1 { return Ok(None); }
     let order = match (leaf.typ, crate::logical::label(leaf)) {
         (0, None) if annotation.converted.is_none() => ValueOrder::Bytes,
         (6 | 7, None | Some(String | Enum | Json | Bson | Uuid))
@@ -328,7 +349,7 @@ pub(crate) fn bounds_for_page<'a>(leaf: &Leaf, data: &'a [u8], nulls: usize) -> 
     Ok(Some(Bounds { pair, nulls, nan: None }))
 }
 
-fn write_bounds(out: &mut Vec<u8>, pages: &[Bounds]) -> Outcome<(usize, usize)> {
+fn write_bounds(out: &mut Vec<u8>, pages: &[Bounds], order: usize) -> Outcome<(usize, usize)> {
     use crate::{properties::list, write::{int, varint}};
     let start = out.len();
     out.push(0x19);
@@ -342,7 +363,7 @@ fn write_bounds(out: &mut Vec<u8>, pages: &[Bounds]) -> Outcome<(usize, usize)> 
             let value = if low { min } else { max };
             varint(out, value.len());
             out.extend_from_slice(value);
-            if p.nan.is_some() && !value.is_empty() {
+            if order == 1 && p.nan.is_some() && !value.is_empty() {
                 let mask = (1u64 << (8 * value.len() - 1)) - 1;
                 if word(value) & mask == 0 {
                     *out.last_mut().unwrap() = if low { 0x80 } else { 0 };
@@ -367,9 +388,9 @@ fn write_bounds(out: &mut Vec<u8>, pages: &[Bounds]) -> Outcome<(usize, usize)> 
 
 /// Emit one location per data page. BYTE_ARRAY counts exclude length prefixes.
 pub(crate) fn multiple(out: &mut Vec<u8>, pages: &[(PageLocation, usize)], leaf: &Leaf,
-                rows: usize, ordered: bool, bounds: &[Bounds]) -> Outcome<Locations> {
+                rows: usize, order: usize, bounds: &[Bounds]) -> Outcome<Locations> {
     use crate::write::{int, structs, varint};
-    if ordered && leaf.path.len() == 1 && leaf.max_rep == 0 && matches!(leaf.typ, 1 | 2) &&
+    if order == 1 && leaf.path.len() == 1 && leaf.max_rep == 0 && matches!(leaf.typ, 1 | 2) &&
        crate::scan::signed(&leaf.annotations[0]) {
         let index = crate::index::physical(out, leaf, rows, pages)?;
         return Ok(Locations { offset: index.offset, column: Some(index.column) });
@@ -391,8 +412,8 @@ pub(crate) fn multiple(out: &mut Vec<u8>, pages: &[(PageLocation, usize)], leaf:
     out.push(0);
     let len = out.len()-pos;
     if len > 0x7fffffff { return Err("offset index too large"); }
-    let column = if ordered && bounds.len() == pages.len() {
-        Some(write_bounds(out, bounds)?)
+    let column = if !bounds.is_empty() && bounds.len() == pages.len() {
+        Some(write_bounds(out, bounds, order)?)
     } else { None };
     Ok(Locations { offset: (pos, len), column })
 }
