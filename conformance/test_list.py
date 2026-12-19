@@ -395,25 +395,38 @@ class Lists(unittest.TestCase):
         self.assertEqual(self.src.read_bytes(), self.out.read_bytes())
 
     def test_list_snappy_fragments(self):
+        self.check_snappy_fragments(False)
+
+    def test_list_snappy_v2_fragments(self):
+        self.check_snappy_fragments(True)
+
+    def check_snappy_fragments(self, v2):
         # Reframe a PLAIN page as literal-only Snappy, choosing the cuts
         # independently of the producer's normal block boundaries.
         rows = [None, [], [None, -2**63], list(range(3000)), [2**63-1]]
         expected = transport(rows)
         self.src.write_bytes(expected)
-        run(PQR, "list-write", self.src, self.dst, "1", "5", "5", "plain", "none")
+        cmd = "list-v2-nocrc-write" if v2 else "list-write"
+        run(PQR, cmd, self.src, self.dst, "1", "5", "5", "plain", "none")
         data = self.dst.read_bytes()
         h, n = parse(spec.PageHeader, data[4:])
         raw = data[4+n:4+n+h.uncompressed_page_size]
         levels = len(raw) - 8*3002
 
+        start = levels if v2 else 0
+        if v2:
+            p = h.data_page_header_v2
+            self.assertEqual(start, p.repetition_levels_byte_length + p.definition_levels_byte_length)
+            p.is_compressed = True
+
         def reframe(cuts, extra=b""):
-            stored = bytearray()
-            length = len(raw)
+            stored = bytearray(raw[:start])
+            length = len(raw)-start
             while length >= 128:
                 stored.append(128 | (length & 127))
                 length >>= 7
             stored.append(length)
-            prev = 0
+            prev = start
             for stop in [*cuts, len(raw)]:
                 stored.extend(struct.pack("<BH", 244, stop-prev-1))
                 stored.extend(raw[prev:stop])
@@ -434,14 +447,19 @@ class Lists(unittest.TestCase):
             self.assertEqual(pq.read_table(self.dst).column(0).to_pylist(), rows)
             run(PQR, "list-reuse-read", self.dst, self.out, "2")
             self.assertEqual(self.out.read_bytes(), expected)
-        for cuts in ([], [2], [levels-1], [levels+4097, levels+4098]):
+        # Tiny nonfinal literals must fall back to ordinary decompression.
+        for cuts in ([], [start+2], [levels-1+start], [levels+4097, levels+4098]):
             reframe(cuts)
             run(PQR, "list-read", self.dst, self.out, "1")
             self.assertEqual(self.out.read_bytes(), expected)
         # Mark the initial null list as present without adding value bytes.
         original = raw
         raw = bytearray(original)
-        def_header = 4 + int.from_bytes(raw[:4], "little") + 4
+        if v2:
+            def_header = p.repetition_levels_byte_length
+            p.num_nulls -= 1
+        else:
+            def_header = 4 + int.from_bytes(raw[:4], "little") + 4
         while raw[def_header] & 128:
             def_header += 1
         raw[def_header+1] |= 3
@@ -450,6 +468,8 @@ class Lists(unittest.TestCase):
         self.assertEqual(bad.returncode, 1)
         self.assertIn(b"bad fragmented INT64", bad.stderr)
         raw = original
+        if v2:
+            p.num_nulls += 1
         reframe([levels+4097], b"\0")
         bad = subprocess.run([PQR, "list-read", self.dst, self.out, "1"], capture_output=True, timeout=5)
         self.assertEqual(bad.returncode, 1)

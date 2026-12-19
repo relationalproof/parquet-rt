@@ -156,8 +156,15 @@ fn page_inner<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, repea
     } else if compressed && (size > levels || stored > levels) {
         let mut head = None;
         if let Some(parts) = parts {
-            if codec == 1 && stored >= size && kind == 0 && encoding == 0 && !packed_rep && !packed_def {
-                if let Some(literals) = list_literals(body, size) {
+            if codec == 1 && stored >= size && encoding == 0 {
+                let fragments = match kind {
+                    0 if !packed_rep && !packed_def => list_literals(body, size),
+                    // V2 level bytes precede the Snappy block. Its first
+                    // literal starts exactly at the first PLAIN value.
+                    3 => crate::codec::literals(&body[levels..], size-levels),
+                    _ => None,
+                };
+                if let Some(literals) = fragments {
                     head = Some(literals[0]);
                     *parts = literals;
                 }
