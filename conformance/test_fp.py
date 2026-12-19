@@ -73,20 +73,23 @@ class FloatBench(unittest.TestCase):
 
     def test_binary_repeat_archive(self):
         self.check_archive("binary-repeat", "284c54619b08dec498f6d3e7a66845296304f964", True, blobs=True)
-        root = Path(__file__).resolve().parents[1] / "results"
-        _, sizes, cpu = floats.load(root/"binary.csv", True, True)
-        _, repeat_sizes, repeat_cpu = floats.load(root/"binary-repeat.csv", True, True)
-        self.assertEqual((sizes, cpu), (repeat_sizes, repeat_cpu))
+        self.check_repeat("binary", mixed=False)
 
     def test_mixed_binary_archive(self):
         self.check_archive("binary-mixed", "b5cde996f4c3a181ca4b4029ae3f56e4e4c9998c", True, blobs=True, mixed=True)
 
     def test_mixed_binary_repeat_archive(self):
         self.check_archive("binary-mixed-repeat", "b5cde996f4c3a181ca4b4029ae3f56e4e4c9998c", True, blobs=True, mixed=True)
+        self.check_repeat("binary-mixed", mixed=True)
+
+    def check_repeat(self, name, mixed):
         root = Path(__file__).resolve().parents[1] / "results"
-        _, sizes, cpu = floats.load(root/"binary-mixed.csv", True, True, True)
-        _, repeat_sizes, repeat_cpu = floats.load(root/"binary-mixed-repeat.csv", True, True, True)
+        samples, sizes, cpu = floats.load(root/f"{name}.csv", nullable=True, blobs=True, mixed=mixed)
+        again, repeat_sizes, repeat_cpu = floats.load(root/f"{name}-repeat.csv", nullable=True, blobs=True, mixed=mixed)
         self.assertEqual((sizes, cpu), (repeat_sizes, repeat_cpu))
+        self.assertNotEqual(samples, again)
+        with self.assertRaisesRegex(ValueError, "invalid sample"):
+            floats.load(root/f"{name}.csv", nullable=True, blobs=True, mixed=not mixed)
 
     def check_archive(self, name, revision, nullable, blobs=False, mixed=False):
         root = Path(__file__).resolve().parents[1]
