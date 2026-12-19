@@ -285,12 +285,24 @@ fn header(out: &mut Vec<u8>, raw: usize, stored: usize, rows: usize, dictionary:
 // are diverse, skip the match table and write a single Snappy literal.
 // A false positive costs compression ratio but never drops any bytes.
 pub(crate) fn diverse(values: &[i64]) -> bool {
-    if values.len() < 256 { return false; }
+    diverse_words(values.len(), |i| values[i] as u64)
+}
+
+// Sample the encoded bytes for V2. Delta and byte-stream split can
+// expose redundancy even when the original integers look unrelated.
+pub(crate) fn skip_snappy(bytes: &[u8]) -> bool {
+    let words = bytes.as_chunks::<8>().0;
+    diverse_words(words.len(), |i| u64::from_le_bytes(words[i]))
+}
+
+fn diverse_words(n: usize, load: impl Fn(usize) -> u64) -> bool {
+    if n < 256 { return false; }
     let mut seen = [0u8; 256];
     let mut repeats = 0;
-    for block in values.chunks_exact(values.len() / 32).take(32) {
-        for &v in &block[..2] {
-            for word in [v as u32, (v as u64 >> 32) as u32] {
+    for block in 0..32 {
+        let first = block * (n / 32);
+        for v in [load(first), load(first+1)] {
+            for word in [v as u32, (v >> 32) as u32] {
                 let index = (word.wrapping_mul(2654435761) >> 24) as usize;
                 repeats += seen[index] as usize;
                 seen[index] = 1;
@@ -382,7 +394,12 @@ impl FlatI64 {
                 if v2 {
                     if body.len() > 536870912 { return Err("flat V2 page too large"); }
                     let before = out.len();
-                    let saved = crate::write::data_v2(out, body, codec, crate::write::V2 {
+                    // A raw V2 page keeps the chunk codec and sets is_compressed=false.
+                    let store = if codec == Compression::Snappy && active.is_none() &&
+                                   skip_snappy(&body[definitions..]) {
+                        Compression::Uncompressed
+                    } else { codec };
+                    let saved = crate::write::data_v2(out, body, store, crate::write::V2 {
                         positions: next-start, rows: next-start, nulls: next-start-n,
                         encoding: page_code, repetitions: 0, definitions, crc,
                     })?;

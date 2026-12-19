@@ -1083,3 +1083,29 @@ fn compact_flat_v2_mixed_batch() {
         assert_eq!(chunks[1].encoding_stats.as_ref().unwrap()[0].encoding, 0);
     }
 }
+
+#[test]
+fn compact_v2_snappy_sampling() {
+    assert!(!flat::skip_snappy(&[9; 2047]));
+    assert!(!flat::skip_snappy(&[9; 8192]));
+    let mut state = 123456789u64;
+    let mut values = Vec::new();
+    for _ in 0..8192 {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        values.push(state as i64);
+    }
+    let col = FlatI64 { name: "x".to_string(), values, definitions: None };
+    for enc in [Encoding::Plain, Encoding::ByteStreamSplit, Encoding::Delta] {
+        let mut bytes = Vec::new();
+        flat::encode_values(&mut bytes, &col.values, enc, None);
+        assert!(flat::skip_snappy(&bytes));
+        let mut file = Vec::new();
+        col.write_v2(&mut file, 8192, 8192, enc, Compression::Snappy).unwrap();
+        let mut back = FlatI64::default();
+        back.read(&file).unwrap();
+        assert_eq!(back.values, col.values);
+        let meta = metadata(&file).unwrap();
+        let chunk = &meta.groups[0].columns[0];
+        assert_eq!(chunk.uncompressed_size, chunk.compressed_size);
+    }
+}
