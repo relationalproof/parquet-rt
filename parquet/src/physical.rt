@@ -20,6 +20,8 @@ pub struct PhysicalTable {
     rows: usize,
     leaves: Vec<Leaf>,
     schema: Vec<u8>,
+    orders: Vec<usize>,
+    sorting: Vec<crate::SortKey>,
 }
 
 impl PhysicalTable {
@@ -352,7 +354,9 @@ pub fn decode_physical_with_limits(file: &[u8], limits: PhysicalLimits) -> Outco
     meta.required(3, 4, 9)?;
     let mut left = rows;
     let mut next = 4;
-    for _ in 0..meta.list(12)? {
+    let groups = meta.list(12)?;
+    let mut sorting = Vec::new();
+    for _ in 0..groups {
         meta.required(0, 1, 9)?;
         if meta.list(12)? != leaves.len() { return Err("wrong leaf count"); }
         let mut counts = Vec::new();
@@ -362,12 +366,14 @@ pub fn decode_physical_with_limits(file: &[u8], limits: PhysicalLimits) -> Outco
         meta.integer(1, 2, 6)?;
         let n = meta.integer(2, 3, 6)?;
         if n > left || counts.iter().any(|&c| c != n) { return Err("wrong row count"); }
-        meta.end(3, 0)?;
+        // A concatenation of individually sorted groups need not be sorted.
+        let keys = crate::metadata::sorting(&mut meta, leaves.len())?;
+        if groups == 1 { sorting = keys; }
         left -= n;
     }
-    meta.end(4, 0)?;
+    let orders = crate::metadata::orders(&mut meta, leaves.len())?;
     if left != 0 || meta.pos != meta.data.len() { return Err("incomplete physical table"); }
-    Ok(PhysicalTable { rows, leaves, schema })
+    Ok(PhysicalTable { rows, leaves, schema, orders, sorting })
 }
 
 /// Re-encode physical values as a single uncompressed PLAIN row group.
@@ -416,7 +422,26 @@ pub fn encode_physical_as(table: &PhysicalTable, preferred: crate::Encoding) -> 
         }
         int(&mut footer, 0x16, out.len() - 4);
         int(&mut footer, 0x16, table.rows);
+        if !table.sorting.is_empty() {
+            structs(&mut footer, table.sorting.len());
+            for key in &table.sorting {
+                int(&mut footer, 0x15, key.column);
+                footer.push(if key.descending { 0x11 } else { 0x12 });
+                footer.push(if key.nulls_first { 0x11 } else { 0x12 });
+                footer.push(0);
+            }
+        }
         footer.push(0);
+    }
+    // Only the three known empty union arms can be reconstituted from
+    // their tags. Omit the optional list if a future arm carries data.
+    if !table.orders.is_empty() && table.orders.iter().all(|&x| x <= 3) {
+        let pos = footer.len();
+        structs(&mut footer, table.orders.len());
+        footer[pos] = 0x39;
+        for &tag in &table.orders {
+            footer.extend_from_slice(&[(tag as u8) << 4 | 12, 0, 0]);
+        }
     }
     footer.push(0);
     if footer.len() > 0xffffffff { return Err("footer too large"); }

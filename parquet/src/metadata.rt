@@ -106,11 +106,12 @@ pub fn indexes(r: &mut Reader, limit: usize, col: &mut ColumnInfo) -> Outcome<()
     Ok(())
 }
 
-fn sorting(r: &mut Reader, count: usize) -> Outcome<Vec<SortKey>> {
+pub fn sorting(r: &mut Reader, count: usize) -> Outcome<Vec<SortKey>> {
     let mut sorting = Vec::new();
     let (id, ty) = r.field(3)?;
     if id == 0 { return Ok(sorting); }
-    if id == 4 && ty == 9 {
+    if id == 4 {
+        if ty != 9 { return Err("invalid sorting columns"); }
         for _ in 0..r.list(12)? {
             let column = r.integer(0, 1, 5)?;
             let (a, x) = r.field(1)?;
@@ -148,14 +149,21 @@ pub fn metadata(file: &[u8]) -> Outcome<Metadata> {
         let sorting = sorting(&mut r, columns.len())?;
         groups.push(GroupInfo { rows: n, columns, sorting });
     }
+    let orders = orders(&mut r, schema.len())?;
+    if left != 0 || r.pos != r.data.len() { return Err("incomplete metadata"); }
+    Ok(Metadata { rows, schema, groups, orders })
+}
+
+pub fn orders(r: &mut Reader, columns: usize) -> Outcome<Vec<usize>> {
     let mut orders = Vec::new();
     let mut prev = 4;
     loop {
         let (id, ty) = r.field(prev)?;
         if id == 0 { break; }
-        if id == 7 && ty == 9 {
-            if r.list(12)? != schema.len() { return Err("wrong column order count"); }
-            for _ in 0..schema.len() {
+        if id == 7 {
+            if ty != 9 { return Err("invalid column order list"); }
+            if r.list(12)? != columns { return Err("wrong column order count"); }
+            for _ in 0..columns {
                 let (order, ty) = r.field(0)?;
                 if ty != 12 { return Err("invalid column order"); }
                 r.end(0, 0)?;
@@ -165,6 +173,5 @@ pub fn metadata(file: &[u8]) -> Outcome<Metadata> {
         } else { r.skip(ty, 0)?; }
         prev = id;
     }
-    if left != 0 || r.pos != r.data.len() { return Err("incomplete metadata"); }
-    Ok(Metadata { rows, schema, groups, orders })
+    Ok(orders)
 }

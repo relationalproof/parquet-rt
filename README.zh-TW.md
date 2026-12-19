@@ -13,7 +13,7 @@
 - `encode_table_with_bloom` 可指定每個 column chunk 的 Bloom filter 大小，單位為 byte，必須為 32 的倍數，最多 128 MiB，0 代表停用。用 `ColumnInfo::bloom_filter` 讀取，再用 `might_contain` 查詢不含長度前綴的實體位元組。
 - `metadata(&bytes)` 只讀 footer，提供 schema、row group、排序鍵、原始統計、欄位順序標籤及索引位置。缺少的計數保持空缺，未核對統計和排序宣告是否符合實際資料。
 - `decode_physical(&bytes)` 支援八種實體型別和巢狀欄位。用 `rows()` 取得列數，`columns()` 取得各葉節點的路徑、型別、定義和重複層級、非空值。層級上限為零時對應向量為空。BOOLEAN 在記憶體內每值一個 byte，其餘用 PLAIN，BYTE_ARRAY 保留長度前綴。
-- `encode_physical(&table)` 重寫已解碼的資料和原始 schema。非空表只寫一個 row group、每欄一個 V1 頁面，略去自訂 key-value metadata、統計和索引。`encode_physical_as(&table, encoding)` 可指定 PLAIN、字典、Delta、BYTE_STREAM_SPLIT 或 ALP，不適用的欄位會使用 PLAIN。葉節點的 `annotations` 提供沿途各欄的 logical type 註記和 field ID，會檢查常見註記和實體型別的相容性。FILE 群組會檢查欄名、型別和可空性，不會開啟外部檔案。尚未轉換邏輯值或重建 shredded Variant 物件。
+- `encode_physical(&table)` 重寫已解碼的資料和原始 schema。非空表只寫一個 row group、每欄一個 V1 頁面，略去自訂 key-value metadata、統計和索引。`encode_physical_as(&table, encoding)` 可指定 PLAIN、字典、Delta、BYTE_STREAM_SPLIT 或 ALP，不適用的欄位會使用 PLAIN。葉節點的 `annotations` 提供沿途各欄的 logical type 註記和 field ID，會檢查常見註記和實體型別的相容性。實體重寫保留已知 column order 和單一 row group 的排序鍵。合併多個 row group 時會移除局部排序鍵。FILE 群組會檢查欄名、型別和可空性，不會開啟外部檔案。尚未轉換邏輯值或重建 shredded Variant 物件。
 - 讀取支援 metadata version 1 / 2、V1 / V2、CRC32、PLAIN、字典、hybrid levels、Delta 整數與位元組陣列、byte stream split、ALP、Snappy、LZ4_RAW、舊版 LZ4、原始 LZO1X、Brotli、GZIP 和無外部字典的 ZSTD。讀取器要求遞增的 Thrift field id、檔內按 schema 順序排列且不重疊的 chunks。解壓後每頁預設上限 512 MiB，schema 深度上限 32。尚缺其他壓縮格式、加密、索引篩選和完整格式驗證。僅用於可信測試資料。
 - [plain.rt](parquet/src/plain.rt) 用原生 Rattle 處理 PLAIN 整數，`page_size` 有 AnTT 合約，驗證正值與 signed i32 大小上限。[bounds.rt](parquet/src/bounds.rt) 驗證版本判斷與範圍檢查。其餘模組使用 Rattle 的 `dialect(Rust)`，保留執行期邊界與溢位檢查。Bazel 啟用 Rattle 證明檢查，測試涵蓋所列子集，尚無完整 Parquet 語意的端到端形式化證明。
 

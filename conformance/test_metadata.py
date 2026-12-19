@@ -106,3 +106,28 @@ class Footer(unittest.TestCase):
             for _, _, chunks in metadata(dst)[2]:
                 self.assertGreater(chunks[0]["length"], 1024)
             subprocess.run([RS, "bloom", dst], check=True, timeout=5)
+
+    def test_rewrite_ordering(self):
+        from conformance.test_physical import rewrite
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "in", Path(d) / "out"
+            for fixture, tag in (("int96_timestamp_order", 3), ("floating_orders_nan_count", 2)):
+                path = CORPUS / f"data/{fixture}.parquet"
+                rewrite(path, dst)
+                orders = metadata(dst)[1]
+                self.assertIn(tag, orders)
+                self.assertEqual(orders, metadata(path)[1])
+                # Independently verify the union arm and empty struct bytes.
+                data = dst.read_bytes()
+                footer = data[-8-int.from_bytes(data[-8:-4], "little"):-8]
+                tags = b"".join(bytes([t * 16 + 12, 0, 0]) for t in orders)
+                self.assertTrue(footer.endswith(tags + bytes(1)))
+            keys = (pq.SortingColumn(0, descending=True, nulls_first=True),
+                    pq.SortingColumn(1, descending=False, nulls_first=False))
+            for groups, ids in ((1, [None, 2, 2, 1]), (2, [None, 1, None, 2])):
+                table = pa.table({"id": ids, "counter": range(4)})
+                pq.write_table(table, src, sorting_columns=keys, row_group_size=4 // groups)
+                self.assertTrue(rewrite(src, dst).equals(table))
+                written = pq.ParquetFile(dst).metadata
+                self.assertEqual(written.num_row_groups, 1)
+                self.assertEqual(written.row_group(0).sorting_columns, keys if groups == 1 else ())

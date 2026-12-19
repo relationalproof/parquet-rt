@@ -81,7 +81,8 @@ RLE examples include hybrid repetition and definition levels. Annotation links
 cover schema parsing, physical-type checks and preservation during rewrite.
 They do not establish logical value conversion, validation of individual
 values, all container layouts, or all combinations.
-Column orders are parsed as tags. Reader checks for page indexes cover
+Physical rewrites preserve known column order tags and single-group sorting
+keys. They drop sorting keys when merging groups. Reader checks for page indexes cover
 locations and bounds. The V2 integer writer test verifies page bounds, counts and
 offsets with arrow-rs. Split-block Bloom filters are checked against Apache bytes
 and arrow-rs membership queries. Neither direction tests pruning or ordering comparisons.
