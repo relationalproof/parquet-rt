@@ -47,10 +47,15 @@
 | `scan_unsigned_range` | UINT8、UINT16、UINT32、UINT64，支援新舊註記 | `u64` |
 | `scan_temporal_range` | DATE、TIME、TIMESTAMP | `i64`，DATE 使用天數，其餘依原始時間單位，不轉換時區 |
 | `scan_unscaled_range` | 以 INT32 或 INT64 儲存的 DECIMAL | 未縮放的 `i64`，例如小數位數為 2 時，123 代表 1.23 |
+| `scan_binary_range` | 使用位元組或 DECIMAL 排序的 BYTE_ARRAY、FIXED_LEN_BYTE_ARRAY | 以不含長度前綴的 `&[u8]` 指定界限，每筆命中回傳原始 `Vec<u8>` |
+| `scan_float_range` | FLOAT16、FLOAT、DOUBLE | 界限與結果為 `f64`，正負零相等，NaN 不命中 |
+| `scan_nan` | FLOAT16、FLOAT、DOUBLE | 不需界限，回傳 `u64`，低 16、32 或 64 位保留 NaN 原始位元 |
 
 使用 `scan_range_into` 或 `scan_unsigned_range_into` 時，最後一個參數傳入可變的 `Matches` 或 `Matches<u64>`，即可重用兩個輸出向量。發生錯誤時會清空結果與計數。
 
-只有符合 TYPE_ORDER 的頁面界限會用於篩選。等值查詢還會檢查 Bloom filter，候選值逐一比對。沒有索引時逐頁讀取。結果中的 `decoded_pages`、`skipped_pages`、`bloom_skipped_groups` 分別統計解碼頁數、依索引跳過的頁數、依 Bloom filter 跳過的群組數。
+二進位 DECIMAL 使用大端序二補數，依原始小數位數表示。例如小數位數為 2 時，`&[0xff, 0x83]` 與 `&[0x83]` 都代表 −1.25。未註記的二進位值、STRING、ENUM、JSON、BSON 和 UUID 按無號位元組順序比較。
+
+使用 TYPE_ORDER 的頁面界限篩選，浮點欄位也支援 IEEE_754_TOTAL_ORDER。數值查詢忽略舊格式的 NaN 界限，NaN 查詢依計數跳頁。整數與按位元組比較的等值查詢會檢查 Bloom filter。二進位 DECIMAL 與浮點數可能有多個等價的位元表示，因此略過單一鍵的 Bloom 查詢。詳見[實體欄位查詢測試](conformance/test_scan_physical.py)。沒有索引時逐頁讀取。結果中的 `decoded_pages`、`skipped_pages`、`bloom_skipped_groups` 分別統計解碼頁數、依索引跳過的頁數、依 Bloom filter 跳過的群組數。
 
 只適用於可信的 metadata。錯誤的索引或 Bloom filter 可能漏掉結果，跳過的頁面不檢查 CRC。[測試](conformance/test_scan.py) 涵蓋損毀頁面和 Bloom 誤判。
 

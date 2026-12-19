@@ -102,10 +102,15 @@ Range scans take a zero-based index of a flat leaf and inclusive bounds. Choose 
 | `scan_unsigned_range` | UINT8, UINT16, UINT32 and UINT64, modern or legacy | `u64` |
 | `scan_temporal_range` | DATE, TIME and TIMESTAMP | `i64` days for DATE or the stored time unit, without time zone conversion |
 | `scan_unscaled_range` | DECIMAL on INT32 or INT64 | Unscaled `i64`, so 123 means 1.23 at scale two |
+| `scan_binary_range` | BYTE_ARRAY or FIXED_LEN_BYTE_ARRAY with bytewise or DECIMAL order | `&[u8]` bounds without length prefixes and original bytes as `Vec<u8>` per hit |
+| `scan_float_range` | FLOAT16, FLOAT or DOUBLE | `f64` numeric bounds and results. Both zeros compare equal. NaNs never match |
+| `scan_nan` | FLOAT16, FLOAT or DOUBLE | No bounds. Returns original NaN bits in the low 16, 32 or 64 bits of each `u64` |
 
 Pass a mutable `Matches` or `Matches<u64>` as the last argument to `scan_range_into` or `scan_unsigned_range_into` to reuse both output vectors. Errors clear the matches and counters.
 
-The reader skips pages only with applicable TYPE_ORDER bounds and checks a Bloom filter for equality. It compares every candidate value and falls back to sequential decoding without an index. Inspect `decoded_pages`, `skipped_pages` and `bloom_skipped_groups` separately.
+For binary DECIMAL use big-endian two’s complement integers at the stored scale. Equivalent sign extensions compare equal. For example, at scale two, `&[0xff, 0x83]` and `&[0x83]` both select −1.25. Unannotated binary, STRING, ENUM, JSON, BSON and UUID use unsigned byte order.
+
+The reader skips pages using TYPE_ORDER or, for floating-point columns, IEEE_754_TOTAL_ORDER. Numeric queries ignore legacy NaN bounds. NaN queries rely on counts for pruning. Equality checks use Bloom filters for integer and bytewise predicates. Binary DECIMAL and floating-point scans avoid single-key probes because equivalent values can have different representations. See the [physical scan tests](conformance/test_scan_physical.py). Without indexes the reader decodes sequentially. Inspect `decoded_pages`, `skipped_pages` and `bloom_skipped_groups` separately.
 
 Use this API with trusted metadata. Wrong bounds or Bloom bits can hide matches. Skipped pages receive no CRC check. See the [corruption and false-positive tests](conformance/test_scan.py).
 
