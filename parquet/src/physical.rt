@@ -705,7 +705,7 @@ fn rewrite(file: &[u8], layout: Layout) -> Outcome<Vec<u8>> {
         r.end(1, 0)?;
         if !matches!(layout, Layout::V1(_)) {
             for (i, (leaf, col)) in leaves.iter().zip(&mut g.columns).enumerate() {
-                crate::page_index::refresh_stats(leaf, col, info.orders.get(i).copied().unwrap_or(0));
+                crate::page_index::refresh_stats(leaf, col, info.orders.get(i).copied().unwrap_or(0))?;
             }
         }
         write_group(&mut out, &mut footer, &leaves, g.rows, &g.sorting, layout, Some(g), &info.orders)?;

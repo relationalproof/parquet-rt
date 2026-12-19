@@ -1,5 +1,6 @@
 """Independent physical order oracles for indexed V2 rewrites."""
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 
@@ -9,6 +10,7 @@ import pyarrow.parquet as pq
 from conformance.idl import exact, footer, replace_footer, spec
 from conformance.test_matrix import PQR, run
 from conformance.test_page_index import expected, region
+from conformance.test_pages import CORPUS
 
 
 class BoundOrders(unittest.TestCase):
@@ -171,3 +173,46 @@ class BoundOrders(unittest.TestCase):
                         self.assertEqual((stats.min_value, stats.max_value), tuple(map(encode, whole)))
                         self.assertEqual(stats.nan_count, sum(idx.nan_counts))
                         self.assertTrue(stats.is_min_value_exact and stats.is_max_value_exact)
+
+    def test_int96_page_bounds(self):
+        # Avoid timestamp conversion by first writing the exact 12-byte physical payload.
+        pages = [[(-1, 12), (0, -5), (-1, -12)], [None]*3,
+                 [(4, 1 << 60), (4, -1), (4, 0)], [(-(1 << 31), 0), ((1 << 31)-1, 0)]]
+
+        def encode(value):
+            return struct.pack("<qi", value[1], value[0])
+
+        values = [encode(v) if v else None for part in pages for v in part]
+        pq.write_table(pa.table({"ts": pa.array(values, pa.binary(12))}), self.src,
+                       use_dictionary=False, write_statistics=False, store_schema=False)
+        source = self.src.read_bytes()
+        meta = footer(source)
+        meta.schema[1].type, meta.schema[1].type_length = 3, None
+        meta.row_groups[0].columns[0].meta_data.type = 3
+        for ordered in (False, True):
+            if ordered:
+                meta.column_orders = [spec.ColumnOrder(INT96_TIMESTAMP_ORDER=spec.Int96TimestampOrder())]
+            self.src.write_bytes(replace_footer(source, meta))
+            for enc, size in [("plain", 3), ("dict", 3), ("plain", 50)]:
+                with self.subTest(ordered=ordered, enc=enc, size=size):
+                    idx, = self.rewrite(enc, size)
+                    if ordered:
+                        all_values = [v for p in pages for v in p]
+                        self.check_values(idx, pages if size == 3 else [all_values], encode)
+                        stats = footer(self.dst.read_bytes()).row_groups[0].columns[0].meta_data.statistics
+                        self.assertEqual((stats.min_value, stats.max_value), (values[-2], values[-1]))
+                    else:
+                        self.assertIsNone(idx)
+
+    def test_apache_timestamp_order(self):
+        self.src = CORPUS / "data/int96_timestamp_order.parquet"
+        source = footer(self.src.read_bytes()).row_groups[0].columns[0].meta_data.statistics
+        idx, = self.rewrite("plain", 2)
+        self.assertEqual(len(idx.min_values), 2)
+
+        def key(raw):
+            nanos, day = struct.unpack("<qi", raw)
+            return day, nanos
+
+        self.assertEqual(min(idx.min_values, key=key), source.min_value)
+        self.assertEqual(max(idx.max_values, key=key), source.max_value)

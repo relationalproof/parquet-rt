@@ -164,11 +164,10 @@ fn word(bytes: &[u8]) -> u64 {
     u64::from_le_bytes(bits)
 }
 
-pub(crate) fn refresh_stats(leaf: &Leaf, info: &mut ColumnInfo, order: usize) {
-    let Some((width, infinity)) = float_format(leaf) else { return; };
-    let stats = info.statistics.get_or_insert_with(crate::Statistics::default);
-    if order == 2 {
-        let bounds = float_bounds(&leaf.values, 0, width, infinity, true).unwrap();
+pub(crate) fn refresh_stats(leaf: &Leaf, info: &mut ColumnInfo, order: usize) -> Outcome<()> {
+    if (order == 2 && float_format(leaf).is_some()) || (order == 3 && leaf.typ == 3) {
+        let Some(bounds) = bounds_for_page(leaf, &leaf.values, 0, order)? else { return Ok(()); };
+        let stats = info.statistics.get_or_insert_with(crate::Statistics::default);
         stats.nan_count = bounds.nan;
         stats.min = bounds.pair.map(|(lo, _)| lo.to_vec());
         stats.max = bounds.pair.map(|(_, hi)| hi.to_vec());
@@ -176,14 +175,17 @@ pub(crate) fn refresh_stats(leaf: &Leaf, info: &mut ColumnInfo, order: usize) {
         stats.max_exact = stats.max.as_ref().map(|_| true);
         stats.deprecated_min = None;
         stats.deprecated_max = None;
-        return;
+        return Ok(());
     }
+    let Some((width, infinity)) = float_format(leaf) else { return Ok(()); };
+    let stats = info.statistics.get_or_insert_with(crate::Statistics::default);
     let mask = (1u64 << (width * 8 - 1)) - 1;
     let mut count = 0;
     for bytes in leaf.values.chunks_exact(width) {
         if (word(bytes) & mask) > infinity { count += 1; }
     }
     stats.nan_count = Some(count);
+    Ok(())
 }
 
 /// One data page spans the whole chunk. Reuse trusted TYPE_ORDER or refreshed total-order bounds.
@@ -208,7 +210,7 @@ pub fn single(out: &mut Vec<u8>, meta: &crate::write::ChunkMeta, leaf: &Leaf,
     out.push(0);
     let mut locations = Locations { offset: (pos, out.len() - pos), column: None };
     let total = order == 2 && float_format(leaf).is_some();
-    if !total && (order != 1 || leaf.typ == 3) { return Ok(locations); }
+    if !total && order != (if leaf.typ == 3 { 3 } else { 1 }) { return Ok(locations); }
     let stats = info.statistics.as_ref();
     let nan = stats.and_then(|s| s.nan_count);
     let (low, high): (&[u8], &[u8]) = if present == 0 {
@@ -283,6 +285,7 @@ enum ValueOrder {
     // Flip the high bit of signed values before comparing unsigned words.
     Integer(u64),
     Decimal,
+    Timestamp96,
 }
 
 // Compare unscaled big-endian two's complement integers without a precision
@@ -299,11 +302,18 @@ fn decimal_less(mut a: &[u8], mut b: &[u8]) -> bool {
     else { a.len() < b.len() }
 }
 
+// Legacy timestamps sort by signed Julian day, then signed nanos within the day.
+fn timestamp96(bytes: &[u8]) -> (i32, i64) {
+    (i32::from_le_bytes(bytes[8..].try_into().unwrap()),
+     i64::from_le_bytes(bytes[..8].try_into().unwrap()))
+}
+
 impl ValueOrder {
     fn less(&self, a: &[u8], b: &[u8]) -> bool {
         match self {
             Self::Bytes => a < b,
             Self::Decimal => decimal_less(a, b),
+            Self::Timestamp96 => timestamp96(a) < timestamp96(b),
             Self::Integer(sign) => (word(a) ^ *sign) < (word(b) ^ *sign),
         }
     }
@@ -316,8 +326,9 @@ pub(crate) fn bounds_for_page<'a>(leaf: &Leaf, data: &'a [u8], nulls: usize, ord
         if !matches!(order, 1 | 2) { return Ok(None); }
         return Ok(float_bounds(data, nulls, width, infinity, order == 2));
     }
-    if order != 1 { return Ok(None); }
+    if order != (if leaf.typ == 3 { 3 } else { 1 }) { return Ok(None); }
     let order = match (leaf.typ, crate::logical::label(leaf)) {
+        (3, None) if annotation.converted.is_none() => ValueOrder::Timestamp96,
         (0, None) if annotation.converted.is_none() => ValueOrder::Bytes,
         (6 | 7, None | Some(String | Enum | Json | Bson | Uuid))
             if matches!(annotation.converted, None | Some(0 | 4 | 19 | 20)) => ValueOrder::Bytes,
