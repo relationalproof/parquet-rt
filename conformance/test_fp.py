@@ -1,8 +1,10 @@
 """Validate typed floating-point benchmark results bit for bit."""
+import csv
 from pathlib import Path
 import tempfile
 import unittest
 
+import bench
 from conformance.test_matrix import PQR, RS, run
 from perf import floats
 
@@ -38,3 +40,24 @@ class FloatBench(unittest.TestCase):
                         floats.layout(dst, wrong, 2048, raw)
                 with self.assertRaisesRegex(ValueError, "wrong value bytes"):
                     floats.layout(dst, case, 2048, raw[::-1])
+
+    def test_float_strict_gate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"timings"
+            with path.open("w", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(floats.HEADER)
+                for case in floats.CASES:
+                    for profile in floats.PROFILES:
+                        for op in floats.OPS:
+                            tie = case == floats.CASES[-1] and profile == "reuse" and op == "read"
+                            for engine in floats.ENGINES:
+                                elapsed = 10 if engine == "rattle" or tie else 20
+                                for run in range(bench.ROUNDS):
+                                    writer.writerow([*case, floats.ROWS, 1, "processor", profile, engine,
+                                                     floats.command(profile, op), 256, int(case[-1]=="snappy"),
+                                                     run, *([999]*bench.WARMUP), *([elapsed]*bench.SAMPLES)])
+            text, losses = floats.report(path, "test")
+            self.assertEqual(losses, 1)
+            self.assertIn("127/128", text)
+            self.assertIn("2.000×", text)
