@@ -11,6 +11,7 @@
 [規格追蹤](reports/coverage.md) 列出固定版 Thrift 的 239 個欄位、列舉值及 union 分支，每一項都有讀取與寫入測試連結。測試透過 [thriftpy2](conformance/idl.py) 獨立讀取 Apache IDL，逐項核對指定案例。規格文字中的行為要求仍需另外驗證。
 
 - 整數 API 支援平面 INT32、INT64。原有的 `encode` 寫入必填 INT64、Data Page V1。新增的 `encode_table(&cols, &fields, group_rows, page_rows)` 寫入可含空值的混合整數欄位、V2、頁面 CRC32、欄位統計與頁面索引。兩者預設使用未壓縮 PLAIN。`encode_table_compressed` 最後一個參數可指定 `Compression::Snappy`、`Compression::Gzip`、`Compression::Lzo`、`Compression::Brotli`、`Compression::Zstd` 或 `Compression::Lz4Raw`，只壓縮能縮小的 V2 頁面。
+- `DenseMatrix::read(file)` 先按檔案順序核對 chunk 範圍，再按欄解碼所有 row group 的必填 INT32 及 INT64。結果存入單一 `Vec<i64>`，可用 `matrix.column(i)` 借用指定欄。再次讀取會重用 buffer。若讀取失敗，應捨棄部分結果。選填欄位請用 `decode_table`。
 - `FlatI64` 支援單一帶符號 INT64 欄位。`values` 只存非空值，選填欄位用 `definitions` 的 i16 表示每列是空值 (0) 或有值 (1)。`batch.read(file)` 重用兩個 buffer。`batch.write(&mut out, group_rows, page_rows, encoding, codec)` 重用輸出，寫入 V1 PLAIN 或字典頁，可選 Snappy，不含統計、索引及頁面 CRC。全空、超過 65,536 個鍵或碰撞過多的群組會改寫 PLAIN。必填 PLAIN 欄位若取樣顯示重複率低，Snappy 會直接寫入 literal，可能錯過可壓縮的片段。讀寫失敗時應捨棄部分結果。
 - `table.validate_logical_values()` 會驗證窄整數範圍、一天內的時間、DECIMAL 精度、STRING／ENUM／JSON 的 UTF-8、最多 128 層的 JSON 語法，以及 UNKNOWN 是否全空。可用 `bazel-bin/cli/pqrt validate-values file.parquet` 檢查檔案。一般實體欄位寫入也會執行這些檢查。二進位 DECIMAL 若無法從位元組數判定，精確驗證上限為 4,096 位十進位數。[邊界案例](conformance/test_logical.py)
 - `table.variants(&["event"])` 按路徑重組單一 Variant 欄位，支援基本型別、巢狀陣列和部分拆欄的物件。祖先群組不可為 repeated。每列借用 metadata 並持有重組後的二進位值。Parquet 空群組回傳 `None`，Variant null 編碼為 `[0]`，不存在的物件欄位會省略。
@@ -125,6 +126,8 @@ cmp input.raw decoded.raw
 ```
 
 [配置器比較](reports/allocators.md) 涵蓋四種條件和五種資料規模。依照[重跑步驟](perf/README.md)使用 `--strict`，任何一組讀取或寫入的中位數未領先就會失敗。這份比較限未壓縮的必填 INT64。
+
+固定 8 MiB、2 至 128 欄的必填 INT64 測試中，[每欄獨立配置](reports/widths.md) 有 28/32 組領先。調整 glibc 後，32 及 128 欄的新配置讀取仍落後。兩邊都用[單一連續向量](reports/matrix.md) 讀取時，三輪均為 32/32 組領先。兩次使用同一套寫入 API。這些本機測量未涵蓋巢狀欄位和 Variant。
 
 [單欄 INT64 比較](reports/flat.md) 另測可空值、字典及 Snappy。四種條件都對照 arrow-rs 低階 API，報告列出各組讀寫倍率、三輪皆領先的組數及壓縮檔案大小。
 
