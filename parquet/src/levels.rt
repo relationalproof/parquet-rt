@@ -3,6 +3,10 @@ use crate::{Outcome, compact::Reader};
 
 /// Append exactly n bits. Only the last packed group may be padded.
 pub fn append(bytes: &[u8], n: usize, valid: &mut Vec<bool>) -> Outcome<usize> {
+    append_to(bytes, n, valid, false, true)
+}
+
+pub fn append_to<T: Copy>(bytes: &[u8], n: usize, valid: &mut Vec<T>, zero: T, one: T) -> Outcome<usize> {
     let mut input = Reader::new(bytes);
     let mut left = n;
     let mut present = 0;
@@ -17,7 +21,7 @@ pub fn append(bytes: &[u8], n: usize, valid: &mut Vec<bool>) -> Outcome<usize> {
             if run > left || v > 1 {
                 return Err("invalid RLE level");
             }
-            valid.resize(valid.len() + run, v == 1);
+            valid.resize(valid.len() + run, if v == 1 { one } else { zero });
             if v == 1 { present += run; }
             left -= run;
         } else {
@@ -27,7 +31,7 @@ pub fn append(bytes: &[u8], n: usize, valid: &mut Vec<bool>) -> Outcome<usize> {
             for &byte in input.take(run)? {
                 for bit in 0..left.min(8) {
                     let v = byte & (1 << bit) != 0;
-                    valid.push(v);
+                    valid.push(if v { one } else { zero });
                     if v { present += 1; }
                 }
                 left -= left.min(8);
