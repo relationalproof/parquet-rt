@@ -258,11 +258,11 @@ class FlatBench(unittest.TestCase):
 
     def test_published_flat_fallback(self):
         root = Path(__file__).resolve().parents[1]
-        revision = "039ce8b5e52c7c3cf836eeb421f29009f5deb914"
+        revision = "70b50f4bd44d86cd338df254319562e1aaace763"
         path = root / "results/flat-fallback.csv"
         expected, losses = flat.report(path, revision, fallback=True)
         self.assertEqual((root/"reports/flat-fallback.md").read_text(), expected)
-        self.assertEqual(losses, 32)
+        self.assertEqual(losses, 0)
         with self.assertRaises(ValueError):
             flat.load(path)
         with tempfile.TemporaryDirectory() as d:
