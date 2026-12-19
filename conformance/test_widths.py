@@ -25,3 +25,37 @@ class Widths(unittest.TestCase):
         self.assertEqual((ROOT / "reports/widths.md").read_text(), report)
         with self.assertRaisesRegex(ValueError, "invalid sample"):
             summary(path)
+
+    def test_matrix_readers(self):
+        import subprocess
+        import tempfile
+
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        import bench
+        from conformance.test_pages import PQR
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as d, patch.dict(bench.ENGINES, rattle=(PQR, "")):
+            raw, src, out = [Path(d) / s for s in ("raw", "input", "output")]
+            for shape in ((0, 2, 2, 1), (39, 32, 11, 3), (147, 128, 147, 128)):
+                bench.fixture(raw, *shape[:2])
+                for writer in ("typed", "rattle"):
+                    bench.invoke(writer, "write", raw, src, 1, *shape[1:])
+                    for reader in ("typed", "rattle"):
+                        for command in ("matrix-read", "reuse-matrix-read"):
+                            bench.invoke(reader, command, src, out, 2)
+                            bench.same(raw, out)
+            schema = pa.schema([pa.field("a", pa.int32(), nullable=False),
+                                pa.field("b", pa.int64(), nullable=False)])
+            values = list(range(-37, 45))
+            table = pa.Table.from_arrays([values, values[::-1]], schema=schema)
+            pq.write_table(table, src, row_group_size=17, compression="snappy", data_page_version="2.0")
+            bench.invoke("rattle", "matrix-read", src, out, 1)
+            self.assertEqual(out.read_bytes(), b"".join(v.to_bytes(8, "little", signed=True)
+                                                       for v in values + values[::-1]))
+            pq.write_table(pa.table({"x": [3, None]}), src)
+            p = subprocess.run([PQR, "matrix-read", src, out, "1"], capture_output=True)
+            self.assertEqual(p.returncode, 1)
+            self.assertIn(b"expected required matrix columns", p.stderr)

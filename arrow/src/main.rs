@@ -84,6 +84,28 @@ fn decode(data: Bytes, cols: &mut Vec<Vec<i64>>) {
     }
 }
 
+// Retain one reader per row group so whole columns can be appended in order.
+fn decode_matrix(data: Bytes, values: &mut Vec<i64>) {
+    let file = SerializedFileReader::new(data).unwrap();
+    let meta = file.metadata().file_metadata();
+    let columns = meta.schema_descr().num_columns();
+    let rows = meta.num_rows() as usize;
+    let groups: Vec<_> = (0..file.num_row_groups())
+        .map(|g| file.get_row_group(g).unwrap())
+        .collect();
+    values.clear();
+    values.reserve(rows * columns);
+    for i in 0..columns {
+        for rg in &groups {
+            let count = rg.metadata().num_rows() as usize;
+            let mut reader = get_typed_column_reader::<Int64Type>(rg.get_column_reader(i).unwrap());
+            let counts = reader.read_records(count, None, None, values).unwrap();
+            assert_eq!(counts, (count, count, count));
+        }
+    }
+    assert_eq!(values.len(), rows * columns);
+}
+
 // Match Rattle's owned segments, with identical payload thresholds and
 // row-group boundaries. Joining the final result is only for validation.
 fn encode_segments(
@@ -334,6 +356,12 @@ fn main() {
         op @ ("read" | "reuse-read") => {
             let cols = timed_output(n, op == "reuse-read", |out| decode(input.clone(), out));
             raw(&cols)
+        }
+        op @ ("matrix-read" | "reuse-matrix-read") => {
+            let values = timed_output(n, op == "reuse-matrix-read", |out| {
+                decode_matrix(input.clone(), out)
+            });
+            raw(std::slice::from_ref(&values))
         }
         "seg-read" => {
             let batches = timed(n, || decode_batches(input.clone()));
