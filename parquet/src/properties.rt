@@ -108,7 +108,7 @@ fn encoding(out: &mut Vec<u8>, page_type: usize, encoding: usize) {
     out.push(0);
 }
 
-pub fn column(out: &mut Vec<u8>, info: &ColumnInfo, meta: &ChunkMeta) {
+pub fn column(out: &mut Vec<u8>, info: &ColumnInfo, meta: &ChunkMeta, v2: bool) {
     let mut prev = if meta.dict_size > 0 { 11 } else { 9 };
     if let Some(s) = &info.statistics {
         field(out, &mut prev, 12, 12);
@@ -117,7 +117,7 @@ pub fn column(out: &mut Vec<u8>, info: &ColumnInfo, meta: &ChunkMeta) {
     field(out, &mut prev, 13, 9);
     list(out, if meta.dict_size > 0 { 2 } else { 1 }, 12);
     if meta.dict_size > 0 { encoding(out, 2, if meta.encoding == 2 { 2 } else { 0 }); }
-    encoding(out, 0, meta.encoding);
+    encoding(out, if v2 { 3 } else { 0 }, meta.encoding);
     if let Some(s) = &info.size_stats {
         field(out, &mut prev, 16, 12);
         size_stats(out, s);

@@ -89,3 +89,37 @@ class Properties(unittest.TestCase):
             for src in sorted((CORPUS / "data/geospatial").glob("*.parquet")):
                 with self.subTest(name=src.name):
                     self.check_rewrite(src, Path(d) / "out")
+
+    def test_v2_properties(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, out, back = [Path(d) / name for name in ("input", "out", "back")]
+            table = pa.table({"x": [None, -3, 1, 2] * 20, "s": ["", "火", None, "x"] * 20,
+                              "items": [[1, None, 2], [], None, [1]] * 20,
+                              "flag": [True, False, None, False] * 20,
+                              "double": [None, -0.25, 9.0, 1.25] * 20})
+            for n in (0, 80):
+                pq.write_table(table.slice(0, n), src, row_group_size=35, write_page_index=True)
+                run(PQR, "physical-v2", src, out)
+                run(PQR, "physical", out, back)
+                for path in (out, back):
+                    self.assertTrue(pq.read_table(path).equals(table.slice(0, n)))
+                data = out.read_bytes()
+                for old, new in zip(footer(src.read_bytes()).row_groups, footer(data).row_groups, strict=True):
+                    for before, after in zip(old.columns, new.columns, strict=True):
+                        col = after.meta_data
+                        self.assertIsNone(after.column_index_offset)
+                        header, size = parse(spec.PageHeader, data[col.data_page_offset:])
+                        page = header.data_page_header_v2
+                        self.assertEqual(header.type, spec.PageType.DATA_PAGE_V2)
+                        self.assertEqual(col.total_compressed_size, size + header.compressed_page_size)
+                        self.assertEqual(page.statistics, before.meta_data.statistics)
+                        self.assertEqual(page.num_rows, new.num_rows)
+                        self.assertEqual(page.num_values, col.num_values)
+                        self.assertFalse(page.is_compressed)
+                        self.assertEqual(page.encoding, spec.Encoding.PLAIN)
+                        self.assertEqual(col.encoding_stats[0].page_type, spec.PageType.DATA_PAGE_V2)
+                        if n:
+                            self.assertEqual(page.num_nulls, col.statistics.null_count)
+                            self.assertGreater(page.definition_levels_byte_length, 0)
+                            self.assertEqual(page.repetition_levels_byte_length > 0,
+                                             col.path_in_schema[0] == "items")

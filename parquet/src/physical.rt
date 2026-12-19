@@ -261,8 +261,8 @@ fn read_levels(max: usize, n: usize, v2: bool, packed: bool, bytes: &[u8], r: &m
     Ok(hits)
 }
 
-fn write_levels(body: &mut Vec<u8>, max: usize, levels: &[u8], legacy: bool) {
-    if max == 0 { return; }
+fn write_levels(body: &mut Vec<u8>, max: usize, levels: &[u8], legacy: bool, v2: bool) {
+    if max == 0 || levels.is_empty() { return; }
     if legacy {
         let width = bit_width(max);
         let mut byte = 0;
@@ -282,7 +282,7 @@ fn write_levels(body: &mut Vec<u8>, max: usize, levels: &[u8], legacy: bool) {
         return;
     }
     let begin = body.len();
-    body.extend_from_slice(&[0; 4]);
+    if !v2 { body.extend_from_slice(&[0; 4]); }
     let bits = bit_width(max);
     crate::write::varint(body, ((levels.len() + 7) / 8) * 2 + 1);
     for group in levels.chunks(8) {
@@ -292,6 +292,7 @@ fn write_levels(body: &mut Vec<u8>, max: usize, levels: &[u8], legacy: bool) {
         }
         body.extend_from_slice(&word.to_le_bytes()[..bits]);
     }
+    if v2 { return; }
     let length = (body.len() - begin - 4) as u32;
     body[begin..begin + 4].copy_from_slice(&length.to_le_bytes());
 }
@@ -502,7 +503,7 @@ pub fn encode_physical_as(table: &PhysicalTable, preferred: crate::Encoding) -> 
     int(&mut footer, 0x16, table.rows);
     structs(&mut footer, (table.rows > 0) as usize);
     if table.rows > 0 {
-        write_group(&mut out, &mut footer, &table.leaves, table.rows, &table.sorting, preferred, None)?;
+        write_group(&mut out, &mut footer, &table.leaves, table.rows, &table.sorting, preferred, None, false)?;
     }
     finish(out, footer, &table.orders, false)
 }
@@ -511,6 +512,16 @@ pub fn encode_physical_as(table: &PhysicalTable, preferred: crate::Encoding) -> 
 /// key/value pairs, supported statistics and ordering hints. Rebuild encoding
 /// counts and offsets. Page indexes, Bloom filters and unknown fields are omitted.
 pub fn rewrite_with_properties(file: &[u8], preferred: crate::Encoding) -> Outcome<Vec<u8>> {
+    rewrite(file, preferred, false)
+}
+
+/// Rewrite trusted unencrypted data as uncompressed V2 PLAIN pages with
+/// separate level sections. Each page inherits the source chunk statistics.
+pub fn rewrite_v2(file: &[u8]) -> Outcome<Vec<u8>> {
+    rewrite(file, crate::Encoding::Plain, true)
+}
+
+fn rewrite(file: &[u8], preferred: crate::Encoding, v2: bool) -> Outcome<Vec<u8>> {
     use crate::write::{int, structs};
     let info = crate::metadata(file)?;
     let (data, mut r) = wire::footer(file)?;
@@ -539,14 +550,14 @@ pub fn rewrite_with_properties(file: &[u8], preferred: crate::Encoding) -> Outco
             }
         }
         r.end(1, 0)?;
-        write_group(&mut out, &mut footer, &leaves, g.rows, &g.sorting, preferred, Some(g))?;
+        write_group(&mut out, &mut footer, &leaves, g.rows, &g.sorting, preferred, Some(g), v2)?;
     }
     crate::properties::file(&mut footer, &info);
     finish(out, footer, &info.orders, true)
 }
 
 fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: usize,
-               sorting: &[crate::SortKey], preferred: crate::Encoding, group: Option<&crate::GroupInfo>) -> Outcome<()> {
+               sorting: &[crate::SortKey], preferred: crate::Encoding, group: Option<&crate::GroupInfo>, v2: bool) -> Outcome<()> {
     use crate::write::{int, structs, chunk_meta, ChunkMeta};
     let group_start = out.len();
     structs(footer, leaves.len());
@@ -557,8 +568,10 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
         let count = if leaf.max_def == 0 { rows } else { leaf.definitions.len() };
         let legacy = preferred == crate::Encoding::LegacyLevels;
         let level_encoding = if legacy { 4 } else { 3 };
-        write_levels(&mut body, leaf.max_rep, &leaf.repetitions, legacy);
-        write_levels(&mut body, leaf.max_def, &leaf.definitions, legacy);
+        write_levels(&mut body, leaf.max_rep, &leaf.repetitions, legacy, v2);
+        let rep_bytes = body.len();
+        write_levels(&mut body, leaf.max_def, &leaf.definitions, legacy, v2);
+        let def_bytes = body.len() - rep_bytes;
         let legacy_dict = preferred == crate::Encoding::LegacyDictionary;
         let encoding = if (legacy_dict || preferred == crate::Encoding::Dictionary) && leaf.typ != 0 && !leaf.values.is_empty() {
             crate::pack::dictionary(leaf, legacy_dict, out, &mut body)?;
@@ -568,13 +581,23 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
         };
         let dict_size = out.len() - offset;
         if body.len() > 0x7fffffff { return Err("physical page too large"); }
-        int(out, 0x15, 0);
+        int(out, 0x15, if v2 { 3 } else { 0 });
         int(out, 0x15, body.len());
         int(out, 0x15, body.len());
-        out.push(0x2c);
+        out.push(if v2 { 0x5c } else { 0x2c });
         int(out, 0x15, count);
-        int(out, 0x15, encoding);
-        out.extend_from_slice(&[0x15, 2 * level_encoding, 0x15, 2 * level_encoding]);
+        if v2 {
+            let nulls = leaf.definitions.iter().filter(|&&d| (d as usize) < leaf.max_def).count();
+            int(out, 0x15, nulls);
+            int(out, 0x15, rows);
+            int(out, 0x15, encoding);
+            int(out, 0x15, def_bytes);
+            int(out, 0x15, rep_bytes);
+            out.push(0x12); // is_compressed = false
+        } else {
+            int(out, 0x15, encoding);
+            out.extend_from_slice(&[0x15, 2 * level_encoding, 0x15, 2 * level_encoding]);
+        }
         // The sole data page spans the entire chunk.
         if let Some(stats) = info.and_then(|c| c.statistics.as_ref()) {
             out.push(0x1c);
@@ -585,7 +608,7 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
         chunk_meta(footer, &leaf.path, leaf.typ, count, &ChunkMeta {
             offset, size: out.len() - offset, codec: crate::Compression::Uncompressed,
             saved: 0, encoding, dict_size, level_encoding, root_index: None,
-        }, None, info);
+        }, None, info.map(|c| (c, v2)));
     }
     int(footer, 0x16, out.len() - group_start);
     int(footer, 0x16, rows);
