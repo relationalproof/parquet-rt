@@ -141,3 +141,26 @@ Both readers append columns to one vector, with the data already in
 column-major order before the timer stops. The arrow-rs reader retains the
 row group readers during a call. The Rattle reader records validated chunk
 ranges before decoding. The write API is unchanged and timed again.
+
+## Multi-column nullable INT64
+
+With the stock and retained binaries built, run
+
+```sh
+python3 -m perf.flat --batch --cpu 6 --strict --measure .cache/nullable.csv "$(git rev-parse HEAD)"
+```
+
+The [batch comparison](../reports/nullable.md) uses the same timing boundaries,
+allocator profiles, cross-reader checks and strict rule as the single column
+comparison. Both writers receive compact non-null i64 values and per-column
+i16 definitions. Profiles with reuse keep both vectors for each reader column
+and the output byte vector for each writer. The input generator starts from
+seed 14 for each case. It partitions 262,144 cells in column-major order into
+2, 8, 32 or 128 columns with 20% null probability. PLAIN uses uniform signed
+64-bit values. The dictionary cases use values from −32 through 31 and Snappy.
+
+Every file has 128 column chunks and 512 data pages. Both writers are checked
+for column paths, row counts, actual page encodings, codec, chunk offsets,
+compressed and uncompressed sizes, and the absence of auxiliary indexes and
+statistics. The batch CSV includes a column count and separate command names
+so that replay rejects samples from the original single-column comparison.

@@ -46,3 +46,15 @@ class FlatBench(unittest.TestCase):
         revision = "06f29e1ddac991c04e02a18d8b93980e891f1b0c"
         expected, _ = flat.report(root / "results/flat.csv", revision)
         self.assertEqual((root / "reports/flat.md").read_text(), expected)
+
+    def test_batch_shapes(self):
+        self.assertEqual(len(flat.BATCHES), 8)
+        for name in flat.BATCHES:
+            width, rows, group, page = flat.dimensions(name)
+            self.assertIn(width, (2, 8, 32, 128))
+            self.assertEqual(width*rows, 262144)
+            self.assertEqual(width*(rows//group), 128)
+            self.assertEqual(width*(rows//page), 512)
+        root = Path(__file__).resolve().parents[1]
+        with self.assertRaisesRegex(ValueError, "header"):
+            flat.load(root / "results/flat.csv", batch=True)

@@ -11,7 +11,7 @@ import tempfile
 import pyarrow.parquet as pq
 
 import bench
-from conformance.test_flat import layout, transport
+from conformance.test_flat import batch_transport, layout, transport
 from perf.compare import PROFILES, SETTINGS
 
 ROWS, GROUP, PAGE = 262144, 65536, 8192
@@ -22,6 +22,21 @@ CASES = {
     "random-snappy": (False, "plain", "snappy"),
     "nullable-dict-snappy": (True, "dict", "snappy"),
 }
+# A fixed number of logical cells and pages as the table width varies.
+BATCHES = {
+    f"{width} columns {label}": (True, enc, codec)
+    for width in (2, 8, 32, 128)
+    for label, enc, codec in (("PLAIN", "plain", "none"), ("dict Snappy", "dict", "snappy"))
+}
+
+
+def dimensions(name):
+    if name in BATCHES:
+        width = int(name.split()[0])
+        return width, ROWS // width, 2048, 512
+    return 1, ROWS, GROUP, PAGE
+
+
 ENGINES = ("rattle", "typed")
 REPS = bench.WARMUP + bench.SAMPLES
 HEADER = ["case", "optional", "encoding", "codec", "rows", "group_rows", "page_rows",
@@ -31,7 +46,7 @@ HEADER = ["case", "optional", "encoding", "codec", "rows", "group_rows", "page_r
 
 
 def fixture(name):
-    optional, enc, _ = CASES[name]
+    optional, enc, _ = (BATCHES if name in BATCHES else CASES)[name]
     rng = random.Random(14)
     values = []
     for i in range(ROWS):
@@ -46,11 +61,18 @@ def fixture(name):
     return values
 
 
-def command(profile, op):
+def command(profile, op, batch=False):
+    if batch:
+        op = "batch-" + op
     return ("flat-reuse-" if profile == "reuse" else "flat-") + op
 
 
-def measure(cpu, path):
+def header(batch):
+    return ["columns", *HEADER] if batch else HEADER
+
+
+def measure(cpu, path, batch=False):
+    cases = BATCHES if batch else CASES
     os.sched_setaffinity(0, {cpu})
     model = next(line.split(":", 1)[1].strip() for line in Path("/proc/cpuinfo").read_text().splitlines()
                  if line.startswith("model name"))
@@ -61,22 +83,25 @@ def measure(cpu, path):
         raw, result = Path(tmp) / "input", Path(tmp) / "result"
         files = {e: Path(tmp) / e for e in ENGINES}
         writer = csv.writer(f, lineterminator="\n")
-        writer.writerow(HEADER)
-        for name, (optional, enc, codec) in CASES.items():
+        writer.writerow(header(batch))
+        for name, (optional, enc, codec) in cases.items():
             print(name, file=sys.stderr, flush=True)
+            width, rows, group, page = dimensions(name)
             values = fixture(name)
-            raw.write_bytes(transport(values, optional))
-            args = (GROUP, PAGE, enc, codec)
+            columns = [values[i:i+rows] for i in range(0, len(values), rows)]
+            flags = [optional] * width
+            raw.write_bytes(batch_transport(columns, flags) if batch else transport(values, optional))
+            args = (group, page, enc, codec)
             for k in SETTINGS:
                 os.environ.pop(k, None)
             bench.ENGINES["rattle"] = (bench.RT, "")
             for engine, dst in files.items():
-                bench.invoke(engine, "flat-write", raw, dst, 1, *args)
-                layout(dst.read_bytes(), ROWS, optional, *args)
-                if pq.ParquetFile(dst).read().column(0).to_pylist() != values:
+                bench.invoke(engine, command("default", "write", batch), raw, dst, 1, *args)
+                layout(dst.read_bytes(), rows, flags, *args)
+                if pq.ParquetFile(dst).read().to_pydict() != {f"c{i}": v for i, v in enumerate(columns)}:
                     raise ValueError("PyArrow mismatch")
                 for reader in ENGINES:
-                    bench.invoke(reader, "flat-read", dst, result, 1)
+                    bench.invoke(reader, command("default", "read", batch), dst, result, 1)
                     bench.same(raw, result)
             for profile in PROFILES:
                 for k, v in SETTINGS.items():
@@ -86,7 +111,7 @@ def measure(cpu, path):
                         os.environ.pop(k, None)
                 bench.ENGINES["rattle"] = (retained if profile == "both-tuned" else bench.RT, "")
                 for op in ("read", "write"):
-                    cmd = command(profile, op)
+                    cmd = command(profile, op, batch)
                     for run in range(bench.ROUNDS):
                         order = ENGINES if run % 2 == 0 else ENGINES[::-1]
                         for engine in order:
@@ -97,43 +122,51 @@ def measure(cpu, path):
                             else:
                                 times = bench.invoke(engine, cmd, raw, result, REPS, *args)
                                 bench.same(file, result)
-                            writer.writerow([name, int(optional), enc, codec, ROWS, GROUP, PAGE,
+                            writer.writerow(([width] if batch else []) + [name, int(optional), enc, codec, rows, group, page,
                                              cpu, model, profile, engine, cmd, file.stat().st_size, run, *times])
                 f.flush()
 
 
-def load(path):
+def load(path, batch=False):
+    cases = BATCHES if batch else CASES
     samples, sizes, cpus = {}, {}, set()
     with path.open() as f:
         records = csv.reader(f)
-        if next(records, None) != HEADER:
+        if next(records, None) != header(batch):
             raise ValueError("wrong flat sample header")
-        for name, opt, enc, codec, rows, group, page, cpu, model, profile, engine, cmd, size, run, *ns in records:
+        for row in records:
+            width = int(row.pop(0)) if batch else 1
+            name, opt, enc, codec, rows, group, page, cpu, model, profile, engine, cmd, size, run, *ns = row
             key = name, profile, engine, cmd, int(run)
             cpus.add((int(cpu), model))
             timings = list(map(int, ns))
-            if (key in samples or name not in CASES or (int(opt), enc, codec) != CASES[name]
-                    or (int(rows), int(group), int(page)) != (ROWS, GROUP, PAGE)
+            if (key in samples or name not in cases or (int(opt), enc, codec) != cases[name]
+                    or (width, int(rows), int(group), int(page)) != dimensions(name)
                     or len(timings) != REPS or min(timings) <= 0):
                 raise ValueError(f"invalid sample {key}")
             file = name, "typed" if cmd.endswith("read") else engine
             if int(size) <= 0 or sizes.setdefault(file, int(size)) != int(size):
                 raise ValueError(f"inconsistent file size {key}")
             samples[key] = timings[bench.WARMUP:]
-    expected = {(name, p, e, command(p, op), i) for name in CASES for p in PROFILES
+    expected = {(name, p, e, command(p, op, batch), i) for name in cases for p in PROFILES
                 for e in ENGINES for op in ("read", "write") for i in range(bench.ROUNDS)}
     if samples.keys() != expected or len(cpus) != 1 or min(cpus)[0] < 0 or not min(cpus)[1]:
         raise ValueError("expected a complete flat matrix on one CPU")
     return samples, sizes, cpus.pop()
 
 
-def report(path, revision):
-    samples, sizes, (cpu, model) = load(path)
+def report(path, revision, batch=False):
+    samples, sizes, (cpu, model) = load(path, batch)
+    cases = BATCHES if batch else CASES
+    title = "Multi-column nullable" if batch else "Compact"
+    archive = "nullable.csv" if batch else "flat.csv"
+    shape = ("262,144 optional INT64 cells per file, 2,048 rows per group and 512 rows per V1 page"
+             if batch else f"One V1 leaf, {ROWS:,} rows, {GROUP:,} rows per group and {PAGE:,} per page")
     lines = [
-        "# Compact INT64 versus typed arrow-rs", "",
+        f"# {title} INT64 versus typed arrow-rs", "",
         f"[Driver](https://github.com/relationalproof/parquet-rt/tree/{revision}) · "
-        "[Raw nanoseconds](../results/flat.csv) · [Reproduction](../perf/README.md)", "",
-        f"{model}. One V1 leaf, {ROWS:,} rows, {GROUP:,} rows per group and {PAGE:,} per page on CPU {cpu}.",
+        f"[Raw nanoseconds](../results/{archive}) · [Reproduction](../perf/README.md)", "",
+        f"{model}. {shape} on CPU {cpu}.",
         "Both readers use the same arrow-rs file. Values are compact and optional columns",
         "carry one i16 definition level per row. Both writers omit statistics, indexes and CRCs.",
         "Each ratio is the arrow-rs median time divided by the parquet-rt median.",
@@ -146,11 +179,11 @@ def report(path, revision):
     stable = 0
     timings = []
     close = []
-    for name in CASES:
+    for name in cases:
         for op in ("read", "write"):
             cells = []
             for j, profile in enumerate(PROFILES):
-                times = [[samples[name, profile, e, command(profile, op), i]
+                times = [[samples[name, profile, e, command(profile, op, batch), i]
                           for i in range(bench.ROUNDS)] for e in ENGINES]
                 rt, rs = [statistics.median(t for run in runs for t in run) for runs in times]
                 wins[j] += rs > rt
@@ -163,14 +196,14 @@ def report(path, revision):
                     close.append(f"| {name} | {op} | {profile} | {ratios} |")
                 cells.append(f"{rs/rt:.3f}×")
             lines.append(f"| {name} | {op} | " + " | ".join(cells) + " |")
-    total = 2 * len(CASES) * len(PROFILES)
+    total = 2 * len(cases) * len(PROFILES)
     lines.extend(["", f"parquet-rt led in **{sum(wins)}/{total}** pooled cells and in all "
                   f"rounds for **{stable}/{total}** cells. The strict check requires every pooled cell.",
                   "", "## Default median time in microseconds", "",
                   "| Case | Operation | parquet-rt | arrow-rs |", "|---|---|---:|---:|", *timings,
                   "", "## Output bytes", "",
                   "| Case | parquet-rt | arrow-rs |", "|---|---:|---:|"])
-    for name in CASES:
+    for name in cases:
         lines.append(f"| {name} | {sizes[name, 'rattle']:,} | {sizes[name, 'typed']:,} |")
     if close:
         labels = " | ".join(f"Round {i+1}" for i in range(bench.ROUNDS))
@@ -187,9 +220,10 @@ if __name__ == "__main__":
     parser.add_argument("--measure", action="store_true")
     parser.add_argument("--cpu", type=int, default=6)
     parser.add_argument("--strict", action="store_true")
+    parser.add_argument("--batch", action="store_true", help="measure 2 to 128 optional columns")
     args = parser.parse_args()
     if args.measure:
-        measure(args.cpu, args.path)
-    text, losses = report(args.path, args.revision)
+        measure(args.cpu, args.path, args.batch)
+    text, losses = report(args.path, args.revision, args.batch)
     print(text, end="")
     sys.exit(int(args.strict and losses > 0))
