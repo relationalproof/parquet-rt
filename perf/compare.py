@@ -57,12 +57,19 @@ def measure(cpu, path, segmented=False):
 def summary(path, segmented=False):
     samples = {}
     cpus = set()
+    sizes = {}
     with path.open() as f:
         for r in csv.DictReader(f):
             profile = r["profile"]
             key = profile, r["case"], r["engine"], r["operation"], int(r["round"]), int(r["iteration"])
             shape = tuple(int(r[k]) for k in COLUMNS[2:6])
             cpus.add(r["cpu"])
+            # Every read uses the typed writer's file. Each writer must
+            # reproduce its own output across profiles and iterations.
+            writer = "typed" if r["operation"].endswith("read") else r["engine"]
+            size = int(r["file_bytes"])
+            if size <= 0 or sizes.setdefault((r["case"], writer), size) != size:
+                raise ValueError(f"inconsistent file size: {key}")
             if (key in samples or int(r["ns"]) < 1 or shape != bench.CASES[r["case"]]
                     or int(r["warmup"]) != (key[-1] < bench.WARMUP)):
                 raise ValueError(f"invalid sample: {key}")

@@ -29,6 +29,9 @@ class Acceptance(unittest.TestCase):
                                                     run, i, int(i < WARMUP), ns])
             self.assertEqual(summary(path)[1], [("64MiB", "write", "glibc-only")])
             lines = path.read_text().splitlines()
+            path.write_text("\n".join([lines[0], lines[1].replace(",123,", ",124,"), *lines[2:]]))
+            with self.assertRaisesRegex(ValueError, "inconsistent file size"):
+                summary(path)
             path.write_text("\n".join(lines[:-1]))
             with self.assertRaises(KeyError):
                 summary(path)
@@ -39,8 +42,11 @@ class Acceptance(unittest.TestCase):
     def test_published_allocator_samples(self):
         root = Path(__file__).resolve().parents[1]
         for name, segmented in (("allocator-matrix.csv", False), ("segments.csv", True)):
-            table, _ = summary(root / "results" / name, segmented)
-            self.assertIn(table, (root / "reports/allocators.md").read_text())
+            table, misses = summary(root / "results" / name, segmented)
+            report = (root / "reports/allocators.md").read_text()
+            self.assertIn(table, report)
+            total = len(CASES) * 2 * (len(PROFILES) - int(segmented))
+            self.assertIn(f"Rattle leads in {total - len(misses)} of {total} comparisons.", report)
 
     def test_segmented_outputs(self):
         import bench
