@@ -51,17 +51,19 @@ impl Writer {
         self.columns.len() - 1
     }
 
-    fn start(name: &str, records: &[Option<VariantRecord<'_>>], typed: bool) -> Outcome<Self> {
-        if name.is_empty() || name.len() > 0x7fffffff || records.len() > 33554432 {
+    fn start(mut name: &str, count: usize, typed: bool, lists: usize) -> Outcome<Self> {
+        if name.is_empty() || name.len() > 0x7fffffff || count > 33554432 {
             return Err("invalid Variant dimensions");
         }
         let mut w = Self::default();
+        for _ in 0..lists {
+            w.group(name, 1, 1, &[0x15, 6, 0x4c, 0x3c, 0, 0]);
+            w.group("list", 2, 1, &[]);
+            name = "element";
+        }
         // LogicalType (10), VARIANT (16, explicit field ID), version byte (1).
         w.group(name, 1, 2 + typed as usize, &[0x5c, 0x0c, 32, 0x13, 1, 0, 0]);
-        let m = w.binary_column("metadata", false);
-        for row in records {
-            w.columns[m].push(row.is_some() as u8, 0, row.as_ref().map(|r| r.metadata))?;
-        }
+        w.binary_column("metadata", false);
         Ok(w)
     }
 
@@ -80,10 +82,11 @@ impl Writer {
 /// Write one optional, unshredded VARIANT(1) column with two required binary
 /// children. A missing group and an encoded Variant null remain distinct.
 pub fn encode_variants(name: &str, records: &[Option<VariantRecord<'_>>]) -> Outcome<Vec<u8>> {
-    let mut w = Writer::start(name, records, false)?;
+    let mut w = Writer::start(name, records.len(), false, 0)?;
     let v = w.binary_column("value", false);
     for row in records {
         if let Some(r) = row { crate::validate_variant_parts(r.metadata, &r.value)?; }
+        w.columns[0].push(row.is_some() as u8, 0, row.as_ref().map(|r| r.metadata))?;
         w.columns[v].push(row.is_some() as u8, 0, row.as_ref().map(|r| r.value.as_slice()))?;
     }
     w.finish(records.len())
@@ -211,8 +214,8 @@ fn scalar_bytes(out: &mut Vec<u8>, tag: u8, v: &[u8]) {
 }
 
 impl Writer {
-    fn pair(&mut self, slots: &[Slot], selected: Kind, depth: usize, rep: u8) -> Outcome<()> {
-        let optional = depth != 1 || selected != Kind::Raw;
+    fn pair(&mut self, slots: &[Slot], selected: Kind, depth: usize, rep: u8, root: bool) -> Outcome<()> {
+        let optional = !root || selected != Kind::Raw;
         let raw = self.binary_column("value", optional);
         if selected == Kind::Object { return self.object(slots, raw, depth, rep); }
         let mut typed = Data::default();
@@ -240,7 +243,7 @@ impl Writer {
     fn nested(&mut self, name: &str, slots: &[Slot], depth: usize, rep: u8) -> Outcome<()> {
         let selected = infer(slots, depth);
         self.group(name, 0, 1 + (selected != Kind::Raw) as usize, &[]);
-        self.pair(slots, selected, depth, rep)
+        self.pair(slots, selected, depth, rep, false)
     }
 
     fn array(&mut self, slots: &[Slot], depth: usize, rep: u8) -> Outcome<()> {
@@ -315,8 +318,29 @@ impl Writer {
 /// Infer a typed column from the first representable non-null value.
 /// Incompatible values retain their original Variant bytes.
 pub fn encode_shredded_variants(name: &str, records: &[Option<VariantRecord<'_>>]) -> Outcome<Vec<u8>> {
+    shred(name, 0, records.iter().map(|row| (0, row.is_some() as u8, row.as_ref())))
+}
+
+/// Encode optional LISTs of optional Variant values, retaining empty and null
+/// positions. Each LIST adds two definition levels and one repetition level.
+pub fn encode_variant_lists(name: &str, lists: usize, entries: &[crate::VariantEntry<'_>]) -> Outcome<Vec<u8>> {
+    if lists == 0 || lists > 15 { return Err("invalid Variant list depth"); }
+    shred(name, lists, entries.iter().map(|e| (e.repetition, e.definition, e.record.as_ref())))
+}
+
+fn shred<'a>(name: &str, lists: usize,
+             entries: impl Iterator<Item=(u8, u8, Option<&'a VariantRecord<'a>>)> + Clone) -> Outcome<Vec<u8>> {
+    let depth = 2*lists + 1;
     let mut dicts = Vec::new();
-    for row in records {
+    let mut previous = 0;
+    let mut rows = 0;
+    for (rep, def, row) in entries.clone() {
+        if rep as usize > lists || def as usize > depth || def < 2*rep || previous < 2*rep ||
+            (def as usize == depth) != row.is_some() {
+            return Err("invalid Variant list levels");
+        }
+        previous = def;
+        rows += (rep == 0) as usize;
         if let Some(r) = row {
             let dict = crate::variant::names(r.metadata)?;
             crate::variant::value(&r.value, &dict, 0)?;
@@ -324,11 +348,14 @@ pub fn encode_shredded_variants(name: &str, records: &[Option<VariantRecord<'_>>
         } else { dicts.push(Vec::new()); }
     }
     let mut slots = Vec::new();
-    for (row, dict) in records.iter().zip(&dicts) {
-        slots.push(Slot { dict, value: row.as_ref().map(|r| r.value.as_slice()), def: row.is_some() as u8, rep: 0 });
+    for ((rep, def, row), dict) in entries.clone().zip(&dicts) {
+        slots.push(Slot { dict, value: row.map(|r| r.value.as_slice()), def, rep });
     }
-    let selected = infer(&slots, 1);
-    let mut w = Writer::start(name, records, selected != Kind::Raw)?;
-    w.pair(&slots, selected, 1, 0)?;
-    w.finish(records.len())
+    let selected = infer(&slots, depth);
+    let mut w = Writer::start(name, slots.len(), selected != Kind::Raw, lists)?;
+    for (rep, def, row) in entries {
+        w.columns[0].push(def, rep, row.map(|r| r.metadata))?;
+    }
+    w.pair(&slots, selected, depth, lists as u8, true)?;
+    w.finish(rows)
 }

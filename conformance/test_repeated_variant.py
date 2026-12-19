@@ -71,6 +71,16 @@ class RepeatedVariant(unittest.TestCase):
             self.check(PATH, expected)
             self.check(PATH, expected, "variant-entries-compatible")
             self.check(PATH, "expected non-repeated", "variants")
+            dst = self.src.with_name("shredded")
+            subprocess.run([PQR, "shred-lists", self.src, dst, "2", *PATH], check=True, timeout=5)
+            back = pq.read_table(dst).column(0).to_pylist()
+            self.assertEqual(back[:2], [None, []])
+            self.assertEqual(back[2][:2], [None, []])
+            self.assertIsNone(back[2][2][0])
+            self.assertEqual([v["typed_value"] for v in back[2][2][1]["typed_value"]], [-4, 8])
+            self.assertEqual(back[3][0][1]["value"], b"\x05x")
+            dst.replace(self.src)
+            self.check(PATH, expected)
 
     def test_variant_map_entries(self):
         typ = pa.struct([("typed_value", pa.int32()), pa.field("metadata", pa.binary(), nullable=False)])

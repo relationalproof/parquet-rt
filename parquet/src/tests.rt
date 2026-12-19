@@ -740,3 +740,17 @@ fn compact_single_writer_and_legacy_levels() {
     assert_eq!(back.definitions, batch.definitions);
     assert_eq!(back.values, batch.values);
 }
+
+#[test]
+fn variant_list_continuations() {
+    let empty = || VariantEntry { repetition: 0, definition: 1, record: None };
+    let null = || VariantEntry { repetition: 1, definition: 2, record: None };
+    for depth in [0, 16] { assert!(encode_variant_lists("v", depth, &[]).is_err()); }
+    assert!(encode_variant_lists("v", 1, &[null()]).is_err());
+    assert!(encode_variant_lists("v", 1, &[empty(), null()]).is_err());
+    assert!(encode_variant_lists("v", 1, &[VariantEntry { definition: 3, ..empty() }]).is_err());
+    let file = encode_variant_lists("v", 1, &[empty(), VariantEntry { repetition: 0, ..null() }, null()]).unwrap();
+    let table = decode_physical(&file).unwrap();
+    assert_eq!(table.rows(), 2);
+    assert_eq!(table.variant_entries(&["v", "list", "element"]).unwrap().len(), 3);
+}

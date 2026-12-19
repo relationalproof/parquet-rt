@@ -47,7 +47,7 @@ pub use scan::{Matches, scan_range};
 mod variant;
 mod shred;
 mod shred_write;
-pub use shred_write::{encode_variants, encode_shredded_variants};
+pub use shred_write::{encode_variant_lists, encode_variants, encode_shredded_variants};
 pub use shred::{VariantEntry, VariantRecord};
 pub use variant::{variant_fields, validate_variant, validate_variant_parts};
 mod wire;
