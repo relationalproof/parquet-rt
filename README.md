@@ -58,6 +58,12 @@ Use this API with trusted metadata. Wrong bounds or Bloom bits can hide matches.
 - `ColumnInfo::page_headers(file)` reads page envelopes, statistics and dictionary order flags without decompressing or validating the payload. `ColumnInfo::page_index(file, leaf, group.rows)` reads page locations, optional borrowed bounds, counts and histograms. Pass the original file and matching leaf.
 - `summarize_files(&[("a.parquet", &a), ("b.parquet", &b)])` builds a conventional multi-file `_metadata` summary for trusted PAR1 inputs with byte-identical schemas and matching column orders. It omits file-level properties. `summary_groups(file)` reads relative paths and row counts, requiring one path per group. Neither API opens a path. See the [PyArrow exchange tests](conformance/test_summary.py).
 
+### FILE values
+
+`table.file_references(&["attachments", "list", "element"])` projects a FILE group from a decoded physical table. Use an exact schema path. A `FileEntry` carries repetition and parent definition levels, including placeholders for absent groups and empty lists. Each present `FileReference` borrows its strings and inline bytes. Empty strings are treated as unset. An empty inline byte array is present. Invalid non-null references fail the projection.
+
+`reference.resolve(None)` returns inline bytes when available. For an external object, pass `Some((uri, bytes))` with the exact URI and the whole object. The method prefers inline data and otherwise checks the requested range against the supplied bytes. The caller controls access to external data. No URI fetching, MIME parsing or checksum verification occurs. [Examples and malformed inputs](conformance/test_file_reference.py)
+
 ### Physical rewrites
 
 All three file-to-file APIs below take trusted, unencrypted input. They preserve group boundaries, keys, sorting hints and supported chunk statistics. They rebuild physical offsets, emit one data page per leaf per group and omit Bloom filters and unknown footer fields. Statistics are trusted and may be absent.
@@ -81,6 +87,12 @@ All three file-to-file APIs below take trusted, unencrypted input. They preserve
 - `decode` and `decode_into` return an error on any null. `encode` requires nonempty, distinct column names and equal lengths.
 - `decode_batches` returns owned batches of dense columns. `encode_segments` returns owned byte segments that concatenate to the usual dense file. Both split at row group boundaries and target 4 MiB per column on read or 4 MiB of input on write. All results remain in memory.
 - `encode_into` and `decode_into` reuse output buffers. Discard partial output on error.
+
+### Large contiguous buffers
+
+`encode` and `decode` use direct reservation. `encode_with_reservation(&cols, group_rows, page_rows, Reservation::Grow)` and `decode_with_reservation(&bytes, Reservation::Grow)` opt into staged allocation. For a fresh output buffer of at least 16 MiB the library makes a smaller request before reserving the full capacity. On the pinned Rattle heap, this can reduce minor page faults on Linux. It cannot guarantee huge pages or predictable latency.
+
+Prefer buffer reuse for repeated operations when possible. A preliminary growth trial on a fragmented host took about 597 ms for one 64 MiB read. The [separate diagnostic run](reports/growth.md) records its own worst observations and process-level fault counts. The [allocator report](reports/allocators.md) evaluates growth and direct reservation independently.
 
 ## Modular encryption
 

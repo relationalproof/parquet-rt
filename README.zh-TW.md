@@ -32,6 +32,12 @@
 - `ColumnInfo::page_headers(file)` 讀取頁首、統計及字典排序旗標，不解壓或驗證頁面內容。`ColumnInfo::page_index(file, leaf, group.rows)` 讀取頁面位置、界限、計數和直方圖。須傳入同一份檔案和對應的葉節點。
 - `summarize_files(&[("a.parquet", &a), ("b.parquet", &b)])` 可合併 schema 位元組及欄位順序相同的 PAR1 檔案摘要，略去檔案層級的自訂屬性。`summary_groups(file)` 讀取 `_metadata` 每組的相對路徑和列數。每個群組須來自同一個檔案。兩者都不會開啟路徑。[測試](conformance/test_summary.py) 和 PyArrow 雙向交換摘要。
 
+## FILE 參照
+
+在已解碼的實體表格使用 `table.file_references(&["attachments", "list", "element"])`，以完整 schema 路徑選取 FILE 群組。`FileEntry` 保留重複及父層定義層級，可區分空清單、缺少的群組與零長度資料。字串為空時視為未設定。若非空引用違反來源或範圍規則，整次選取會回傳錯誤。
+
+`reference.resolve(None)` 會使用 inline 資料。外部物件則由呼叫端提供 `Some((uri, bytes))`，包含原始 URI 和整份物件內容。兩者都有時優先使用 inline，否則會核對 URI 及位元組範圍。函式庫不會連線、解析 MIME 或驗證 checksum。[測試與範例](conformance/test_file_reference.py)
+
 ## 保留 row group 的重寫
 
 以下 API 接受可信的未加密檔案，保留群組邊界、鍵值、排序資訊及支援的欄位統計。每組每欄寫一個資料頁，重建位置，略去舊 Bloom filter 和未知的 footer 欄位。來源統計可能缺漏，重寫時不會全面重新驗證。
@@ -71,6 +77,12 @@ fn main() {
 整數資料也能用 `decode_batches` 和 `encode_segments` 在 row group 邊界分段。讀取每欄、寫入每段原始資料以 4 MiB 為目標，所有結果仍完整保留在記憶體中。串接輸出後與原本的 `encode` 逐位元組相同。
 
 需要重用記憶體時可用 `encode_into(&cols, group_rows, page_rows, &mut bytes)` 和 `decode_into(&bytes, &mut cols)`。結果寫入原來的 `Vec`，讀取時依欄位位置重用配置。若操作失敗，輸出可能不完整，請丟棄其內容。
+
+## 大型連續 buffer
+
+`encode` 與 `decode` 預設一次預留容量。使用 `encode_with_reservation(&cols, group_rows, page_rows, Reservation::Grow)` 或 `decode_with_reservation(&bytes, Reservation::Grow)` 可選擇分階段配置。新 buffer 的容量需求達 16 MiB 時，先配置較小區塊再擴充。固定版本的 Rattle 在 Linux 上可能因此減少缺頁，但無法保證取得大頁面或穩定延遲。
+
+可重用 buffer 時建議優先重用。記憶體碎片較多時，初步試驗曾有一次 64 MiB 讀取耗時約 597 ms。[獨立診斷](reports/growth.md) 記錄另一輪的最慢樣本及整個程序的缺頁次數。[配置器比較](reports/allocators.md) 對兩種策略分開驗收。
 
 ## 完整測試
 
