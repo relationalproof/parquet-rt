@@ -22,10 +22,7 @@ pub struct Chunk {
     pub dictionary_bytes: usize,
 }
 
-pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, repeated: bool, width: usize,
-                chunk: &mut Chunk, decoded: &'a mut Vec<u8>) -> Outcome<Page<'a>> {
-    let begin = r.pos;
-    let codec = chunk.codec;
+fn prefix(r: &mut Reader, begin: usize) -> Outcome<(usize, usize, usize, Option<u32>)> {
     let kind = r.integer(0, 1, 5)?;
     if kind == 2 {
         if begin != 0 {
@@ -36,7 +33,6 @@ pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, repeate
     }
     let size = r.integer(1, 2, 5)?;
     let stored = r.integer(2, 3, 5)?;
-    let mut compressed = codec != 0;
     let field = 5 + kind;
     let (id, ty) = r.field(3)?;
     let mut expected_crc = None;
@@ -52,6 +48,16 @@ pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, repeate
     } else if id != field || ty != 12 {
         return Err("wrong page header");
     }
+    Ok((kind, size, stored, expected_crc))
+}
+
+pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, repeated: bool, width: usize,
+                chunk: &mut Chunk, decoded: &'a mut Vec<u8>) -> Outcome<Page<'a>> {
+    let begin = r.pos;
+    let codec = chunk.codec;
+    let (kind, size, stored, expected_crc) = prefix(r, begin)?;
+    let field = 5 + kind;
+    let mut compressed = codec != 0;
     // The Thrift IndexPageHeader has no defined fields. Skip its opaque
     // payload after the same budget, truncation and CRC checks as data.
     let n = if kind == 1 { 0 } else { r.integer(0, 1, 5)? };
@@ -262,4 +268,57 @@ pub fn footer(file: &[u8]) -> Outcome<(&[u8], Reader<'_>)> {
         return Err("unsupported file version");
     }
     Ok((data, meta))
+}
+
+pub struct PageHeader {
+    pub offset: usize,
+    pub kind: usize,
+    pub header_size: usize,
+    pub compressed_size: usize,
+    pub uncompressed_size: usize,
+    pub crc: Option<u32>,
+    pub dictionary_sorted: Option<bool>,
+    pub statistics: Option<crate::Statistics>,
+}
+
+impl crate::ColumnInfo {
+    /// Inspect in-file envelopes without decompressing or checking payload CRCs.
+    /// Statistics and dictionary ordering are claims made by the file writer.
+    pub fn page_headers(&self, file: &[u8]) -> Outcome<Vec<PageHeader>> {
+        let start = self.dictionary_offset.unwrap_or(self.data_offset);
+        if start > self.end || self.end > file.len() { return Err("invalid chunk range"); }
+        let mut r = Reader::new(&file[start..self.end]);
+        let mut pages = Vec::new();
+        while r.pos < r.data.len() {
+            let begin = r.pos;
+            let (kind, size, stored, crc) = prefix(&mut r, begin)?;
+            let mut sorted = None;
+            let mut stats = None;
+            let mut prev = 0;
+            loop {
+                let (id, ty) = r.field(prev)?;
+                if id == 0 { break; }
+                match (kind, id) {
+                    (2, 3) => {
+                        if ty != 1 && ty != 2 { return Err("invalid dictionary order"); }
+                        sorted = Some(ty == 1);
+                    }
+                    (0, 5) | (3, 8) => {
+                        if ty != 12 { return Err("invalid page statistics"); }
+                        stats = Some(crate::metadata::stats(&mut r)?);
+                    }
+                    _ => r.skip(ty, 0)?,
+                }
+                prev = id;
+            }
+            r.end(5 + kind, 0)?;
+            let header_size = r.pos - begin;
+            r.take(stored)?;
+            pages.push(PageHeader {
+                offset: start + begin, kind, header_size, compressed_size: stored,
+                uncompressed_size: size, crc, dictionary_sorted: sorted, statistics: stats,
+            });
+        }
+        Ok(pages)
+    }
 }

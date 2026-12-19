@@ -103,3 +103,41 @@ class Protocol(unittest.TestCase):
                 self.assertEqual(col.data_page_offset, 4 + size + header.compressed_page_size)
                 self.assertEqual(inspect(path), expected(table))
                 self.assertTrue(pq.read_table(path).equals(table))
+
+    def test_page_headers(self):
+        from conformance.test_page_index import word
+        with tempfile.TemporaryDirectory() as d:
+            src, out = Path(d) / "in", Path(d) / "out"
+            table = pa.table({"n": [-7, None, 0, 7] * 256, "s": ["z", "", None, "p"] * 256})
+            for version in ("1.0", "2.0"):
+                pq.write_table(table, src, write_page_checksum=True, data_page_version=version,
+                               row_group_size=610, write_batch_size=32, data_page_size=24)
+                data = src.read_bytes()
+                expected_bytes = bytearray()
+                for group in footer(data).row_groups:
+                    for chunk in group.columns:
+                        col = chunk.meta_data
+                        pos = col.dictionary_page_offset
+                        end = pos + col.total_compressed_size
+                        records = []
+                        while pos < end:
+                            h, length = parse(spec.PageHeader, data[pos:])
+                            record = bytearray(struct.pack("<6Q", pos, h.type, length, h.compressed_page_size,
+                                                           h.uncompressed_page_size, h.crc & 0xffffffff))
+                            dictionary = h.dictionary_page_header
+                            sorted_flag = dictionary.is_sorted if dictionary else None
+                            record.append(2 if sorted_flag is None else int(sorted_flag))
+                            record.append(dictionary is None)
+                            if not dictionary:
+                                page = h.data_page_header or h.data_page_header_v2
+                                stats = page.statistics
+                                record.extend(word(stats.null_count))
+                                for bound in (stats.min_value, stats.max_value):
+                                    record.extend(word(len(bound)) + bound)
+                            records.append(record)
+                            pos += length + h.compressed_page_size
+                        self.assertEqual(pos, end)
+                        self.assertGreater(len(records), 2)
+                        expected_bytes.extend(word(len(records)) + b"".join(records))
+                run(PQR, "headers", src, out)
+                self.assertEqual(out.read_bytes(), expected_bytes)

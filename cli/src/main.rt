@@ -122,6 +122,30 @@ fn pairs(out: &mut Vec<u8>, entries: Option<Vec<parquet::KeyValue>>) {
     } else { put(out, usize::MAX); }
 }
 
+fn headers(file: &[u8]) -> Outcome<Vec<u8>> {
+    let mut out = Vec::new();
+    for group in parquet::metadata(file)?.groups {
+        for col in group.columns {
+            let pages = col.page_headers(file)?;
+            put(&mut out, pages.len());
+            for page in pages {
+                for n in [page.offset, page.kind, page.header_size, page.compressed_size,
+                          page.uncompressed_size, page.crc.map(|v| v as usize).unwrap_or(usize::MAX)] {
+                    put(&mut out, n);
+                }
+                out.push(page.dictionary_sorted.map(|v| v as u8).unwrap_or(2));
+                if let Some(s) = page.statistics {
+                    out.push(1);
+                    put(&mut out, s.nulls.unwrap_or(usize::MAX));
+                    binary_field(&mut out, s.min);
+                    binary_field(&mut out, s.max);
+                } else { out.push(0); }
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn details(file: &[u8]) -> Outcome<Vec<u8>> {
     let m = parquet::metadata(file)?;
     let mut out = Vec::new();
@@ -373,10 +397,12 @@ fn run() -> Outcome<()> {
         "lz4" => Some(parquet::Compression::Lz4Raw),
         _ => None,
     };
-    if (args.len() == 4 && (matches!(command, "details" | "page-index" | "metadata" | "inspect" | "rewrite" | "with-bloom")
+    if (args.len() == 4 && (matches!(command, "headers" | "details" | "page-index" | "metadata" | "inspect" | "rewrite" | "with-bloom")
         || command.starts_with("physical"))) || (codec.is_some() && matches!(args.len(), 4 | 6)) {
         let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
-        let bytes = if command == "details" {
+        let bytes = if command == "headers" {
+            headers(&data)?
+        } else if command == "details" {
             details(&data)?
         } else if command == "page-index" {
             page_indexes(&data)?
