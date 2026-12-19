@@ -70,7 +70,7 @@ fn width(n: usize) -> usize {
 
 // For objects the keys are dictionary IDs in lexical name order.
 // Arrays have no key table. All offsets are relative to the data area.
-fn container(keys: Option<&[usize]>, parts: Vec<Vec<u8>>) -> Outcome<Vec<u8>> {
+pub(crate) fn container(keys: Option<&[usize]>, parts: Vec<Vec<u8>>) -> Outcome<Vec<u8>> {
     let n = parts.len();
     let bytes: usize = parts.iter().map(|v| v.len()).sum();
     if n > 0xffffffff || bytes > 0xffffffff { return Err("Variant container too large"); }

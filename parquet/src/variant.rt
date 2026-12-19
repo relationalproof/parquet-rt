@@ -33,7 +33,7 @@ fn dictionary<'a>(r: &mut Reader<'a>) -> Outcome<Vec<&'a str>> {
     Ok(dict)
 }
 
-fn value(bytes: &[u8], dict: &[&str], depth: usize) -> Outcome<()> {
+pub(crate) fn value(bytes: &[u8], dict: &[&str], depth: usize) -> Outcome<()> {
     if depth >= 128 { return Err("Variant nesting limit"); }
     let mut r = Reader::new(bytes);
     let header = number(&mut r, 1)?;
@@ -105,6 +105,13 @@ fn children<'a>(r: &mut Reader<'a>, dict: &[&str], tag: usize, object: bool)
         }
     }
     Ok(result)
+}
+
+// Called after validating the entire record, including its descendants.
+pub(crate) fn members<'a>(bytes: &'a [u8], dict: &[&str]) -> Outcome<Vec<(usize, &'a [u8])>> {
+    let mut r = Reader::new(bytes);
+    let header = number(&mut r, 1)?;
+    children(&mut r, dict, header >> 2, header & 3 == 2)
 }
 
 pub(crate) fn object_fields<'a>(bytes: &'a [u8], dict: &[&str]) -> Outcome<Vec<(usize, &'a [u8])>> {

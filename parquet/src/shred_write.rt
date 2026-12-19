@@ -91,6 +91,7 @@ pub fn encode_variants(name: &str, records: &[Option<VariantRecord<'_>>]) -> Out
 
 #[derive(Clone, Copy)]
 struct Slot<'a> {
+    dict: &'a [&'a str],
     value: Option<&'a [u8]>,
     def: u8,
     rep: u8,
@@ -102,6 +103,8 @@ struct Slot<'a> {
 enum Kind {
     Raw,
     Scalar(u8, u8),
+    Array,
+    Object,
 }
 
 fn precision(tag: u8) -> usize {
@@ -113,7 +116,8 @@ fn kind(value: Option<&[u8]>) -> Kind {
     match v[0] & 3 {
         1 => return Kind::Scalar(16, 0),
         0 => {}
-        _ => return Kind::Raw,
+        2 => return Kind::Object,
+        _ => return Kind::Array,
     }
     let tag = v[0] >> 2;
     match tag {
@@ -133,8 +137,20 @@ fn kind(value: Option<&[u8]>) -> Kind {
     }
 }
 
-fn infer(slots: &[Slot]) -> Kind {
-    slots.iter().map(|s| kind(s.value)).find(|&k| k != Kind::Raw).unwrap_or(Kind::Raw)
+fn infer(slots: &[Slot], depth: usize) -> Kind {
+    for s in slots {
+        match kind(s.value) {
+            Kind::Raw => {}
+            Kind::Object => {
+                let v = s.value.unwrap();
+                let n = if v[0] & 64 == 0 { 1 } else { 4 };
+                if depth + 3 <= 32 && v[1..1+n].iter().any(|&b| b != 0) { return Kind::Object; }
+            }
+            Kind::Array if depth + 4 > 32 => {}
+            k => return k,
+        }
+    }
+    Kind::Raw
 }
 
 fn scalar_schema(out: &mut Vec<u8>, tag: u8, scale: u8) {
@@ -195,9 +211,10 @@ fn scalar_bytes(out: &mut Vec<u8>, tag: u8, v: &[u8]) {
 }
 
 impl Writer {
-    fn pair(&mut self, slots: &[Slot], selected: Kind, root: bool) -> Outcome<()> {
-        let optional = !root || selected != Kind::Raw;
+    fn pair(&mut self, slots: &[Slot], selected: Kind, depth: usize, rep: u8) -> Outcome<()> {
+        let optional = depth != 1 || selected != Kind::Raw;
         let raw = self.binary_column("value", optional);
+        if selected == Kind::Object { return self.object(slots, raw, depth, rep); }
         let mut typed = Data::default();
         for slot in slots {
             let matched = selected != Kind::Raw && kind(slot.value) == selected;
@@ -211,10 +228,85 @@ impl Writer {
                 }
             }
         }
+        if selected == Kind::Array { return self.array(slots, depth, rep); }
         if let Kind::Scalar(tag, scale) = selected {
             self.count += 1;
             scalar_schema(&mut self.schema, tag, scale);
             self.columns.push(typed);
+        }
+        Ok(())
+    }
+
+    fn nested(&mut self, name: &str, slots: &[Slot], depth: usize, rep: u8) -> Outcome<()> {
+        let selected = infer(slots, depth);
+        self.group(name, 0, 1 + (selected != Kind::Raw) as usize, &[]);
+        self.pair(slots, selected, depth, rep)
+    }
+
+    fn array(&mut self, slots: &[Slot], depth: usize, rep: u8) -> Outcome<()> {
+        // LIST annotation, repeated list, required element group.
+        self.group("typed_value", 1, 1, &[0x15, 6, 0x4c, 0x3c, 0, 0]);
+        self.group("list", 2, 1, &[]);
+        let mut items = Vec::new();
+        for &slot in slots {
+            if kind(slot.value) != Kind::Array {
+                items.push(Slot { value: None, ..slot });
+                continue;
+            }
+            let children = crate::variant::members(slot.value.unwrap(), slot.dict)?;
+            if children.is_empty() {
+                items.push(Slot { value: None, def: slot.def+1, ..slot });
+            }
+            for (i, child) in children {
+                items.push(Slot { value: Some(child), def: slot.def+2,
+                    rep: if i == 0 { slot.rep } else { rep+1 }, ..slot });
+            }
+        }
+        self.nested("element", &items, depth+3, rep+1)
+    }
+
+    fn object(&mut self, slots: &[Slot], raw: usize, depth: usize, rep: u8) -> Outcome<()> {
+        // Limit schema growth. Keys outside the first nonempty sample stay
+        // in an object encoded with each row's original dictionary IDs.
+        let mut keys = Vec::new();
+        let mut rows = Vec::new();
+        for slot in slots {
+            let fields = if kind(slot.value) == Kind::Object {
+                crate::variant::members(slot.value.unwrap(), slot.dict)?
+            } else { Vec::new() };
+            if keys.is_empty() {
+                for &(id, _) in fields.iter().take(16) { keys.push(slot.dict[id]); }
+            }
+            rows.push(fields);
+        }
+        if keys.is_empty() { return Err("cannot infer empty Variant object"); }
+        for (slot, fields) in slots.iter().zip(&rows) {
+            let residual;
+            let value = if kind(slot.value) == Kind::Object {
+                let mut ids = Vec::new();
+                let mut parts = Vec::new();
+                for &(id, data) in fields {
+                    if keys.binary_search(&slot.dict[id]).is_err() {
+                        ids.push(id);
+                        parts.push(data.to_vec());
+                    }
+                }
+                if ids.is_empty() { None } else {
+                    residual = crate::shred::container(Some(&ids), parts)?;
+                    Some(residual.as_slice())
+                }
+            } else { slot.value };
+            self.columns[raw].push(slot.def + value.is_some() as u8, slot.rep, value)?;
+        }
+        self.group("typed_value", 1, keys.len(), &[]);
+        for key in keys {
+            let mut values = Vec::with_capacity(slots.len());
+            for (&slot, fields) in slots.iter().zip(&rows) {
+                let present = kind(slot.value) == Kind::Object;
+                let value = fields.binary_search_by(|f| slot.dict[f.0].cmp(key)).ok().map(|i| fields[i].1);
+                values.push(Slot { value, def: slot.def + present as u8, ..slot });
+            }
+            self.nested(key, &values, depth+2, rep)?;
         }
         Ok(())
     }
@@ -223,13 +315,20 @@ impl Writer {
 /// Infer a typed column from the first representable non-null value.
 /// Incompatible values retain their original Variant bytes.
 pub fn encode_shredded_variants(name: &str, records: &[Option<VariantRecord<'_>>]) -> Outcome<Vec<u8>> {
-    let mut slots = Vec::new();
+    let mut dicts = Vec::new();
     for row in records {
-        if let Some(r) = row { crate::validate_variant_parts(r.metadata, &r.value)?; }
-        slots.push(Slot { value: row.as_ref().map(|r| r.value.as_slice()), def: row.is_some() as u8, rep: 0 });
+        if let Some(r) = row {
+            let dict = crate::variant::names(r.metadata)?;
+            crate::variant::value(&r.value, &dict, 0)?;
+            dicts.push(dict);
+        } else { dicts.push(Vec::new()); }
     }
-    let selected = infer(&slots);
+    let mut slots = Vec::new();
+    for (row, dict) in records.iter().zip(&dicts) {
+        slots.push(Slot { dict, value: row.as_ref().map(|r| r.value.as_slice()), def: row.is_some() as u8, rep: 0 });
+    }
+    let selected = infer(&slots, 1);
     let mut w = Writer::start(name, records, selected != Kind::Raw)?;
-    w.pair(&slots, selected, true)?;
+    w.pair(&slots, selected, 1, 0)?;
     w.finish(records.len())
 }
