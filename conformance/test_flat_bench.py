@@ -1,0 +1,42 @@
+"""Guard the compact-column benchmark against missing or mislabeled timings."""
+import csv
+import tempfile
+import unittest
+from pathlib import Path
+
+import bench
+from perf import flat
+
+
+class FlatBench(unittest.TestCase):
+    def test_flat_acceptance(self):
+        rows = [flat.HEADER]
+        for name, (opt, enc, codec) in flat.CASES.items():
+            for profile in flat.PROFILES:
+                for engine in flat.ENGINES:
+                    for op in ("read", "write"):
+                        # Include one tie. Warmups must not change the verdict.
+                        tie = name == "nullable" and profile == "reuse" and op == "write"
+                        for i in range(bench.ROUNDS):
+                            ns = 10 if engine == "rattle" or tie else 20
+                            rows.append([name, int(opt), enc, codec, flat.ROWS, flat.GROUP, flat.PAGE,
+                                         0, profile, engine, flat.command(profile, op), 100, i,
+                                         *([500] * bench.WARMUP), *([ns] * bench.SAMPLES)])
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "raw.csv"
+
+            def check(data):
+                with path.open("w", newline="") as dst:
+                    csv.writer(dst).writerows(data)
+                return flat.report(path, "test")
+
+            self.assertEqual(check(rows)[1], 1)
+            for invalid in (rows[:-1], rows + [rows[-1]]):
+                with self.assertRaises(ValueError):
+                    check(invalid)
+            for field, value in [("cpu", 1), ("file_bytes", 101), ("command", "flat-reuse-read"),
+                                 ("sample_0_ns", 0), ("codec", "snappy"), ("page_rows", 10)]:
+                changed = rows[1].copy()
+                changed[flat.HEADER.index(field)] = value
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    check([rows[0], changed, *rows[2:]])

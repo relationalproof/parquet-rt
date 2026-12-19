@@ -81,3 +81,39 @@ and `grow-write`. This includes both stock and retained heap runs. The
 reuse commands remain unchanged. The reader rejects samples from a different
 reservation policy. Use `--growth` when checking the archived CSV as well.
 The two policies have independent strict results.
+
+## Compact INT64
+
+Build the same two binaries as for the dense matrix. From the repository root
+with the conformance dependencies installed, run
+
+```sh
+python3 -m perf.flat --measure --cpu 6 --strict .cache/flat.csv "$(git rev-parse HEAD)"
+```
+
+Omit `--measure` and supply the archived CSV and its driver revision to replay
+the report. The strict check fails on any pooled tie or loss. The report also
+counts cells that won in every individual round. Tests check the archive and
+report without depending on runner speed.
+
+Both sides accept compact non-null values and, for nullable inputs, a separate
+i16 definition buffer. The default, reuse, both-tuned and glibc-only profiles
+are identical to the dense matrix. With reuse, both readers keep the values and
+levels buffers, and both writers keep their output vector. The benchmark includes
+metadata parsing, page processing and result construction. It excludes transport
+conversion, schema and writer property setup, file I/O and process startup.
+
+| Case | Input | Encoding | Codec |
+|---|---|---|---|
+| nullable | Random signed INT64, 20% null probability | PLAIN | None |
+| dictionary | Uniform integers from −32 through 31 | Dictionary | None |
+| periodic-snappy | Row number modulo 256 | PLAIN | Snappy |
+| random-snappy | Random signed INT64 | PLAIN | Snappy |
+| nullable-dict-snappy | Uniform integers from −32 through 31, 20% null probability | Dictionary | Snappy |
+
+Each case restarts the PRNG with seed 14. The harness inspects actual V1 page
+boundaries, sizes, encodings, dictionary use and codec through the Apache IDL.
+Both native readers and PyArrow check both writers before measurement. The last
+output of each timed process must equal the reference bytes for that engine.
+All readers time the same arrow-rs file. Compression ratios can differ across
+writers, so the [report](../reports/flat.md) includes output sizes.

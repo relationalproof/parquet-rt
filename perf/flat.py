@@ -1,0 +1,178 @@
+"""Measure compact INT64 columns against the arrow-rs typed reader and writer."""
+import argparse
+import csv
+import os
+from pathlib import Path
+import random
+import statistics
+import sys
+import tempfile
+
+import pyarrow.parquet as pq
+
+import bench
+from conformance.test_flat import layout, transport
+from perf.compare import PROFILES, SETTINGS
+
+ROWS, GROUP, PAGE = 262144, 65536, 8192
+CASES = {
+    "nullable": (True, "plain", "none"),
+    "dictionary": (False, "dict", "none"),
+    "periodic-snappy": (False, "plain", "snappy"),
+    "random-snappy": (False, "plain", "snappy"),
+    "nullable-dict-snappy": (True, "dict", "snappy"),
+}
+ENGINES = ("rattle", "typed")
+REPS = bench.WARMUP + bench.SAMPLES
+HEADER = ["case", "optional", "encoding", "codec", "rows", "group_rows", "page_rows",
+          "cpu", "profile", "engine", "command", "file_bytes", "round",
+          *(f"warmup_{i}_ns" for i in range(bench.WARMUP)),
+          *(f"sample_{i}_ns" for i in range(bench.SAMPLES))]
+
+
+def fixture(name):
+    optional, enc, _ = CASES[name]
+    rng = random.Random(14)
+    values = []
+    for i in range(ROWS):
+        if optional and rng.random() < .2:
+            values.append(None)
+        elif enc == "dict":
+            values.append(rng.randrange(64) - 32)
+        elif name == "periodic-snappy":
+            values.append(i % 256)
+        else:
+            values.append(rng.randrange(-2**63, 2**63))
+    return values
+
+
+def command(profile, op):
+    return ("flat-reuse-" if profile == "reuse" else "flat-") + op
+
+
+def measure(cpu, path):
+    os.sched_setaffinity(0, {cpu})
+    retained = bench.ROOT / ".cache/pqrt-retained"
+    if not retained.is_file():
+        raise SystemExit("run ./perf/build-retained.sh first")
+    with tempfile.TemporaryDirectory() as tmp, path.open("w", newline="") as f:
+        raw, result = Path(tmp) / "input", Path(tmp) / "result"
+        files = {e: Path(tmp) / e for e in ENGINES}
+        writer = csv.writer(f, lineterminator="\n")
+        writer.writerow(HEADER)
+        for name, (optional, enc, codec) in CASES.items():
+            print(name, file=sys.stderr, flush=True)
+            values = fixture(name)
+            raw.write_bytes(transport(values, optional))
+            args = (GROUP, PAGE, enc, codec)
+            for k in SETTINGS:
+                os.environ.pop(k, None)
+            bench.ENGINES["rattle"] = (bench.RT, "")
+            for engine, dst in files.items():
+                bench.invoke(engine, "flat-write", raw, dst, 1, *args)
+                layout(dst.read_bytes(), ROWS, optional, *args)
+                if pq.ParquetFile(dst).read().column(0).to_pylist() != values:
+                    raise ValueError("PyArrow mismatch")
+                for reader in ENGINES:
+                    bench.invoke(reader, "flat-read", dst, result, 1)
+                    bench.same(raw, result)
+            for profile in PROFILES:
+                for k, v in SETTINGS.items():
+                    if profile in ("both-tuned", "glibc-only"):
+                        os.environ[k] = v
+                    else:
+                        os.environ.pop(k, None)
+                bench.ENGINES["rattle"] = (retained if profile == "both-tuned" else bench.RT, "")
+                for op in ("read", "write"):
+                    cmd = command(profile, op)
+                    for run in range(bench.ROUNDS):
+                        order = ENGINES if run % 2 == 0 else ENGINES[::-1]
+                        for engine in order:
+                            file = files["typed" if op == "read" else engine]
+                            if op == "read":
+                                times = bench.invoke(engine, cmd, file, result, REPS)
+                                bench.same(raw, result)
+                            else:
+                                times = bench.invoke(engine, cmd, raw, result, REPS, *args)
+                                bench.same(file, result)
+                            writer.writerow([name, int(optional), enc, codec, ROWS, GROUP, PAGE,
+                                             cpu, profile, engine, cmd, file.stat().st_size, run, *times])
+                f.flush()
+
+
+def load(path):
+    samples, sizes, cpus = {}, {}, set()
+    with path.open() as f:
+        records = csv.reader(f)
+        if next(records, None) != HEADER:
+            raise ValueError("wrong flat sample header")
+        for name, opt, enc, codec, rows, group, page, cpu, profile, engine, cmd, size, run, *ns in records:
+            key = name, profile, engine, cmd, int(run)
+            cpus.add(int(cpu))
+            timings = list(map(int, ns))
+            if (key in samples or name not in CASES or (int(opt), enc, codec) != CASES[name]
+                    or (int(rows), int(group), int(page)) != (ROWS, GROUP, PAGE)
+                    or len(timings) != REPS or min(timings) <= 0):
+                raise ValueError(f"invalid sample {key}")
+            file = name, "typed" if cmd.endswith("read") else engine
+            if int(size) <= 0 or sizes.setdefault(file, int(size)) != int(size):
+                raise ValueError(f"inconsistent file size {key}")
+            samples[key] = timings[bench.WARMUP:]
+    expected = {(name, p, e, command(p, op), i) for name in CASES for p in PROFILES
+                for e in ENGINES for op in ("read", "write") for i in range(bench.ROUNDS)}
+    if samples.keys() != expected or len(cpus) != 1 or min(cpus) < 0:
+        raise ValueError("expected a complete flat matrix on one CPU")
+    return samples, sizes, cpus.pop()
+
+
+def report(path, revision):
+    samples, sizes, cpu = load(path)
+    lines = [
+        "# Compact INT64 versus typed arrow-rs", "",
+        f"[Driver](https://github.com/relationalproof/parquet-rt/tree/{revision}) · "
+        "[Raw nanoseconds](../results/flat.csv) · [Reproduction](../perf/README.md)", "",
+        f"One V1 leaf, {ROWS:,} rows, {GROUP:,} rows per group and {PAGE:,} per page on CPU {cpu}.",
+        "Both readers use the same arrow-rs file. Values are compact and optional columns",
+        "carry one i16 definition level per row. Both writers omit statistics, indexes and CRCs.",
+        "Each ratio is the arrow-rs median time divided by the parquet-rt median.",
+        f"Each engine ran {bench.ROUNDS} processes per cell with {bench.WARMUP} warmups and "
+        f"{bench.SAMPLES} timed calls each. Ratios above 1 favor parquet-rt.", "",
+        "| Case | Operation | Default | Reuse | Both tuned | glibc only |",
+        "|---|---|---:|---:|---:|---:|",
+    ]
+    wins = [0] * len(PROFILES)
+    stable = 0
+    for name in CASES:
+        for op in ("read", "write"):
+            cells = []
+            for j, profile in enumerate(PROFILES):
+                times = [[samples[name, profile, e, command(profile, op), i]
+                          for i in range(bench.ROUNDS)] for e in ENGINES]
+                rt, rs = [statistics.median(t for run in runs for t in run) for runs in times]
+                wins[j] += rs > rt
+                stable += all(statistics.median(b) > statistics.median(a) for a, b in zip(*times))
+                cells.append(f"{rs/rt:.3f}×")
+            lines.append(f"| {name} | {op} | " + " | ".join(cells) + " |")
+    total = 2 * len(CASES) * len(PROFILES)
+    lines.extend(["", f"parquet-rt led in **{sum(wins)}/{total}** pooled cells and in all "
+                  f"rounds for **{stable}/{total}** cells. The strict check requires every pooled cell.",
+                  "", "## Output bytes", "",
+                  "| Case | parquet-rt | arrow-rs |", "|---|---:|---:|"])
+    for name in CASES:
+        lines.append(f"| {name} | {sizes[name, 'rattle']:,} | {sizes[name, 'typed']:,} |")
+    return "\n".join(lines) + "\n", total - sum(wins)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("path", type=Path)
+    parser.add_argument("revision")
+    parser.add_argument("--measure", action="store_true")
+    parser.add_argument("--cpu", type=int, default=6)
+    parser.add_argument("--strict", action="store_true")
+    args = parser.parse_args()
+    if args.measure:
+        measure(args.cpu, args.path)
+    text, losses = report(args.path, args.revision)
+    print(text, end="")
+    sys.exit(int(args.strict and losses > 0))
