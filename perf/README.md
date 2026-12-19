@@ -156,19 +156,27 @@ must be compressed. Every timed process also returns its last output for
 byte comparison. Drop `--measure` and pass the archived CSV and driver
 revision to replay the strict check.
 
-In the [first run](https://github.com/relationalproof/parquet-rt/blob/16980f9880956b8d877f78cdbe8019a9ed1a29b5/reports/binary.md)
-all 128 comparisons favored parquet-rt in all three rounds. The repeat on
-the same build led in 127. Random fixed-width split writes with Snappy
-and both allocators tuned fell from 1.031× to 0.984×. The table below
-shows the first run. Each table entry below is the median of 16 pooled throughput
-ratios against the typed API.
+On the shared host, parquet-rt led in all 128 pooled comparisons in
+the [first measurement](../reports/binary.md) and [repeat](../reports/binary-repeat.md). The
+table gives the median of 16 pooled throughput ratios per operation.
+The only individual loss came in the second round of the repeat, at
+0.959× for random fixed binary split writes without compression in
+the glibc-only profile.
 
-| Policy | Read | Write |
-|---|---:|---:|
-| Default | 4.859× | 3.613× |
-| Reuse | 6.017× | 4.155× |
-| Both tuned | 4.194× | 3.374× |
-| glibc only | 3.979× | 3.572× |
+| Policy | Read | Read repeat | Write | Write repeat |
+|---|---:|---:|---:|---:|
+| Default | 4.730× | 4.395× | 3.670× | 3.860× |
+| Reuse | 7.518× | 5.802× | 3.956× | 4.028× |
+| Both tuned | 5.468× | 4.313× | 3.655× | 3.995× |
+| glibc only | 5.019× | 4.195× | 3.439× | 3.896× |
+
+Before sampling fixed binary payloads, random split writes with Snappy
+and both allocators tuned measured
+[1.031×](https://github.com/relationalproof/parquet-rt/blob/16980f9880956b8d877f78cdbe8019a9ed1a29b5/reports/binary.md)
+and [0.984×](https://github.com/relationalproof/parquet-rt/blob/3d1ee8103bdbe1fb78733ded89b83da222d3d9a8/reports/binary.md).
+The writer now probes three 8 KiB regions on payloads of at least 64 KiB.
+The same case measured 2.041× and 2.698×. File lengths and compressed
+page counts matched the earlier runs for each engine.
 
 Both writers compressed all 32 periodic Snappy pages and all 16 random
 variable-length Snappy pages. On random fixed binary values, parquet-rt
