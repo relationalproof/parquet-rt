@@ -2,6 +2,7 @@
 #![targets("x86_64-linux")]
 #![dialect(Rust)]
 
+mod bounds;
 mod compact;
 mod plain;
 mod read;

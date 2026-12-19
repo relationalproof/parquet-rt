@@ -134,7 +134,7 @@ pub fn decode_into(file: &[u8], cols: &mut Vec<Column>) -> Outcome<()> {
     let start = len - 8 - size;
     let data = &file[..start];
     let mut meta = Reader::new(&file[start..len-8]);
-    if meta.integer(0, 1, 5)? != 1 {
+    if !crate::bounds::known_version(meta.integer(0, 1, 5)?) {
         return Err("unsupported file version");
     }
     schema(&mut meta, cols)?;

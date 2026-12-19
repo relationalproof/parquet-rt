@@ -67,3 +67,18 @@ fn reuse_across_schemas() {
     assert_eq!(table[0].name, "z");
     assert_eq!(table[0].values, vec![12]);
 }
+
+#[test]
+fn metadata_version_is_independent_of_page_version() {
+    let mut bytes = encode(&[col("id", &[-3, 0, 1])], 2, 1).unwrap();
+    let len = bytes.len();
+    let size = u32::from_le_bytes(bytes[len - 8..len - 4].try_into().unwrap()) as usize;
+    let start = len - 8 - size;
+    assert_eq!(&bytes[start..start + 2], &[0x15, 2]); // i32, zigzag(1)
+    bytes[start + 1] = 4; // zigzag(2)
+    assert_eq!(decode(&bytes).unwrap()[0].values, vec![-3, 0, 1]);
+    for reserved in [0, 6, 8] {
+        bytes[start + 1] = reserved;
+        assert!(decode(&bytes).is_err());
+    }
+}

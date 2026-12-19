@@ -1,0 +1,10 @@
+//! Checks shared by the wire-format reader.
+#![dialect(Rattle)]
+
+/// FileMetaData.version does not select the data page layout.
+#[total]
+pub fn known_version(v: usize) -> bool
+    ensures { result ≡ true ↔ ((v ≡ 1) ⊎ (v ≡ 2)) }
+{
+    v == 1 || v == 2
+}
