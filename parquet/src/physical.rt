@@ -365,15 +365,23 @@ fn chunk(meta: &mut Reader, data: &[u8], leaf: &mut Leaf, next: &mut usize, left
     let mut rows = 0;
     let mut dict = Dictionary { bytes: Vec::new(), offsets: Vec::new() };
     let mut count = 0;
+    let mut scratch = Vec::new();
     while pages.pos < pages.data.len() {
-        let mut scratch = Vec::new();
+        let unpacked = state.budget;
         let p = wire::page(&mut pages, n - count, leaf.max_def != 0, leaf.max_rep != 0, leaf.width, &mut state, &mut scratch)?;
         if p.kind == 1 { continue; }
         if p.kind == 2 {
             let len = p.n;
-            let payload = if state.codec == 0 { p.payload.to_vec() } else { scratch };
+            let payload = if state.codec == 0 { p.payload.to_vec() } else { std::mem::take(&mut scratch) };
             dict.load(payload, len, leaf)?;
             continue;
+        }
+        // Delta lengths become four-byte PLAIN prefixes. Reserve for the
+        // chunk once, bounding speculative allocation from file metadata.
+        if count == 0 && leaf.typ == 6 && matches!(p.encoding, 0 | 6) {
+            let extra = if p.encoding == 6 { n * 4 } else { 0 };
+            let cap = state.max_page_bytes.min(4 * 1024 * 1024);
+            leaf.values.reserve(unpacked.saturating_add(extra).min(cap));
         }
         let mut r = Reader::new(p.payload);
         let begin = leaf.repetitions.len();
