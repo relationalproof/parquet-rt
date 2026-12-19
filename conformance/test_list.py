@@ -328,12 +328,16 @@ class Lists(unittest.TestCase):
                 pos += n + len(body)
                 raw += n + h.uncompressed_page_size
             self.assertEqual((pos-4, raw, raw), (col.total_compressed_size, col.total_uncompressed_size, rg.total_byte_size))
-            bad = bytearray(data)
-            bad[pos-1] ^= 1
-            self.dst.write_bytes(bad)
-            err = subprocess.run([PQR, "list-read", self.dst, self.out, "1"], capture_output=True, timeout=5)
-            self.assertEqual(err.returncode, 1)
-            self.assertIn(b"checksum mismatch", err.stderr)
+            corrupt = [pos-1]
+            if code == 8:
+                corrupt.append(col.data_page_offset-1)
+            for offset in corrupt:
+                bad = bytearray(data)
+                bad[offset] ^= 1
+                self.dst.write_bytes(bad)
+                err = subprocess.run([PQR, "list-read", self.dst, self.out, "1"], capture_output=True, timeout=5)
+                self.assertEqual(err.returncode, 1)
+                self.assertIn(b"checksum mismatch", err.stderr)
 
     def test_list_compression(self):
         rows = [[i % 17, None]*100 for i in range(12)] + [[], None, [7, 5]]
