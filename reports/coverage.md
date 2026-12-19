@@ -1,7 +1,7 @@
 # Feature evidence
 
 Reference [parquet-format 2.14.0](https://github.com/apache/parquet-format/blob/04d56f291ff963e98bc37ab8100e2fc133ff583c/src/main/thrift/parquet.thrift).
-84 read and 84 write entries have passing examples
+85 read and 84 write entries have passing examples
 among 87 tracked items. Each link covers the **tested subset** only.
 A dash means no positive claim. Counts include legacy features and do not
 measure a percentage of the full standard. See [scope](../README.md).
@@ -14,7 +14,8 @@ values for the nested legacy fixture. Annotation links
 cover schema parsing, physical-type checks and preservation during rewrite.
 They do not establish logical value conversion, validation of individual
 values, all container layouts, or all combinations.
-Physical rewrites preserve known column order tags and single-group sorting
+INDEX_PAGE evidence covers validated skipping of the opaque page envelope.
+It does not establish page index lookup. Physical rewrites preserve known column order tags and single-group sorting
 keys. They drop sorting keys when merging groups. Reader checks for page indexes cover
 locations and bounds. The V2 integer writer test verifies page bounds, counts and
 offsets with arrow-rs. Split-block Bloom filters are checked against Apache bytes
@@ -92,7 +93,7 @@ and arrow-rs membership queries. Neither direction tests pruning or ordering com
 | `CompressionCodec.ZSTD` | [test_zstd](../conformance/test_encodings.py) | [test_write_compressed](../conformance/test_writer.py) |
 | `CompressionCodec.LZ4_RAW` | [test_block_codecs](../conformance/test_encodings.py) | [test_write_compressed](../conformance/test_writer.py) |
 | `PageType.DATA_PAGE` | [test_empty_pages](../conformance/test_pages.py) | [test_five_engines](../conformance/test_matrix.py) |
-| `PageType.INDEX_PAGE` | — | — |
+| `PageType.INDEX_PAGE` | [test_skip_index_page](../conformance/test_wire.py) | — |
 | `PageType.DICTIONARY_PAGE` | [test_dictionary](../conformance/test_encodings.py) | [test_write_encodings](../conformance/test_physical.py) |
 | `PageType.DATA_PAGE_V2` | [test_empty_pages](../conformance/test_pages.py) | [test_write_table](../conformance/test_writer.py) |
 | `ColumnOrder.TYPE_ORDER` | [test_footer_details](../conformance/test_metadata.py) | [test_write_indexes](../conformance/test_writer.py) |

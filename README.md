@@ -18,7 +18,7 @@ An experimental, in-memory Apache Parquet library written in [Rattle](https://gi
 | Nullable integer API | Flat INT32 and INT64 | INT32 and INT64, V2 with page CRCs, statistics and page indexes |
 | Physical API | All eight physical types, including nested columns | Re-encode a decoded table as V1 |
 | File metadata version | 1 and 2 | 1 |
-| Data pages | V1 and V2, empty pages, optional CRC32 | V1 and V2 |
+| Data pages | V1 and V2, empty pages, optional CRC32, skip opaque INDEX_PAGE | V1 and V2 |
 | Encoding | PLAIN, hybrid and legacy BIT_PACKED levels, dictionary, delta integers and byte arrays, byte stream split, ALP | PLAIN, hybrid and legacy BIT_PACKED levels, dictionary, delta integers and byte arrays, byte stream split, ALP |
 | Compression | Uncompressed, Snappy, LZ4_RAW, legacy LZ4, raw LZO1X, Brotli, GZIP and dictionary-free ZSTD | Uncompressed, Snappy, raw LZO1X, Brotli, GZIP, ZSTD, LZ4_RAW and legacy Hadoop LZ4 on V2 integers |
 

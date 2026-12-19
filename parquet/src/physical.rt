@@ -306,6 +306,7 @@ fn chunk(meta: &mut Reader, data: &[u8], leaf: &mut Leaf, next: &mut usize, left
     while pages.pos < pages.data.len() {
         let mut scratch = Vec::new();
         let p = wire::page(&mut pages, n - count, leaf.max_def != 0, leaf.max_rep != 0, leaf.width, &mut state, &mut scratch)?;
+        if p.kind == 1 { continue; }
         if p.kind == 2 {
             let len = p.n;
             let payload = if state.codec == 0 { p.payload.to_vec() } else { scratch };

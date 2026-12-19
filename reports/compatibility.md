@@ -34,7 +34,7 @@ Rejection alone does not establish correct error handling for a format feature.
 
 | File | Integer API | Physical rewrite |
 |---|---|---|
-| `bad_data/ARROW-GH-41317.parquet` | rejected — nested schema | rejected — expected DATA_PAGE v1 or v2 |
+| `bad_data/ARROW-GH-41317.parquet` | rejected — nested schema | rejected — wrong page header |
 | `bad_data/ARROW-GH-41321.parquet` | rejected — nested schema | rejected — truncated input |
 | `bad_data/ARROW-GH-43605.parquet` | rejected — unsupported logical or nested type | rewritten, values unchecked |
 | `bad_data/ARROW-GH-45185.parquet` | rejected — nested schema | rejected — chunk or V2 page begins inside a record |

@@ -119,3 +119,31 @@ class Wire(unittest.TestCase):
             expected = [1, None, -8, 15, None]
             self.assertEqual(inspect(src), [("c0", 8, True, expected)])
             self.assertEqual(rewrite(src, Path(d) / "modern")[0].to_pylist(), expected)
+
+    def test_skip_index_page(self):
+        from conformance.test_physical import rewrite
+        import zlib
+        body = b"index"
+        crc = zlib.crc32(body)
+        # Compact protocol CRC field is a signed i32 encoded with zigzag.
+        check = bytearray()
+        x = ((crc << 1) ^ -(crc >> 31)) & 0xffffffff
+        while x >= 128:
+            check.append(128 | (x & 127))
+            x >>= 7
+        check.append(x)
+        page = b"\x15\x02\x15\x0a\x15\x0a\x15" + check + b"\x2c\0\0" + body
+        data = bytearray(ONE)
+        for offset in (78, 80, 86):
+            data[offset] += len(page) * 2
+        data[29:29] = page
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "in", Path(d) / "out"
+            src.write_bytes(data)
+            self.assertEqual(decode(src), struct.pack("<q", 1))
+            self.assertEqual(rewrite(src, dst).to_pydict(), {"c0": [1]})
+            self.assertEqual(dst.read_bytes(), ONE)
+            data[28 + len(page)] ^= 1
+            src.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, "page checksum mismatch"):
+                decode(src)

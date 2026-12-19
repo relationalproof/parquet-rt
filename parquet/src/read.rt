@@ -16,6 +16,7 @@ fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Fiel
     let mut scratch = Vec::new();
     let Page { kind, n, encoding, nulls, levels, payload, packed_def, .. } =
         wire::page(r, remaining, desc.optional, false, width, chunk, &mut scratch)?;
+    if kind == 1 { return Ok(0); }
     let mut payload = Reader::new(payload);
     if kind == 2 {
         for _ in 0..n {

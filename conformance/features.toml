@@ -8,6 +8,7 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
             "RowGroup.sorting_columns", "SchemaElement.field_id"]
 
 [read]
+"PageType.INDEX_PAGE" = "test_skip_index_page"
 "CompressionCodec.BROTLI" = "test_brotli"
 "CompressionCodec.LZO" = "test_lzo_read"
 "ConvertedType.INT_32" = "test_legacy_labels"

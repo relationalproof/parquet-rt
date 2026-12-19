@@ -31,8 +31,8 @@ pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, repeate
         if begin != 0 {
             return Err("unexpected dictionary page");
         }
-    } else if kind != 0 && kind != 3 {
-        return Err("expected DATA_PAGE v1 or v2");
+    } else if kind != 0 && kind != 1 && kind != 3 {
+        return Err("unknown page type");
     }
     let size = r.integer(1, 2, 5)?;
     let stored = r.integer(2, 3, 5)?;
@@ -52,7 +52,9 @@ pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, repeate
     } else if id != field || ty != 12 {
         return Err("wrong page header");
     }
-    let n = r.integer(0, 1, 5)?;
+    // The Thrift IndexPageHeader has no defined fields. Skip its opaque
+    // payload after the same budget, truncation and CRC checks as data.
+    let n = if kind == 1 { 0 } else { r.integer(0, 1, 5)? };
     let mut rows = n;
     let mut rep = 0;
     let mut nulls = 0;
@@ -63,7 +65,10 @@ pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, repeate
         return Err("inconsistent page size");
     }
     let encoding;
-    if kind == 2 {
+    if kind == 1 {
+        encoding = 0;
+        r.end(0, 0)?;
+    } else if kind == 2 {
         encoding = r.integer(1, 2, 5)?;
         if (encoding != 0 && encoding != 2) || (width > 0 && size != n * width) {
             return Err("invalid PLAIN dictionary");
@@ -104,7 +109,7 @@ pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, repeate
     }
     r.end(field, 0)?;
     let page_size = r.pos - begin + size;
-    if page_size > chunk.budget || (encoding == 0 && width > 0 && size > n * (width + 6) + 16) || size > chunk.max_page_bytes {
+    if page_size > chunk.budget || (kind != 1 && encoding == 0 && width > 0 && size > n * (width + 6) + 16) || size > chunk.max_page_bytes {
         return Err("invalid uncompressed size");
     }
     chunk.budget -= page_size;
@@ -117,7 +122,10 @@ pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, repeate
     if levels > size || levels > stored {
         return Err("definition levels exceed page");
     }
-    let payload = if compressed && (size > levels || stored > levels) {
+    let payload = if kind == 1 {
+        if !compressed && size != stored { return Err("bad index page size"); }
+        &body[..0]
+    } else if compressed && (size > levels || stored > levels) {
         *decoded = crate::codec::decompress(codec, &body[levels..], size - levels)?;
         &decoded[..]
     } else {
