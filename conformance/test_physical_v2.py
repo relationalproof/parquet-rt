@@ -233,7 +233,7 @@ class PhysicalV2(unittest.TestCase):
                 self.assertEqual((col.num_values, col.total_uncompressed_size, col.total_compressed_size),
                                  (count, raw, pos-start))
                 group_raw += raw
-                if indexed and i in (0, 1, 2, 4, 5, 6, 7, 9):
+                if indexed and i != 3:
                     self.assertIsNotNone(chunk.column_index_offset)
                 else:
                     self.assertIsNone(chunk.column_index_offset)
@@ -336,7 +336,7 @@ class PhysicalV2(unittest.TestCase):
                     run(PQR, "physical-indexed", src, dst, enc, "snappy", str(page))
                     data = dst.read_bytes()
                     group, = footer(data).row_groups
-                    self.assertIsNone(group.columns[3].column_index_offset)
+                    self.assertIsNotNone(group.columns[3].column_index_offset)
                     for i, values in enumerate([ascending, descending, required]):
                         chunk = group.columns[i]
                         idx = exact(spec.ColumnIndex, region(data, chunk, "column_index"))

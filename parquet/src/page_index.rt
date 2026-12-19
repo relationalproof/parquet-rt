@@ -259,19 +259,40 @@ fn float_bounds(data: &[u8], nulls: usize, width: usize, infinity: u64) -> Optio
     Some(Bounds { pair, nulls, nan: Some(nan) })
 }
 
+enum ValueOrder {
+    Bytes,
+    // Flip the high bit of signed values before comparing unsigned words.
+    Integer(u64),
+}
+
+impl ValueOrder {
+    fn less(&self, a: &[u8], b: &[u8]) -> bool {
+        match self {
+            Self::Bytes => a < b,
+            Self::Integer(sign) => (word(a) ^ *sign) < (word(b) ^ *sign),
+        }
+    }
+}
+
 pub(crate) fn bounds_for_page<'a>(leaf: &Leaf, data: &'a [u8], nulls: usize) -> Outcome<Option<Bounds<'a>>> {
-    use crate::LogicalType::{String, Enum, Json, Bson, Uuid};
+    use crate::LogicalType::{String, Enum, Json, Bson, Uuid, Integer, Date, Time, Timestamp};
     let Some(annotation) = leaf.annotations.last() else { return Ok(None); };
     if let Some((width, infinity)) = float_format(leaf) {
         return Ok(float_bounds(data, nulls, width, infinity));
     }
-    let bytewise = match leaf.typ {
-        0 => annotation.logical.is_none() && annotation.converted.is_none(),
-        6 | 7 => matches!(annotation.logical, None | Some(String | Enum | Json | Bson | Uuid)) &&
-                 matches!(annotation.converted, None | Some(0 | 4 | 19 | 20)),
-        _ => false,
+    let order = match (leaf.typ, crate::logical::label(leaf)) {
+        (0, None) if annotation.converted.is_none() => ValueOrder::Bytes,
+        (6 | 7, None | Some(String | Enum | Json | Bson | Uuid))
+            if matches!(annotation.converted, None | Some(0 | 4 | 19 | 20)) => ValueOrder::Bytes,
+        (1 | 2, Some(Integer { signed: false, .. }))
+            if matches!(annotation.converted, None | Some(11..=14)) => ValueOrder::Integer(0),
+        (1 | 2, Some(Date | Time { .. } | Timestamp { .. }))
+            if matches!(annotation.converted, None | Some(6..=10)) => ValueOrder::Integer(1 << (8*leaf.width-1)),
+        // Flat signed integers have a dedicated path that also computes histograms.
+        (1 | 2, _) if (leaf.path.len() > 1 || leaf.max_rep != 0) && crate::scan::signed(annotation) =>
+            ValueOrder::Integer(1 << (8*leaf.width-1)),
+        _ => return Ok(None),
     };
-    if !bytewise { return Ok(None); }
     let mut r = Reader::new(data);
     let mut pair: Option<(&[u8], &[u8])> = None;
     while r.pos < data.len() {
@@ -280,7 +301,8 @@ pub(crate) fn bounds_for_page<'a>(leaf: &Leaf, data: &'a [u8], nulls: usize) -> 
         } else { leaf.width.max(1) };
         let value = r.take(width)?;
         pair = Some(match pair {
-            Some((lo, hi)) => (lo.min(value), hi.max(value)),
+            Some((lo, hi)) => (if order.less(value, lo) { value } else { lo },
+                               if order.less(hi, value) { value } else { hi }),
             None => (value, value),
         });
     }
