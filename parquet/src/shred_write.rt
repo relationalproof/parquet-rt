@@ -1,0 +1,90 @@
+//! Build Variant schema elements and their PLAIN streams in depth-first order.
+use crate::{Outcome, VariantRecord, write::{binary, int, structs}};
+
+#[derive(Default)]
+pub(crate) struct Data {
+    pub defs: Vec<u8>,
+    pub reps: Vec<u8>,
+    pub bytes: Vec<u8>,
+}
+
+impl Data {
+    fn push(&mut self, def: u8, rep: u8, value: Option<&[u8]>) -> Outcome<()> {
+        if self.defs.len() >= 67108864 { return Err("too many Variant levels"); }
+        self.defs.push(def);
+        self.reps.push(rep);
+        if let Some(data) = value {
+            if self.bytes.len() + 4 + data.len() > 536870912 { return Err("Variant page too large"); }
+            self.bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            self.bytes.extend_from_slice(data);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Writer {
+    schema: Vec<u8>,
+    count: usize,
+    columns: Vec<Data>,
+}
+
+impl Writer {
+    fn group(&mut self, name: &str, mode: usize, children: usize, annotation: &[u8]) {
+        self.count += 1;
+        int(&mut self.schema, 0x35, mode);
+        self.schema.push(0x18);
+        binary(&mut self.schema, name);
+        int(&mut self.schema, 0x15, children);
+        self.schema.extend_from_slice(annotation);
+        self.schema.push(0);
+    }
+
+    fn binary_column(&mut self, name: &str, optional: bool) -> usize {
+        self.count += 1;
+        int(&mut self.schema, 0x15, 6);
+        int(&mut self.schema, 0x25, optional as usize);
+        self.schema.push(0x18);
+        binary(&mut self.schema, name);
+        self.schema.push(0);
+        self.columns.push(Data::default());
+        self.columns.len() - 1
+    }
+
+    fn start(name: &str, records: &[Option<VariantRecord<'_>>], typed: bool) -> Outcome<Self> {
+        if name.is_empty() || name.len() > 0x7fffffff || records.len() > 33554432 {
+            return Err("invalid Variant dimensions");
+        }
+        let mut w = Self::default();
+        // LogicalType (10), VARIANT (16, explicit field ID), version byte (1).
+        w.group(name, 1, 2 + typed as usize, &[0x5c, 0x0c, 32, 0x13, 1, 0, 0]);
+        let m = w.binary_column("metadata", false);
+        for row in records {
+            w.columns[m].push(row.is_some() as u8, 0, row.as_ref().map(|r| r.metadata))?;
+        }
+        Ok(w)
+    }
+
+    fn finish(self, rows: usize) -> Outcome<Vec<u8>> {
+        let mut fields = Vec::new();
+        structs(&mut fields, self.count + 1);
+        fields.push(0x48);
+        binary(&mut fields, "schema");
+        int(&mut fields, 0x15, 1);
+        fields.push(0);
+        fields.extend_from_slice(&self.schema);
+        crate::physical::variant_table(rows, fields, self.columns)
+    }
+}
+
+/// Write one optional, unshredded VARIANT(1) column with two required binary
+/// children. A missing group and an encoded Variant null remain distinct.
+pub fn encode_variants(name: &str, records: &[Option<VariantRecord<'_>>]) -> Outcome<Vec<u8>> {
+    let mut w = Writer::start(name, records, false)?;
+    let v = w.binary_column("value", false);
+    for row in records {
+        if let Some(r) = row { crate::validate_variant_parts(r.metadata, &r.value)?; }
+        w.columns[v].push(row.is_some() as u8, 0, row.as_ref().map(|r| r.value.as_slice()))?;
+    }
+    w.finish(records.len())
+}

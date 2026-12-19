@@ -695,45 +695,17 @@ pub(crate) fn finish(mut out: Vec<u8>, mut footer: Vec<u8>, orders: &[usize], pr
     Ok(out)
 }
 
-/// Write one optional, unshredded VARIANT(1) column with two required binary
-/// children. A missing group and an encoded Variant null remain distinct.
-pub fn encode_variants(name: &str, records: &[Option<crate::VariantRecord<'_>>]) -> Outcome<Vec<u8>> {
-    use crate::write::{binary, int, structs};
-    if name.is_empty() || name.len() > 0x7fffffff || records.len() > 33554432 {
+pub(crate) fn variant_table(rows: usize, fields: Vec<u8>, columns: Vec<crate::shred_write::Data>) -> Outcome<Vec<u8>> {
+    let mut leaves = schema(&mut Reader::new(&fields))?;
+    if leaves.len() != columns.len() || rows > 67108864 / leaves.len() {
         return Err("invalid Variant dimensions");
     }
-    let mut fields = Vec::new();
-    structs(&mut fields, 4);
-    fields.push(0x48);
-    binary(&mut fields, "schema");
-    int(&mut fields, 0x15, 1);
-    fields.push(0);
-    int(&mut fields, 0x35, 1);
-    fields.push(0x18);
-    binary(&mut fields, name);
-    int(&mut fields, 0x15, 2);
-    // LogicalType (10), VARIANT (16, explicit field ID), version byte (1).
-    fields.extend_from_slice(&[0x5c, 0x0c, 32, 0x13, 1, 0, 0, 0]);
-    for key in ["metadata", "value"] {
-        int(&mut fields, 0x15, 6);
-        int(&mut fields, 0x25, 0);
-        fields.push(0x18);
-        binary(&mut fields, key);
-        fields.push(0);
-    }
-    let mut leaves = schema(&mut Reader::new(&fields))?;
-    for row in records {
-        for leaf in &mut leaves { leaf.definitions.push(row.is_some() as u8); }
-        if let Some(record) = row {
-            crate::validate_variant_parts(record.metadata, &record.value)?;
-            for (leaf, data) in leaves.iter_mut().zip([record.metadata, &record.value[..]]) {
-                if leaf.values.len() + 4 + data.len() > 536870912 { return Err("Variant page too large"); }
-                leaf.values.extend_from_slice(&(data.len() as u32).to_le_bytes());
-                leaf.values.extend_from_slice(data);
-            }
-        }
+    for (leaf, data) in leaves.iter_mut().zip(columns) {
+        leaf.definitions = data.defs;
+        if leaf.max_rep > 0 { leaf.repetitions = data.reps; }
+        leaf.values = data.bytes;
     }
     encode_physical(&PhysicalTable {
-        rows: records.len(), leaves, schema: fields, orders: Vec::new(), sorting: Vec::new(),
+        rows, leaves, schema: fields, orders: Vec::new(), sorting: Vec::new(),
     })
 }
