@@ -16,10 +16,10 @@ An experimental, in-memory Apache Parquet library written in [Rattle](https://gi
 |---|---|---|
 | Dense integer API | Flat INT32 widened to i64 and INT64 | Required INT64, V1 |
 | Nullable integer API | Flat INT32 and INT64 | INT32 and INT64, V2 with page CRCs |
-| Physical API | All eight physical types, including nested columns | Re-encode a decoded table as V1 PLAIN |
+| Physical API | All eight physical types, including nested columns | Re-encode a decoded table as V1 |
 | File metadata version | 1 and 2 | 1 |
 | Data pages | V1 and V2, empty pages, optional CRC32 | V1 and V2 |
-| Encoding | PLAIN, hybrid levels, dictionary, delta integers and byte arrays, byte stream split | PLAIN, hybrid levels |
+| Encoding | PLAIN, hybrid levels, dictionary, delta integers and byte arrays, byte stream split | PLAIN, hybrid levels, dictionary, delta integers and byte arrays, byte stream split |
 | Compression | Uncompressed, Snappy, LZ4_RAW, legacy LZ4 and GZIP | Uncompressed, Snappy, LZ4_RAW on V2 integers |
 
 Use trusted test data. The reader expects increasing Thrift field IDs and non-overlapping in-file chunks in schema order. Limits include 67,108,864 table cells, 512 MiB per decoded page and 32 levels of schema nesting. The typed API accepts unannotated integers and matching legacy signed annotations. The physical API preserves the serialized schema and exposes physical data. It does not interpret logical annotations or reconstruct shredded Variant objects. Encryption, additional codecs, statistics, index-based filtering and full format validation remain open.
@@ -41,7 +41,7 @@ fn main() {
 ```
 
 - `decode_physical(&bytes)` returns a table with `rows()` and `columns()`. Each leaf records its path, physical type number, width, level maxima, definition and repetition levels, and dense non-null values. A zero maximum has an empty level vector. BOOLEAN uses one byte per value in memory. Other values use PLAIN bytes, including BYTE_ARRAY length prefixes.
-- `encode_physical(&table)` rewrites an existing table with its original schema, one row group and one page per column for nonempty tables. It drops file metadata such as key-value pairs, statistics and indexes. It is intended for small test files.
+- `encode_physical(&table)` rewrites an existing table with its original schema, one row group and one page per column for nonempty tables. It drops file metadata such as key-value pairs, statistics and indexes. It is intended for small test files. `encode_physical_as(&table, encoding)` selects `Encoding::Plain`, `Dictionary`, `Delta`, `DeltaLength` or `ByteStreamSplit` with PLAIN fallback for incompatible types.
 - `encode_table(&columns, &fields, group_rows, page_rows)` writes nullable integer tables with checksums. Out-of-range INT32 values are rejected. `encode_table_compressed` takes a final `Compression::Snappy` or `Compression::Lz4Raw` argument and keeps individual pages uncompressed when that is smaller.
 - `decode_table` returns `(columns, fields)` in schema order. Each field records its physical width in bytes. For optional columns, check `fields[i].valid[row]` before reading the value. Nulls have a zero placeholder. Required columns have an empty validity vector.
 - `decode` and `decode_into` return an error on any null. `encode` requires nonempty, distinct column names and equal lengths.

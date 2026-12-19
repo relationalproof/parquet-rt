@@ -298,7 +298,7 @@ pub fn encode_physical(table: &PhysicalTable) -> Outcome<Vec<u8>> {
 
 /// Re-encode compatible leaves with a preferred value encoding.
 pub fn encode_physical_as(table: &PhysicalTable, preferred: crate::Encoding) -> Outcome<Vec<u8>> {
-    use crate::write::{int, structs, chunk_meta};
+    use crate::write::{int, structs, chunk_meta, ChunkMeta};
     let mut out = b"PAR1".to_vec();
     let mut footer = Vec::new();
     int(&mut footer, 0x15, 1);
@@ -313,7 +313,13 @@ pub fn encode_physical_as(table: &PhysicalTable, preferred: crate::Encoding) -> 
             let count = if leaf.max_def == 0 { table.rows } else { leaf.definitions.len() };
             write_levels(&mut body, leaf.max_rep, &leaf.repetitions);
             write_levels(&mut body, leaf.max_def, &leaf.definitions);
-            let encoding = crate::pack::values(leaf, preferred, &mut body)?;
+            let encoding = if preferred == crate::Encoding::Dictionary && leaf.typ != 0 && !leaf.values.is_empty() {
+                crate::pack::dictionary(leaf, &mut out, &mut body)?;
+                8
+            } else {
+                crate::pack::values(leaf, preferred, &mut body)?
+            };
+            let dict_size = out.len() - offset;
             if body.len() > 0x7fffffff { return Err("physical page too large"); }
             int(&mut out, 0x15, 0);
             int(&mut out, 0x15, body.len());
@@ -323,7 +329,10 @@ pub fn encode_physical_as(table: &PhysicalTable, preferred: crate::Encoding) -> 
             int(&mut out, 0x15, encoding);
             out.extend_from_slice(&[0x15, 6, 0x15, 6, 0, 0]);
             out.extend_from_slice(&body);
-            chunk_meta(&mut footer, &leaf.path, leaf.typ, count, offset, out.len() - offset, crate::Compression::Uncompressed, 0, encoding);
+            chunk_meta(&mut footer, &leaf.path, leaf.typ, count, ChunkMeta {
+                offset, size: out.len() - offset, codec: crate::Compression::Uncompressed,
+                saved: 0, encoding, dict_size,
+            });
         }
         int(&mut footer, 0x16, out.len() - 4);
         int(&mut footer, 0x16, table.rows);

@@ -67,6 +67,7 @@ fn run() -> Outcome<()> {
             let table = parquet::decode_physical(&data)?;
             match args[1].as_str() {
                 "physical" => parquet::encode_physical(&table)?,
+                "physical-dict" => parquet::encode_physical_as(&table, parquet::Encoding::Dictionary)?,
                 "physical-split" => parquet::encode_physical_as(&table, parquet::Encoding::ByteStreamSplit)?,
                 "physical-delta" => parquet::encode_physical_as(&table, parquet::Encoding::Delta)?,
                 "physical-length" => parquet::encode_physical_as(&table, parquet::Encoding::DeltaLength)?,

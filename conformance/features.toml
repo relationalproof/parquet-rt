@@ -41,6 +41,8 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
 "PageHeader.crc" = "test_checksum"
 
 [write]
+"Encoding.RLE_DICTIONARY" = "test_write_encodings"
+"PageType.DICTIONARY_PAGE" = "test_write_encodings"
 "Encoding.DELTA_BINARY_PACKED" = "test_write_encodings"
 "Encoding.DELTA_BYTE_ARRAY" = "test_write_encodings"
 "Encoding.DELTA_LENGTH_BYTE_ARRAY" = "test_write_encodings"

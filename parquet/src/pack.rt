@@ -5,6 +5,7 @@ use crate::{Leaf, Outcome, compact::Reader, write::varint};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoding {
     Plain,
+    Dictionary,
     ByteStreamSplit,
     Delta,
     DeltaLength,
@@ -134,4 +135,45 @@ pub fn values(leaf: &Leaf, encoding: Encoding, body: &mut Vec<u8>) -> Outcome<us
         body.extend_from_slice(&leaf.values);
     }
     Ok(0)
+}
+
+// A physical dictionary is local to one column chunk. Sort the original
+// PLAIN slices so NaN payloads and signed zero remain distinct keys.
+pub fn dictionary(leaf: &Leaf, out: &mut Vec<u8>, body: &mut Vec<u8>) -> Outcome<()> {
+    use crate::write::int;
+    let mut r = Reader::new(&leaf.values);
+    let mut values = Vec::new();
+    while r.pos != r.data.len() {
+        let start = r.pos;
+        let len = if leaf.typ == 6 {
+            u32::from_le_bytes(r.take(4)?.try_into().unwrap()) as usize
+        } else { leaf.width };
+        r.take(len)?;
+        values.push(&r.data[start..r.pos]);
+    }
+    let mut dict = values.clone();
+    dict.sort_unstable();
+    dict.dedup();
+    let mut size = 0;
+    for value in &dict { size += value.len(); }
+    if size > 536870912 || dict.len() > 16777216 { return Err("dictionary too large"); }
+    int(out, 0x15, 2);
+    int(out, 0x15, size);
+    int(out, 0x15, size);
+    out.push(0x4c);
+    int(out, 0x15, dict.len());
+    int(out, 0x15, 0);
+    out.extend_from_slice(&[0, 0]);
+    for value in &dict { out.extend_from_slice(value); }
+    let bits = (usize::BITS - (dict.len() - 1).leading_zeros()).max(1) as usize;
+    body.push(bits as u8);
+    varint(body, ((values.len() + 7) / 8) * 2 + 1);
+    for group in values.chunks(8) {
+        let mut ids = [0u64; 8];
+        for (i, v) in group.iter().enumerate() {
+            ids[i] = dict.binary_search(v).map_err(|_| "missing dictionary entry")? as u64;
+        }
+        pack(body, &ids, bits);
+    }
+    Ok(())
 }

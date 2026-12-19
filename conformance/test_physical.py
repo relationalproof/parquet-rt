@@ -139,6 +139,7 @@ class Physical(unittest.TestCase):
             src, dst = Path(d) / "in", Path(d) / "out"
             pq.write_table(table, src)
             for mode, encodings in [
+                ("dict", {0: "RLE_DICTIONARY", 1: "RLE_DICTIONARY", 4: "RLE_DICTIONARY", 5: "RLE_DICTIONARY"}),
                 ("split", {0: "BYTE_STREAM_SPLIT", 3: "BYTE_STREAM_SPLIT", 5: "BYTE_STREAM_SPLIT"}),
                 ("delta", {0: "DELTA_BINARY_PACKED", 3: "DELTA_BYTE_ARRAY", 4: "DELTA_BYTE_ARRAY"}),
                 ("length", {4: "DELTA_LENGTH_BYTE_ARRAY"}),
