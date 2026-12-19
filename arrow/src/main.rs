@@ -1,0 +1,251 @@
+//! Independent reference implementation and benchmark driver.
+use std::{env, fs, hint::black_box, sync::Arc, time::Instant};
+
+use arrow_array::{Array, Int64Array, RecordBatch};
+use arrow_schema::{DataType, Field, Schema};
+use bytes::Bytes;
+use parquet::{
+    arrow::{
+        ArrowWriter, arrow_reader::ParquetRecordBatchReaderBuilder,
+        arrow_writer::ArrowWriterOptions,
+    },
+    basic::{Compression, Encoding},
+    column::{page::Page, reader::get_typed_column_reader},
+    data_type::Int64Type,
+    file::{
+        properties::{EnabledStatistics, WriterProperties, WriterVersion},
+        reader::{FileReader, SerializedFileReader},
+        writer::SerializedFileWriter,
+    },
+    schema::{parser::parse_message_type, types::Type},
+};
+
+fn props(group: usize, page: usize) -> WriterProperties {
+    WriterProperties::builder()
+        .set_writer_version(WriterVersion::PARQUET_1_0)
+        .set_compression(Compression::UNCOMPRESSED)
+        .set_dictionary_enabled(false)
+        .set_encoding(Encoding::PLAIN)
+        .set_statistics_enabled(EnabledStatistics::None)
+        .set_offset_index_disabled(true)
+        .set_data_page_size_limit(page * 8)
+        .set_data_page_row_count_limit(page)
+        .set_write_batch_size(page)
+        .set_max_row_group_row_count(Some(group))
+        .build()
+}
+
+fn encode(
+    cols: &[Vec<i64>],
+    schema: Arc<Type>,
+    config: Arc<WriterProperties>,
+    group: usize,
+    out: &mut Vec<u8>,
+) {
+    let rows = cols[0].len();
+    let bytes = rows * cols.len() * 8;
+    out.clear();
+    out.reserve(bytes + bytes / 128 + 4096);
+    let mut file = SerializedFileWriter::new(out, schema, config).unwrap();
+    for start in (0..rows).step_by(group) {
+        let mut rg = file.next_row_group().unwrap();
+        for values in cols {
+            let mut col = rg.next_column().unwrap().unwrap();
+            let chunk = &values[start..rows.min(start + group)];
+            let n = col
+                .typed::<Int64Type>()
+                .write_batch(chunk, None, None)
+                .unwrap();
+            assert_eq!(n, chunk.len());
+            col.close().unwrap();
+        }
+        rg.close().unwrap();
+    }
+    file.into_inner().unwrap();
+}
+
+fn decode(data: Bytes, cols: &mut Vec<Vec<i64>>) {
+    let file = SerializedFileReader::new(data).unwrap();
+    let meta = file.metadata().file_metadata();
+    cols.resize_with(meta.schema_descr().num_columns(), Vec::new);
+    for col in cols.iter_mut() {
+        col.clear();
+        col.reserve(meta.num_rows() as usize);
+    }
+    for g in 0..file.num_row_groups() {
+        let rg = file.get_row_group(g).unwrap();
+        let rows = rg.metadata().num_rows() as usize;
+        for (i, values) in cols.iter_mut().enumerate() {
+            let mut reader = get_typed_column_reader::<Int64Type>(rg.get_column_reader(i).unwrap());
+            let counts = reader.read_records(rows, None, None, values).unwrap();
+            assert_eq!(counts, (rows, rows, rows));
+        }
+    }
+}
+
+fn arrow_encode(batch: &RecordBatch, config: WriterProperties) -> Vec<u8> {
+    let bytes = batch.num_rows() * batch.num_columns() * 8;
+    let out = Vec::with_capacity(bytes + bytes / 128 + 4096);
+    let options = ArrowWriterOptions::new()
+        .with_properties(config)
+        .with_skip_arrow_metadata(true);
+    let mut writer = ArrowWriter::try_new_with_options(out, batch.schema(), options).unwrap();
+    writer.write(batch).unwrap();
+    writer.into_inner().unwrap()
+}
+
+fn arrow_decode(data: Bytes) -> Vec<RecordBatch> {
+    let builder = ParquetRecordBatchReaderBuilder::try_new(data).unwrap();
+    let rows = builder.metadata().file_metadata().num_rows() as usize;
+    builder
+        .with_batch_size(rows.max(1))
+        .build()
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+fn timed<T>(n: usize, mut f: impl FnMut() -> T) -> T {
+    // Drop each result before starting the next iteration.
+    for i in 0..n {
+        let start = Instant::now();
+        let v = black_box(f());
+        let ns = start.elapsed().as_nanos();
+        println!("{ns}");
+        if i + 1 == n {
+            return v;
+        }
+    }
+    panic!("expected at least one repetition")
+}
+
+fn timed_output<T: Default>(n: usize, reuse: bool, mut f: impl FnMut(&mut T)) -> T {
+    if reuse {
+        let mut out = T::default();
+        timed(n, || {
+            f(&mut out);
+            black_box(&out);
+        });
+        out
+    } else {
+        timed(n, || {
+            let mut out = T::default();
+            f(&mut out);
+            out
+        })
+    }
+}
+
+fn raw(cols: &[Vec<i64>]) -> Vec<u8> {
+    cols.iter()
+        .flatten()
+        .flat_map(|v| v.to_le_bytes())
+        .collect()
+}
+
+// Verify the *actual* layout independently before comparing timings.
+fn check_layout(data: Bytes, rows: usize, cols: usize, group: usize, page: usize) {
+    let file = SerializedFileReader::new(data).unwrap();
+    let meta = file.metadata().file_metadata();
+    assert_eq!(meta.num_rows(), rows as i64);
+    assert_eq!(meta.schema_descr().num_columns(), cols);
+    assert_eq!(file.num_row_groups(), rows.div_ceil(group));
+    for i in 0..cols {
+        let desc = meta.schema_descr().column(i);
+        assert_eq!(desc.name(), format!("c{i}"));
+        assert_eq!(desc.max_def_level(), 0);
+        assert_eq!(desc.max_rep_level(), 0);
+        assert_eq!(desc.physical_type(), parquet::basic::Type::INT64);
+    }
+    for g in 0..file.num_row_groups() {
+        let rg = file.get_row_group(g).unwrap();
+        let count = group.min(rows - g * group);
+        assert_eq!(rg.metadata().num_rows(), count as i64);
+        for i in 0..cols {
+            let col = rg.metadata().column(i);
+            assert_eq!(col.compression(), Compression::UNCOMPRESSED);
+            assert!(col.statistics().is_none());
+            let mut pages = rg.get_column_page_reader(i).unwrap();
+            for start in (0..count).step_by(page) {
+                let p = pages.next().unwrap().unwrap();
+                assert!(matches!(p, Page::DataPage { .. }));
+                assert_eq!(p.num_values() as usize, page.min(count - start));
+                assert_eq!(p.encoding(), Encoding::PLAIN);
+            }
+            assert!(pages.next().is_none());
+        }
+    }
+}
+
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    let input = Bytes::from(fs::read(&args[2]).unwrap());
+    if args[1] == "check" {
+        let param = |i: usize| args[i].parse::<usize>().unwrap();
+        return check_layout(input, param(3), param(4), param(5), param(6));
+    }
+    let n = args[4].parse().unwrap();
+    let out = match args[1].as_str() {
+        op @ ("read" | "reuse-read") => {
+            let cols = timed_output(n, op == "reuse-read", |out| decode(input.clone(), out));
+            raw(&cols)
+        }
+        "arrow-read" => {
+            let batches = timed(n, || arrow_decode(input.clone()));
+            let mut cols = Vec::<Vec<i64>>::new();
+            for batch in batches {
+                cols.resize_with(batch.num_columns(), Vec::new);
+                for (col, array) in cols.iter_mut().zip(batch.columns()) {
+                    let a = array.as_any().downcast_ref::<Int64Array>().unwrap();
+                    assert_eq!(a.null_count(), 0);
+                    col.extend_from_slice(a.values());
+                }
+            }
+            raw(&cols)
+        }
+        op @ ("write" | "reuse-write" | "arrow-write") => {
+            let count: usize = args[5].parse().unwrap();
+            let group = args[6].parse().unwrap();
+            let page = args[7].parse().unwrap();
+            assert_eq!(input.len() % (8 * count), 0);
+            let size = input.len() / count;
+            let cols: Vec<Vec<i64>> = (0..count)
+                .map(|i| {
+                    input[i * size..(i + 1) * size]
+                        .chunks_exact(8)
+                        .map(|b| i64::from_le_bytes(b.try_into().unwrap()))
+                        .collect()
+                })
+                .collect();
+            let config = props(group, page);
+            if op != "arrow-write" {
+                let fields: String = (0..count)
+                    .map(|i| format!("required int64 c{i}; "))
+                    .collect();
+                let schema = Arc::new(
+                    parse_message_type(&format!("message schema {{ {fields} }}")).unwrap(),
+                );
+                let config = Arc::new(config);
+                timed_output(n, op == "reuse-write", |out| {
+                    encode(&cols, schema.clone(), config.clone(), group, out)
+                })
+            } else {
+                let schema = Arc::new(Schema::new(
+                    (0..count)
+                        .map(|i| Field::new(format!("c{i}"), DataType::Int64, false))
+                        .collect::<Vec<_>>(),
+                ));
+                let batch = RecordBatch::try_new(
+                    schema,
+                    cols.into_iter()
+                        .map(|v| Arc::new(Int64Array::from(v)) as _)
+                        .collect(),
+                )
+                .unwrap();
+                timed(n, || arrow_encode(&batch, config.clone()))
+            }
+        }
+        _ => panic!("unknown operation"),
+    };
+    fs::write(&args[3], out).unwrap();
+}
