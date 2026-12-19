@@ -92,15 +92,21 @@ fn plain_value(payload: &mut Reader, width: usize) -> Outcome<i64> {
 
 fn chunk(meta: &mut Reader, data: &[u8], col: &mut Column, next: &mut usize, left: usize, desc: &mut Field) -> Outcome<usize> {
     let (mut pages, mut state, n) = wire::chunk(meta, data, std::slice::from_ref(&col.name), desc.width / 4, next, left, None)?;
+    append_chunk(&mut pages, &mut state, n, desc, &mut col.values)?;
+    Ok(n)
+}
+
+fn append_chunk(pages: &mut Reader, state: &mut Chunk, n: usize, desc: &mut Field,
+                values: &mut Vec<i64>) -> Outcome<()> {
     let mut count = 0;
     // Empty pages can occur anywhere. The header still consumes bytes.
     while pages.pos < pages.data.len() {
-        count += page(&mut pages, &mut col.values, n - count, desc, &mut state)?;
+        count += page(pages, values, n - count, desc, state)?;
     }
     if count != n || state.budget != 0 {
         return Err("incomplete column chunk");
     }
-    Ok(n)
+    Ok(())
 }
 
 fn schema(meta: &mut Reader, cols: &mut Vec<Column>) -> Outcome<Vec<Field>> {
@@ -254,4 +260,66 @@ fn read(file: &[u8], cols: &mut Vec<Column>, mut batches: Option<&mut Vec<Vec<Co
         return Err("incomplete file or trailing metadata");
     }
     Ok(fields)
+}
+
+/// Flat, required integers stored column-major in a single allocation.
+#[derive(Default)]
+pub struct DenseMatrix {
+    pub names: Vec<String>,
+    pub rows: usize,
+    pub values: Vec<i64>,
+}
+
+impl DenseMatrix {
+    pub fn column(&self, i: usize) -> Option<&[i64]> {
+        if i >= self.names.len() { return None; }
+        self.values.get(i.checked_mul(self.rows)?..(i+1).checked_mul(self.rows)?)
+    }
+
+    /// Validate physical chunk ranges in file order, then append whole
+    /// columns in schema order. The caller can keep the buffer across reads.
+    /// On error discard the partial result.
+    pub fn read(&mut self, file: &[u8]) -> Outcome<()> {
+        let (data, mut meta) = wire::footer(file)?;
+        let mut columns = Vec::new();
+        let mut fields = schema(&mut meta, &mut columns)?;
+        if fields.iter().any(|f| f.optional) { return Err("expected required matrix columns"); }
+        let rows = meta.integer(2, 3, 6)?;
+        let width = columns.len();
+        if rows > 67108864 / width { return Err("table exceeds cell limit"); }
+        let mut left = rows;
+        let mut next = 4;
+        let mut chunks = Vec::new();
+        meta.required(3, 4, 9)?;
+        for _ in 0..meta.list(12)? {
+            meta.required(0, 1, 9)?;
+            if meta.list(12)? != width { return Err("wrong column count"); }
+            let start = chunks.len();
+            for (col, field) in columns.iter().zip(&fields) {
+                chunks.push(wire::chunk(&mut meta, data, std::slice::from_ref(&col.name),
+                                        field.width / 4, &mut next, left, None)?);
+            }
+            meta.integer(1, 2, 6)?;
+            let count = meta.integer(2, 3, 6)?;
+            if count > left || chunks[start..].iter().any(|c| c.2 != count) {
+                return Err("wrong matrix row count");
+            }
+            left -= count;
+            meta.end(3, 0)?;
+        }
+        meta.end(4, 0)?;
+        if left != 0 || meta.pos != meta.data.len() { return Err("incomplete matrix"); }
+        self.rows = rows;
+        self.names.clear();
+        self.values.clear();
+        if rows <= (data.len() - 4) / 4 / width { self.values.reserve(rows * width); }
+        for (i, col) in columns.into_iter().enumerate() {
+            self.names.push(col.name);
+            for group in chunks.chunks_exact_mut(width) {
+                let (pages, state, count) = &mut group[i];
+                append_chunk(pages, state, *count, &mut fields[i], &mut self.values)?;
+            }
+        }
+        Ok(())
+    }
 }

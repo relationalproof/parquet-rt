@@ -673,3 +673,21 @@ fn variant_column_nulls() {
     assert!(encode_variants("", &rows).is_err());
     assert!(encode_variants("v", &[Some(VariantRecord { metadata, value: vec![3] })]).is_err());
 }
+
+#[test]
+fn matrix_column_order_and_reuse() {
+    let mut m = DenseMatrix::default();
+    let cols = [col("one", &[1, 2, 3, 4, 5]), col("two", &[6, 7, 8, 9, 10])];
+    m.read(&encode(&cols, 2, 1).unwrap()).unwrap();
+    assert_eq!(m.names, ["one", "two"]);
+    assert_eq!(m.rows, 5);
+    assert_eq!(m.column(0).unwrap(), cols[0].values);
+    assert_eq!(m.column(1).unwrap(), cols[1].values);
+    assert!(m.column(2).is_none());
+    let cap = m.values.capacity();
+    m.read(&encode(&[col("empty", &[])], 1, 1).unwrap()).unwrap();
+    assert_eq!(m.names, ["empty"]);
+    assert!(m.column(0).unwrap().is_empty());
+    assert_eq!(m.values.capacity(), cap);
+    assert!(m.read(b"PAR1").is_err());
+}

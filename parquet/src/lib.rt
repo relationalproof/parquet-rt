@@ -54,7 +54,7 @@ mod xxhash;
 mod zstd;
 mod write;
 
-pub use read::{decode_with_reservation, decode, decode_batches, decode_into, decode_table, Field};
+pub use read::{DenseMatrix, decode_with_reservation, decode, decode_batches, decode_into, decode_table, Field};
 pub use write::{encode_with_reservation, encode, encode_with_index_pages, encode_segments, encode_into, encode_table, encode_table_compressed, encode_table_with_bloom};
 
 /// Allocation policy for fresh contiguous integer buffers. Grow is an

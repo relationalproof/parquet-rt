@@ -542,7 +542,26 @@ fn run() -> Outcome<()> {
     let policy = if command.starts_with("grow-") {
         parquet::Reservation::Grow
     } else { parquet::Reservation::Direct };
-    let out = if op == "write" && args.len() == 8 {
+    let out = if op == "matrix-read" && args.len() == 5 {
+        let matrix = if reuse {
+            let mut matrix = parquet::DenseMatrix::default();
+            timed(n, || {
+                matrix.read(&input)?;
+                black_box(&matrix);
+                Ok(())
+            })?;
+            matrix
+        } else {
+            timed(n, || {
+                let mut matrix = parquet::DenseMatrix::default();
+                matrix.read(&input)?;
+                Ok(matrix)
+            })?
+        };
+        let mut raw = Vec::with_capacity(matrix.values.len() * 8);
+        for v in matrix.values { raw.extend_from_slice(&v.to_le_bytes()); }
+        raw
+    } else if op == "write" && args.len() == 8 {
         let cols = columns(&input, number(&args[5])?)?;
         let group = number(&args[6])?;
         let page = number(&args[7])?;
