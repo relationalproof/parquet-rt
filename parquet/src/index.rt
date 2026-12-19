@@ -40,8 +40,8 @@ pub struct Index {
     rows: usize,
     optional: bool,
     bloom: Option<(usize, usize)>,
-    column: (usize, usize),
-    offset: (usize, usize),
+    pub(crate) column: (usize, usize),
+    pub(crate) offset: (usize, usize),
 }
 
 impl Index {
@@ -148,6 +148,36 @@ fn indexes(out: &mut Vec<u8>, pages: &[Page], width: usize, rows: usize, optiona
         return Err("page index too large");
     }
     Ok(Index { bounds, pages: pages.len(), rows, optional, bloom: None, column: (start, split - start), offset: (split, out.len() - split) })
+}
+
+// Recompute bounds from dense little-endian values. A physical rewrite
+// can change every page boundary, so source page bounds cannot be reused.
+pub fn physical(out: &mut Vec<u8>, leaf: &crate::Leaf, rows: usize,
+                locations: &[(crate::page_index::PageLocation, usize)]) -> Outcome<Index> {
+    let mut pages = Vec::with_capacity(locations.len());
+    let mut values = leaf.values.chunks_exact(leaf.width);
+    for (i, (loc, _)) in locations.iter().enumerate() {
+        let first = loc.first_row;
+        let end = locations.get(i+1).map(|(p, _)| p.first_row).unwrap_or(rows);
+        let mut bounds = Bounds::empty();
+        for row in first..end {
+            if leaf.max_def != 0 && leaf.definitions[row] == 0 {
+                bounds.nulls += 1;
+            } else {
+                let bytes = values.next().ok_or("missing page index value")?;
+                let v = if leaf.width == 4 {
+                    i32::from_le_bytes(bytes.try_into().unwrap()) as i64
+                } else {
+                    i64::from_le_bytes(bytes.try_into().unwrap())
+                };
+                bounds.min = bounds.min.min(v);
+                bounds.max = bounds.max.max(v);
+            }
+        }
+        if loc.size > 0x7fffffff { return Err("page location too large"); }
+        pages.push(Page { bounds, offset: loc.offset, size: loc.size, first, rows: end-first });
+    }
+    indexes(out, &pages, leaf.width, rows, leaf.max_def != 0)
 }
 
 pub fn write(out: &mut Vec<u8>, footer: &mut Vec<u8>, cols: &[Column], fields: &[Field],

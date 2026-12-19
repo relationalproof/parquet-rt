@@ -8,7 +8,7 @@ import zlib
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from conformance.idl import check_page_encodings, exact, footer, level_stream, parse, spec
+from conformance.idl import check_page_encodings, exact, footer, level_stream, parse, replace_footer, spec
 from conformance.test_alp import decode_vectors
 from conformance.test_matrix import PQR, run
 from conformance.test_page_index import region
@@ -233,7 +233,10 @@ class PhysicalV2(unittest.TestCase):
                 self.assertEqual((col.num_values, col.total_uncompressed_size, col.total_compressed_size),
                                  (count, raw, pos-start))
                 group_raw += raw
-                self.assertIsNone(chunk.column_index_offset)
+                if indexed and i in (1, 2, 9):
+                    self.assertIsNotNone(chunk.column_index_offset)
+                else:
+                    self.assertIsNone(chunk.column_index_offset)
                 if indexed:
                     offsets = exact(spec.OffsetIndex, region(data, chunk, "offset_index"))
                     self.assertEqual([(x.offset, x.compressed_page_size, x.first_row_index)
@@ -307,3 +310,55 @@ class PhysicalV2(unittest.TestCase):
                     run(PQR, "physical", dst, back)
                     for path in (dst, back):
                         self.assertTrue(pq.read_table(path, page_checksum_verification=True).equals(table))
+
+    def test_physical_v2_signed_bounds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp)/"input", Path(tmp)/"file"
+            page = 13
+            ascending = [None if 13 <= i < 26 or i % 7 == 2 else (i//page)*100+i%page-200 for i in range(59)]
+            descending = [None if v is None else -v for v in ascending]
+            required = [-(2**63), 2**63-1] + list(range(57))
+            schema = pa.schema([pa.field("i", pa.int32()), pa.field("l", pa.int64()),
+                                pa.field("r", pa.int64(), nullable=False), pa.field("u", pa.uint32())])
+            table = pa.Table.from_arrays([ascending, descending, required, list(range(59))], schema=schema)
+            pq.write_table(table, src, write_statistics=False)
+            for enc in ("plain", "dict", "delta", "split"):
+                with self.subTest(enc=enc):
+                    run(PQR, "physical-indexed", src, dst, enc, "snappy", str(page))
+                    data = dst.read_bytes()
+                    group, = footer(data).row_groups
+                    self.assertIsNone(group.columns[3].column_index_offset)
+                    for i, values in enumerate([ascending, descending, required]):
+                        chunk = group.columns[i]
+                        idx = exact(spec.ColumnIndex, region(data, chunk, "column_index"))
+                        self.assertEqual(idx.boundary_order, (1, 2, 0)[i])
+                        ns = []
+                        ds = []
+                        for j, first in enumerate(range(0, len(values), page)):
+                            part = values[first:first+page]
+                            dense = [v for v in part if v is not None]
+                            ns.append(len(part))
+                            if i != 2:
+                                ds.append(part.count(None))
+                            ds.append(len(dense))
+                            self.assertEqual(idx.null_counts[j], part.count(None))
+                            self.assertEqual(idx.null_pages[j], not dense)
+                            for op, bounds in ((min, idx.min_values), (max, idx.max_values)):
+                                expected = op(dense).to_bytes(4 if i == 0 else 8, "little", signed=True) if dense else b""
+                                self.assertEqual(bounds[j], expected)
+                        self.assertEqual(idx.repetition_level_histograms, ns)
+                        self.assertEqual(idx.definition_level_histograms, ds)
+                    self.assertEqual(scan(dst, 0, 7, 7), (1, 4, [(33, 7)]))
+                    self.assertEqual(scan(dst, 1, -7, -7), (1, 4, [(33, -7)]))
+                    self.assertEqual(scan(dst, 0, -100, -90), (0, 5, []))
+                    self.assertTrue(pq.read_table(dst, page_checksum_verification=True).equals(table))
+            # Without ColumnOrder the same signed values cannot drive page pruning.
+            data = src.read_bytes()
+            meta = footer(data)
+            meta.column_orders = None
+            src.write_bytes(replace_footer(data, meta))
+            run(PQR, "physical-indexed", src, dst, "plain", "none", str(page))
+            for c in footer(dst.read_bytes()).row_groups[0].columns:
+                self.assertIsNone(c.column_index_offset)
+                self.assertIsNotNone(c.offset_index_offset)
+            self.assertEqual(scan(dst, 0, 7, 7), (5, 0, [(33, 7)]))

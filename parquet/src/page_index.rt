@@ -220,8 +220,14 @@ pub fn single(out: &mut Vec<u8>, meta: &crate::write::ChunkMeta, leaf: &Leaf,
 }
 
 /// Emit one location per data page. BYTE_ARRAY counts exclude length prefixes.
-pub fn multiple(out: &mut Vec<u8>, pages: &[(PageLocation, usize)], binary: bool) -> Outcome<Locations> {
+pub fn multiple(out: &mut Vec<u8>, pages: &[(PageLocation, usize)], leaf: &Leaf,
+                rows: usize, ordered: bool) -> Outcome<Locations> {
     use crate::write::{int, structs, varint};
+    if ordered && leaf.path.len() == 1 && leaf.max_rep == 0 && matches!(leaf.typ, 1 | 2) &&
+       crate::scan::signed(&leaf.annotations[0]) {
+        let index = crate::index::physical(out, leaf, rows, pages)?;
+        return Ok(Locations { offset: index.offset, column: Some(index.column) });
+    }
     let pos = out.len();
     structs(out, pages.len());
     for (page, _) in pages {
@@ -231,7 +237,7 @@ pub fn multiple(out: &mut Vec<u8>, pages: &[(PageLocation, usize)], binary: bool
         int(out, 0x16, page.first_row);
         out.push(0);
     }
-    if binary {
+    if leaf.typ == 6 {
         out.push(0x19);
         crate::properties::list(out, pages.len(), 6);
         for (_, n) in pages { varint(out, 2 * *n); }

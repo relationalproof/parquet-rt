@@ -654,8 +654,8 @@ pub fn rewrite_v2_as(file: &[u8], options: PhysicalV2, indexed: bool) -> Outcome
 }
 
 /// Preserve row groups and chunk statistics. Split on top-level row boundaries.
-/// Indexed multi-page chunks have an OffsetIndex. Chunk bounds are never
-/// copied into individual pages or used as per-page column index bounds.
+/// Indexed multi-page chunks have an OffsetIndex. Recompute ColumnIndex
+/// bounds on flat signed INT32 and INT64 leaves with TYPE_ORDER.
 pub fn rewrite_v2_pages(file: &[u8], options: PhysicalV2, page_rows: usize, indexed: bool) -> Outcome<Vec<u8>> {
     rewrite(file, options.layout(indexed, page_rows)?)
 }
@@ -836,7 +836,7 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
         let leaf = &leaves[i];
         let info = group.map(|g| &g.columns[i]);
         let locations = match info {
-            Some(_) if !positions.is_empty() => Some(crate::page_index::multiple(out, &positions, leaf.typ == 6)?),
+            Some(_) if !positions.is_empty() => Some(crate::page_index::multiple(out, &positions, leaf, rows, orders.get(i) == Some(&1))?),
             Some(col) if indexed && rows > 0 => {
                 Some(crate::page_index::single(out, &meta, leaf, col, nulls, count, orders.get(i) == Some(&1))?)
             }

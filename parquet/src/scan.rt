@@ -45,6 +45,11 @@ impl Matches {
     }
 }
 
+pub(crate) fn signed(label: &crate::Annotation) -> bool {
+    matches!(label.logical, None | Some(crate::LogicalType::Integer { signed: true, .. })) &&
+        matches!(label.converted, None | Some(15..=18))
+}
+
 /// Inclusive range. Trust page statistics only with TYPE_ORDER, and check
 /// every candidate value. CRCs are checked only for pages actually read.
 /// Use the full reader when validating a file or dealing with untrusted stats.
@@ -55,13 +60,7 @@ pub fn scan_range(file: &[u8], column: usize, low: i64, high: i64) -> Outcome<Ma
     if leaf.path.len() != 1 || leaf.max_rep != 0 || (leaf.typ != 1 && leaf.typ != 2) {
         return Err("expected flat signed integer");
     }
-    let label = &leaf.annotations[0];
-    let signed = match label.logical {
-        None => true,
-        Some(crate::LogicalType::Integer { signed, .. }) => signed,
-        _ => false,
-    };
-    if !signed || !matches!(label.converted, None | Some(15..=18)) {
+    if !signed(&leaf.annotations[0]) {
         return Err("unsupported integer annotation");
     }
     if meta.rows > 67108864 { return Err("too many scan rows"); }
