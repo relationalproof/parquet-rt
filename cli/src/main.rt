@@ -128,8 +128,46 @@ fn runs(out: &mut Vec<u8>, mut bytes: &[u8]) -> Outcome<()> {
     Ok(())
 }
 
+// Binary test bridge to a trusted parent. Only opaque key IDs cross the pipe.
+struct Pipe;
+
+impl parquet::crypto::Provider for Pipe {
+    fn apply(&mut self, op: parquet::crypto::Operation, key: &[u8], aad: &[u8], input: &[u8], expected: usize) -> Outcome<Vec<u8>> {
+        use std::io::{Read, Write};
+        use parquet::crypto::Operation;
+        let code = match op { Operation::OpenGcm => 1, Operation::VerifyFooter => 2 };
+        let mut tx = std::io::stdout();
+        let mut rx = std::io::stdin();
+        let err = "crypto provider failed";
+        tx.write_all(&[code]).map_err(|_| err)?;
+        for part in [key, aad, input] {
+            let size = u32::try_from(part.len()).map_err(|_| err)?;
+            tx.write_all(&size.to_le_bytes()).map_err(|_| err)?;
+            tx.write_all(part).map_err(|_| err)?;
+        }
+        tx.flush().map_err(|_| err)?;
+        let mut status = [0u8];
+        rx.read_exact(&mut status).map_err(|_| err)?;
+        if status[0] != 1 { return Err("crypto provider rejected module"); }
+        let mut result = vec![0u8; expected];
+        rx.read_exact(&mut result).map_err(|_| err)?;
+        Ok(result)
+    }
+}
+
 fn run() -> Outcome<()> {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() == 6 && args[1] == "crypto-footer" {
+        use parquet::crypto::{Algorithm, decrypt_footer};
+        let mode = match args[4].as_str() {
+            "gcm" => Algorithm::Gcm,
+            "ctr" => Algorithm::GcmCtr,
+            _ => return Err("unknown algorithm"),
+        };
+        let input = fs::read(args[2].as_str()).map_err(|_| "cannot read encrypted file")?;
+        let output = decrypt_footer(&input, mode, args[5].as_bytes(), &mut Pipe)?.bytes;
+        return fs::write(args[3].as_str(), &output[..]).map_err(|_| "cannot write output");
+    }
     if args.len() >= 5 && args[1] == "bloom" {
         let bytes = fs::read(args[2].as_str()).map_err(|_| "cannot read Bloom filter")?;
         let filter = parquet::BloomFilter::decode(&bytes)?;

@@ -1,0 +1,107 @@
+//! Parquet Encryption.md sections 4 and 5. Keys stay with the provider.
+use crate::{Outcome, compact::Reader};
+
+#[derive(Clone, Copy)]
+pub enum Algorithm {
+    Gcm,
+    GcmCtr,
+}
+
+#[derive(Clone, Copy)]
+pub enum Operation {
+    OpenGcm,
+    VerifyFooter,
+}
+
+/// The provider must authenticate before returning any plaintext. OpenGcm
+/// consumes nonce || ciphertext || tag. VerifyFooter consumes nonce ||
+/// plaintext || tag and returns an empty vector only on a valid signature.
+/// Resolve opaque key metadata only against caller-authorized keys.
+pub trait Provider {
+    fn apply(&mut self, op: Operation, key: &[u8], aad: &[u8], input: &[u8], expected: usize) -> Outcome<Vec<u8>>;
+}
+
+fn frame<'a>(r: &mut Reader<'a>) -> Outcome<&'a [u8]> {
+    let n = u32::from_le_bytes(r.take(4)?.try_into().unwrap()) as usize;
+    r.take(n)
+}
+
+fn algorithm(r: &mut Reader, expected: Algorithm, prefix: &[u8]) -> Outcome<Vec<u8>> {
+    let tag = match expected { Algorithm::Gcm => 1, Algorithm::GcmCtr => 2 };
+    if r.field(0)? != (tag, 12) { return Err("unexpected encryption algorithm"); }
+    let mut stored = None;
+    let mut unique = None;
+    let mut external = false;
+    let mut prev = 0;
+    loop {
+        let (id, ty) = r.field(prev)?;
+        match (id, ty) {
+            (0, _) => break,
+            (1, 8) => stored = Some(r.binary()?),
+            (2, 8) => unique = Some(r.binary()?),
+            (3, 1) => external = true,
+            (3, 2) => {}
+            _ => return Err("invalid encryption settings"),
+        }
+        prev = id;
+    }
+    if r.field(tag)?.0 != 0 { return Err("multiple encryption algorithms"); }
+    if external {
+        if stored.is_some() || prefix.is_empty() { return Err("external AAD prefix required"); }
+    } else if stored.unwrap_or(&[]) != prefix {
+        return Err("unexpected AAD prefix");
+    }
+    let id = unique.ok_or("missing file identifier")?;
+    if id.is_empty() { return Err("empty file identifier"); }
+    let mut aad = prefix.to_vec();
+    aad.extend_from_slice(id);
+    Ok(aad)
+}
+
+pub struct Footer {
+    pub bytes: Vec<u8>,
+    pub aad: Vec<u8>,
+    pub key: Vec<u8>,
+    pub start: usize,
+}
+
+pub fn decrypt_footer(file: &[u8], mode: Algorithm, prefix: &[u8], provider: &mut impl Provider) -> Outcome<Footer> {
+    let len = file.len();
+    let signed = file.starts_with(b"PAR1");
+    if len < 12 || (!signed && !file.starts_with(b"PARE")) || file[..4] != file[len-4..] {
+        return Err("bad encrypted file magic");
+    }
+    let size = u32::from_le_bytes(file[len-8..len-4].try_into().unwrap()) as usize;
+    if size > len - 12 { return Err("bad crypto footer length"); }
+    let start = len - 8 - size;
+    let mut r = Reader::new(&file[start..len-8]);
+    let field = if signed { 8 } else { 1 };
+    r.required(0, field, 12)?;
+    let aad = algorithm(&mut r, mode, prefix)?;
+    let mut key = Vec::new();
+    let (id, ty) = r.field(field)?;
+    if id != 0 {
+        if id != field + 1 || ty != 8 { return Err("invalid footer key metadata"); }
+        key = r.binary()?.to_vec();
+        r.end(id, 0)?;
+    }
+    let mut auth = aad.clone();
+    auth.push(0);
+    let bytes = if signed {
+        let plain = &r.data[..r.pos];
+        let mut message = r.take(12)?.to_vec();
+        message.extend_from_slice(plain);
+        message.extend_from_slice(r.take(16)?);
+        let result = provider.apply(Operation::VerifyFooter, &key, &auth, &message, 0)?;
+        if !result.is_empty() { return Err("unexpected verification output"); }
+        plain.to_vec()
+    } else {
+        let input = frame(&mut r)?;
+        if input.len() < 28 { return Err("short GCM footer"); }
+        let plain = provider.apply(Operation::OpenGcm, &key, &auth, input, input.len()-28)?;
+        if plain.len() != input.len()-28 { return Err("wrong footer length"); }
+        plain
+    };
+    if r.pos != r.data.len() { return Err("trailing crypto footer data"); }
+    Ok(Footer { bytes, aad, key, start })
+}

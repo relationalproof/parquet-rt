@@ -15,6 +15,7 @@ mod compact;
 mod compress;
 pub use compress::Compression;
 mod crc;
+pub mod crypto;
 mod gzip;
 mod huffman;
 mod index;
