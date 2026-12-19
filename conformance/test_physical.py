@@ -13,7 +13,9 @@ SHREDDED = {f"shredded_variant/{p.name}" for p in (CORPUS / "shredded_variant").
 GEO = {p.relative_to(CORPUS).as_posix() for p in (CORPUS / "data/geospatial").glob("*.parquet")}
 ALP = "data/alp_extended.zstd.parquet"
 FILE_GROUPS = {"data/file_reference.parquet", "data/file_reference_shapes.parquet"}
-PHYSICAL = FILE_GROUPS | SHREDDED | GEO | {ALP} | {f"data/{name}.parquet" for name in (
+VECTORS = {f"data/finite_vector_v{v}.parquet" for v in (1, 2)}
+EMPTY_PAGES = {f"data/empty_data_pages_v{v}.parquet" for v in (1, 2)}
+ARROW_FIXTURES = SHREDDED | GEO | {f"data/{name}.parquet" for name in (
     "delta_byte_array", "delta_encoding_optional_column", "delta_encoding_required_column",
     "alltypes_tiny_pages", "datapage_v2.snappy", "list_columns", "map_no_value",
     "nested_lists.snappy", "nested_maps.snappy", "nonnullable.impala", "null_list",
@@ -38,6 +40,9 @@ PHYSICAL = FILE_GROUPS | SHREDDED | GEO | {ALP} | {f"data/{name}.parquet" for na
 )}
 
 
+PHYSICAL = VECTORS | FILE_GROUPS | EMPTY_PAGES | {ALP} | ARROW_FIXTURES
+
+
 def rewrite(src, dst):
     subprocess.run([PQR, "physical", src, dst], check=True, timeout=10)
     return pq.read_table(dst)
@@ -48,7 +53,7 @@ class Physical(unittest.TestCase):
         self.assertEqual(len(SHREDDED), 137)
         self.assertEqual(len(GEO), 10)
         with tempfile.TemporaryDirectory() as d:
-            for name in sorted(PHYSICAL - FILE_GROUPS - {ALP}):
+            for name in sorted(ARROW_FIXTURES):
                 with self.subTest(file=name):
                     path = CORPUS / name
                     result = rewrite(path, Path(d) / "out")
@@ -66,6 +71,14 @@ class Physical(unittest.TestCase):
                                              b.drop_null().combine_chunks().buffers()[1].to_pybytes())
                         else:
                             self.assertTrue(a.equals(b))
+
+    def test_rewrite_empty_pages(self):
+        # The pinned PyArrow reader stops at the initial zero-value page.
+        # Use the Apache fixture's documented rows as an independent oracle.
+        with tempfile.TemporaryDirectory() as d:
+            for name in sorted(EMPTY_PAGES):
+                result = rewrite(CORPUS / name, Path(d) / "out")
+                self.assertEqual(result.to_pydict(), {"int64": [1, 2, 3]})
 
     def test_corrupt_dictionary_checksum(self):
         with tempfile.TemporaryDirectory() as d:

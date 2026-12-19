@@ -155,3 +155,34 @@ class Annotations(unittest.TestCase):
                     self.assertEqual(proc.returncode, 1)
                     self.assertIn(error, proc.stderr)
                     self.assertFalse(dst.exists())
+
+    def test_finite_vector_fallback(self):
+        import re
+        from conformance.test_physical import VECTORS
+
+        def as_lists(path):
+            # The pinned schema predates FINITE_VECTOR. Check preservation
+            # of every dimension, then expose ConvertedType.LIST to PyArrow.
+            data = path.read_bytes()
+            start = len(data) - 8 - int.from_bytes(data[-8:-4], "little")
+            footer = data[start:-8]
+            tag = re.compile(rb"\x4c\x0c\x28\x15(.)\x00\x00", re.DOTALL)
+            dimensions = [v[0] for v in tag.findall(footer)]
+            self.assertEqual(dimensions, [2 * n for n in (5, 3, 2, 2, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2)])
+            footer = tag.sub(b"", footer)
+            plain = data[:start] + footer + len(footer).to_bytes(4, "little") + b"PAR1"
+            return pq.read_table(pa.BufferReader(plain))
+
+        with tempfile.TemporaryDirectory() as d:
+            dst = Path(d) / "out"
+            for name in sorted(VECTORS):
+                src = CORPUS / name
+                subprocess.run([PQR, "physical", src, dst], timeout=5, check=True)
+                result = as_lists(dst)
+                self.assertEqual(result.shape, (6, 14))
+                self.assertTrue(result.equals(as_lists(src)))
+                self.assertEqual(result["vector_list"].to_pylist(), [
+                    [], [None], [[1, 2]], [[3, 4], [5, 6]], [None, [7, 8]], [[9, 10], None, [11, 12]],
+                ])
+                for i in range(6):
+                    self.assertEqual(result["vector_float"][i].as_py(), [i + 0.5, -0.0, 2**-149, -0.25, 100.0])

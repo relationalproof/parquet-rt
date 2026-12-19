@@ -109,6 +109,8 @@ def compatibility():
                f"Both APIs scan all files. The physical path has {len(PHYSICAL)} independent value checks.",
                f"{len(STRUCTURAL)} additional physical rewrites completed without a value oracle. These include",
                "negative fixtures. A structural rewrite is not evidence of correct logical interpretation.",
+               "For FILE and FINITE_VECTOR, the [annotation tests](../conformance/test_annotations.py) check",
+               "the tags and compare values as structs or lists in copies with the new logical tags removed.",
                "The 137 shredded Variant cases check stored fields and values, without reconstructing Variant objects.",
                "Separately, the [Variant validator](../conformance/test_variant.py) accepts 137 binary reference",
                "records and rejects all 14 invalid metadata/value pairs extracted from unannotated binary columns.",

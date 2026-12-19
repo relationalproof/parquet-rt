@@ -16,10 +16,12 @@ These cells reflect this fixture only.
 ## Apache corpus
 
 [Pinned corpus](https://github.com/apache/parquet-testing/tree/dd09f3582a7aa86ad6cc6d8445972c845b7b9698). Scanned 261 .parquet and .parquet.encrypted files.
-214 distinct files have passing value checks across the two APIs.
-Both APIs scan all files. The physical path has 212 independent value checks.
-20 additional physical rewrites completed without a value oracle. These include
+216 distinct files have passing value checks across the two APIs.
+Both APIs scan all files. The physical path has 216 independent value checks.
+16 additional physical rewrites completed without a value oracle. These include
 negative fixtures. A structural rewrite is not evidence of correct logical interpretation.
+For FILE and FINITE_VECTOR, the [annotation tests](../conformance/test_annotations.py) check
+the tags and compare values as structs or lists in copies with the new logical tags removed.
 The 137 shredded Variant cases check stored fields and values, without reconstructing Variant objects.
 Separately, the [Variant validator](../conformance/test_variant.py) accepts 137 binary reference
 records and rejects all 14 invalid metadata/value pairs extracted from unannotated binary columns.
@@ -84,8 +86,8 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/delta_encoding_required_column.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/delta_length_byte_array.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/dict-page-offset-zero.parquet` | values checked | values checked |
-| `data/empty_data_pages_v1.parquet` | values checked | rewritten, values unchecked |
-| `data/empty_data_pages_v2.parquet` | values checked | rewritten, values unchecked |
+| `data/empty_data_pages_v1.parquet` | values checked | values checked |
+| `data/empty_data_pages_v2.parquet` | values checked | values checked |
 | `data/encrypt_columns_and_footer.parquet.encrypted` | rejected — invalid Parquet magic | rejected — invalid Parquet magic |
 | `data/encrypt_columns_and_footer_aad.parquet.encrypted` | rejected — invalid Parquet magic | rejected — invalid Parquet magic |
 | `data/encrypt_columns_and_footer_bloom_filter.parquet.encrypted` | rejected — invalid Parquet magic | rejected — invalid Parquet magic |
@@ -96,8 +98,8 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/external_key_material_java.parquet.encrypted` | rejected — invalid Parquet magic | rejected — invalid Parquet magic |
 | `data/file_reference.parquet` | rejected — nested schema | values checked |
 | `data/file_reference_shapes.parquet` | rejected — nested schema | values checked |
-| `data/finite_vector_v1.parquet` | rejected — nested schema | rewritten, values unchecked |
-| `data/finite_vector_v2.parquet` | rejected — nested schema | rewritten, values unchecked |
+| `data/finite_vector_v1.parquet` | rejected — nested schema | values checked |
+| `data/finite_vector_v2.parquet` | rejected — nested schema | values checked |
 | `data/fixed_length_byte_array.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/fixed_length_decimal.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/fixed_length_decimal_legacy.parquet` | rejected — expected flat INT32 or INT64 | values checked |

@@ -31,11 +31,7 @@ BAD_CRC = "data/datapage_v1-corrupt-checksum.parquet"
 # this distinction in the report, including upstream negative test inputs.
 STRUCTURAL = BAD_VARIANTS | {
     "bad_data/ARROW-GH-43605.parquet",
-    "data/finite_vector_v1.parquet",
-    "data/finite_vector_v2.parquet",
     "data/incorrect_map_schema.parquet",
-    "data/empty_data_pages_v1.parquet",
-    "data/empty_data_pages_v2.parquet",
 }
 PHYSICAL_CRC = "data/rle-dict-uncompressed-corrupt-checksum.parquet"
 
