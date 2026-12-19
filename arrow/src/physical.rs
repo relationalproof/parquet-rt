@@ -1,6 +1,8 @@
-//! Typed Parquet FLOAT/DOUBLE I/O. Decode the writer's seed outside the timer.
+//! Typed Parquet floating-point and binary I/O. Decode the writer's seed outside the timer.
 use super::*;
-use parquet::data_type::{DataType as Physical, DoubleType, FloatType};
+use parquet::data_type::{
+    ByteArrayType, DataType as Physical, DoubleType, FixedLenByteArrayType, FloatType,
+};
 
 fn read<T: Physical>(data: Bytes, optional: bool, result: &mut (Vec<T::T>, Vec<i16>)) {
     let (out, levels) = result;
@@ -35,13 +37,14 @@ fn run_typed<T: Physical>(
     args: &[String],
     input: Bytes,
     n: usize,
+    plain_size: impl Fn(&[T::T]) -> usize,
     bytes: impl Fn(&T::T, &mut Vec<u8>),
 ) -> Vec<u8> {
     let reuse = args[1].contains("-reuse-");
-    let optional = args[1].starts_with("fp-nullable-");
+    let optional = args[1].starts_with("fp-nullable-") || args[1].starts_with("binary-");
     if args[1].ends_with("-read") {
         let (values, levels) = timed_output(n, reuse, |v| read::<T>(input.clone(), optional, v));
-        let mut result = Vec::with_capacity(std::mem::size_of_val(values.as_slice()));
+        let mut result = Vec::with_capacity(plain_size(&values));
         result.extend(levels.into_iter().map(|d| d as u8));
         for v in &values {
             bytes(v, &mut result);
@@ -58,15 +61,20 @@ fn run_typed<T: Physical>(
         rows
     };
     let repetition = if optional { "OPTIONAL" } else { "REQUIRED" };
-    let size = std::mem::size_of_val(values.as_slice());
+    let size = plain_size(&values);
+    let physical = match args[5].as_str() {
+        "FIXED_LEN_BYTE_ARRAY" => "FIXED_LEN_BYTE_ARRAY (16)",
+        name => name,
+    };
     let schema = Arc::new(
-        parse_message_type(&format!("message schema {{ {repetition} {} x; }}", args[5])).unwrap(),
+        parse_message_type(&format!("message schema {{ {repetition} {physical} x; }}")).unwrap(),
     );
     let props = Arc::new(
         WriterProperties::builder()
             .set_writer_version(WriterVersion::PARQUET_2_0)
             .set_encoding(match args[6].as_str() {
                 "plain" => Encoding::PLAIN,
+                "length" => Encoding::DELTA_LENGTH_BYTE_ARRAY,
                 "split" => Encoding::BYTE_STREAM_SPLIT,
                 _ => panic!("invalid encoding"),
             })
@@ -103,12 +111,29 @@ fn run_typed<T: Physical>(
 
 pub fn run(args: &[String], input: Bytes, n: usize) -> Vec<u8> {
     match args[5].as_str() {
-        "FLOAT" => run_typed::<FloatType>(args, input, n, |v, out| {
+        "FLOAT" => run_typed::<FloatType>(args, input, n, std::mem::size_of_val, |v, out| {
             out.extend_from_slice(&v.to_le_bytes())
         }),
-        "DOUBLE" => run_typed::<DoubleType>(args, input, n, |v, out| {
+        "DOUBLE" => run_typed::<DoubleType>(args, input, n, std::mem::size_of_val, |v, out| {
             out.extend_from_slice(&v.to_le_bytes())
         }),
-        _ => panic!("expected FLOAT or DOUBLE"),
+        "BYTE_ARRAY" => run_typed::<ByteArrayType>(
+            args,
+            input,
+            n,
+            |values| values.iter().map(|v| 4 + v.len()).sum(),
+            |v, out| {
+                out.extend_from_slice(&(v.len() as u32).to_le_bytes());
+                out.extend_from_slice(v.data());
+            },
+        ),
+        "FIXED_LEN_BYTE_ARRAY" => run_typed::<FixedLenByteArrayType>(
+            args,
+            input,
+            n,
+            |values| values.len() * 16,
+            |v, out| out.extend_from_slice(v.data()),
+        ),
+        _ => panic!("unknown physical benchmark type"),
     }
 }

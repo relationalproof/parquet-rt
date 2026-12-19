@@ -328,17 +328,19 @@ fn physical_options(enc: &str, compression_name: &str, crc: bool) -> Outcome<par
 }
 
 // Both benchmark writers take a Parquet seed and decode it before timing.
-fn float_io(args: &[String], input: &[u8]) -> Outcome<Vec<u8>> {
+fn physical_io(args: &[String], input: &[u8]) -> Outcome<Vec<u8>> {
     let n = number(&args[4])?;
     let reuse = args[1].contains("-reuse-");
-    let optional = args[1].starts_with("fp-nullable-");
+    let optional = args[1].starts_with("fp-nullable-") || args[1].starts_with("binary-");
     let typ = match args[5].as_str() {
-        "FLOAT" => 4, "DOUBLE" => 5, _ => return Err("expected FLOAT or DOUBLE"),
+        "FLOAT" => 4, "DOUBLE" => 5, "BYTE_ARRAY" => 6, "FIXED_LEN_BYTE_ARRAY" => 7,
+        _ => return Err("unknown physical benchmark type"),
     };
     let validate = |table: &parquet::PhysicalTable| {
         let cols = table.columns();
-        if cols.len() != 1 || cols[0].typ != typ || cols[0].max_def != optional as usize || cols[0].max_rep != 0 {
-            return Err("wrong floating-point column shape");
+        if cols.len() != 1 || cols[0].typ != typ || (typ == 7 && cols[0].width != 16) ||
+           cols[0].max_def != optional as usize || cols[0].max_rep != 0 {
+            return Err("wrong physical column shape");
         }
         Ok(())
     };
@@ -356,7 +358,7 @@ fn float_io(args: &[String], input: &[u8]) -> Outcome<Vec<u8>> {
         let options = physical_options(&args[6], &args[7], false)?;
         let page = if optional { number(&args[8])? } else { usize::MAX };
         flat_cli::output(n, reuse, |out| table.write_v2_pages(out, options, page))
-    } else { Err("invalid floating-point arguments") }
+    } else { Err("invalid physical benchmark arguments") }
 }
 
 fn run() -> Outcome<()> {
@@ -434,10 +436,11 @@ fn run() -> Outcome<()> {
         return parquet::validate_variant_parts(&m, &v);
     }
     let command = args.get(1).map(|s| s.as_str()).unwrap_or("");
-    if matches!(command, "fp-write" | "fp-reuse-write" | "fp-read" | "fp-reuse-read" |
+    if matches!(command, "binary-write" | "binary-reuse-write" | "binary-read" | "binary-reuse-read" |
+                "fp-write" | "fp-reuse-write" | "fp-read" | "fp-reuse-read" |
                 "fp-nullable-write" | "fp-nullable-reuse-write" | "fp-nullable-read" | "fp-nullable-reuse-read") && args.len() >= 6 {
         let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
-        let out = float_io(&args, &data)?;
+        let out = physical_io(&args, &data)?;
         return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write output");
     }
     if (command.starts_with("flat-") || command.starts_with("list-")) && args.len() >= 5 {

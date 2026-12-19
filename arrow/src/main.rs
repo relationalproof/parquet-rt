@@ -1,7 +1,7 @@
 //! Independent reference implementation and benchmark driver.
 mod flat;
-mod fp;
 mod list;
+mod physical;
 use std::{env, fs, hint::black_box, sync::Arc, time::Instant};
 
 use arrow_array::{Array, Int64Array, RecordBatch};
@@ -359,7 +359,11 @@ fn main() {
         | "fp-nullable-read"
         | "fp-nullable-reuse-read"
         | "fp-nullable-write"
-        | "fp-nullable-reuse-write" => fp::run(&args, input, n),
+        | "fp-nullable-reuse-write"
+        | "binary-read"
+        | "binary-write"
+        | "binary-reuse-read"
+        | "binary-reuse-write" => physical::run(&args, input, n),
         "list-read"
         | "list-write"
         | "list-reuse-read"
