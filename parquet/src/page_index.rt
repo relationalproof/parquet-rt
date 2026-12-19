@@ -218,3 +218,26 @@ pub fn single(out: &mut Vec<u8>, meta: &crate::write::ChunkMeta, leaf: &Leaf,
     locations.column = Some((start, out.len() - start));
     Ok(locations)
 }
+
+/// Emit one location per data page. BYTE_ARRAY counts exclude length prefixes.
+pub fn multiple(out: &mut Vec<u8>, pages: &[(PageLocation, usize)], binary: bool) -> Outcome<Locations> {
+    use crate::write::{int, structs, varint};
+    let pos = out.len();
+    structs(out, pages.len());
+    for (page, _) in pages {
+        if page.size > 0x7fffffff { return Err("page location too large"); }
+        int(out, 0x16, page.offset);
+        int(out, 0x15, page.size);
+        int(out, 0x16, page.first_row);
+        out.push(0);
+    }
+    if binary {
+        out.push(0x19);
+        crate::properties::list(out, pages.len(), 6);
+        for (_, n) in pages { varint(out, 2 * *n); }
+    }
+    out.push(0);
+    let len = out.len()-pos;
+    if len > 0x7fffffff { return Err("offset index too large"); }
+    Ok(Locations { offset: (pos, len), column: None })
+}

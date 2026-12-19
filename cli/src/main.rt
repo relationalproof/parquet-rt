@@ -540,10 +540,11 @@ fn run() -> Outcome<()> {
         }
         return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write summary groups");
     }
-    if args.len() == 6 && matches!(command, "physical-indexed" | "physical-v2") {
+    if matches!(args.len(), 6 | 7) && matches!(command, "physical-indexed" | "physical-v2") {
         let options = physical_options(&args[4], &args[5], true)?;
         let file = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
-        let out = parquet::rewrite_v2_as(&file, options, command == "physical-indexed")?;
+        let page_rows = if args.len() == 7 { number(&args[6])? } else { usize::MAX };
+        let out = parquet::rewrite_v2_pages(&file, options, page_rows, command == "physical-indexed")?;
         return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write physical V2 file");
     }
     if (args.len() == 4 && (matches!(command, "headers" | "details" | "page-index" | "metadata" | "inspect" | "rewrite" | "with-bloom")

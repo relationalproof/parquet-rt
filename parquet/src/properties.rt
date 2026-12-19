@@ -12,7 +12,7 @@ fn field(out: &mut Vec<u8>, prev: &mut u8, id: u8, ty: u8) {
     *prev = id;
 }
 
-fn list(out: &mut Vec<u8>, n: usize, ty: u8) {
+pub(crate) fn list(out: &mut Vec<u8>, n: usize, ty: u8) {
     out.push(((n.min(15) as u8) << 4) | ty);
     if n >= 15 { varint(out, n); }
 }
@@ -120,13 +120,13 @@ pub fn page_encodings(out: &mut Vec<u8>, prev: &mut u8, meta: &ChunkMeta, v2: bo
     if fallback > 0 { encoding(out, kind, 0, fallback); }
 }
 
-pub fn column(out: &mut Vec<u8>, info: &ColumnInfo, meta: &ChunkMeta, v2: bool) {
+pub fn column(out: &mut Vec<u8>, info: &ColumnInfo, meta: &ChunkMeta, v2: bool, pages: usize) {
     let mut prev = if meta.dict_size > 0 { 11 } else { 9 };
     if let Some(s) = &info.statistics {
         field(out, &mut prev, 12, 12);
         stats(out, s);
     }
-    page_encodings(out, &mut prev, meta, v2, 1, 0);
+    page_encodings(out, &mut prev, meta, v2, pages, 0);
     if let Some(s) = &info.size_stats {
         field(out, &mut prev, 16, 12);
         size_stats(out, s);

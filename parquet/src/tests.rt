@@ -1205,3 +1205,40 @@ fn physical_split_tiles_and_tails() {
         }
     }
 }
+
+#[test]
+fn physical_page_limits_and_offsets() {
+    let values: Vec<i64> = (0..79).map(|i| i%11-5).collect();
+    let src = encode(&[col("x", &values)], 42, 11).unwrap();
+    let table = decode_physical(&src).unwrap();
+    let mut data = Vec::new();
+    let plain = PhysicalV2::default();
+    assert!(table.write_v2_pages(&mut data, plain, 0).is_err());
+    assert!(rewrite_v2_pages(&src, plain, 0, true).is_err());
+    for encoding in [Encoding::Plain, Encoding::Dictionary, Encoding::Delta, Encoding::ByteStreamSplit] {
+        let options = PhysicalV2 { encoding, codec: Compression::Snappy, crc: true };
+        for limit in [1, 7, 41, 42, 79, usize::MAX] {
+            table.write_v2_pages(&mut data, options, limit).unwrap();
+            assert_eq!(decode(&data).unwrap()[0].values, values);
+            let meta = metadata(&data).unwrap();
+            assert_eq!(meta.groups.len(), 1);
+            let column = &meta.groups[0].columns[0];
+            assert_eq!(column.encoding_stats.as_ref().unwrap().last().unwrap().count, 1+78/limit);
+            let result = rewrite_v2_pages(&src, options, limit, true).unwrap();
+            assert_eq!(decode(&result).unwrap()[0].values, values);
+            let groups = metadata(&result).unwrap().groups;
+            assert_eq!(groups.len(), 2);
+            for group in groups {
+                let c = &group.columns[0];
+                let index = c.page_index(&result, &table.columns()[0], group.rows).unwrap().unwrap();
+                assert_eq!(index.locations.len(), 1 + (group.rows-1)/limit);
+                let mut offset = c.data_offset;
+                for (i, location) in index.locations.iter().enumerate() {
+                    assert_eq!((location.first_row, location.offset), (i*limit, offset));
+                    offset += location.size;
+                }
+                assert_eq!(offset, c.end);
+            }
+        }
+    }
+}
