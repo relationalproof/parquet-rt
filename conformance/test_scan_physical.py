@@ -1,4 +1,5 @@
 """Range scans of flat physical leaves with independent value oracles."""
+import math
 from pathlib import Path
 import struct
 import subprocess
@@ -120,3 +121,97 @@ class PhysicalScan(unittest.TestCase):
             self.binary(self.src, b"", b"z")
         with self.assertRaisesRegex(ValueError, "expected flat"):
             self.binary(self.src, b"", b"z", 1)
+
+    def floating(self, path, column, *bounds):
+        self.out.unlink(missing_ok=True)
+        kind = "scan-float" if bounds else "scan-nan"
+        process = subprocess.run([PQR, kind, path, self.out, str(column), *map(str, bounds)],
+                                 capture_output=True, timeout=10)
+        if process.returncode == 1 and not self.out.exists():
+            raise ValueError(process.stderr.decode().strip())
+        process.check_returncode()
+        data = self.out.read_bytes()
+        groups, decoded, skipped = struct.unpack_from("<3Q", data)
+        self.assertEqual(groups, 0)
+        return decoded, skipped, list(struct.iter_unpack("<Qd" if bounds else "<QQ", data[24:]))
+
+    def test_apache_float_scan(self):
+        self.src.write_bytes((CORPUS / "data/floating_orders_nan_count.parquet").read_bytes())
+        reference = pq.read_table(self.src)
+        run(PQR, "physical-indexed", self.src, self.dst, "dict", "snappy", "2")
+        for column, chunked in enumerate(reference.columns):
+            array = chunked.combine_chunks()
+            size = array.type.bit_width//8
+            raw = array.buffers()[1].to_pybytes()
+            values = array.to_pylist()
+            nans = [(i, int.from_bytes(raw[i*size:i*size+size], "little"))
+                    for i, v in enumerate(values) if v is not None and math.isnan(v)]
+            for path in (self.src, self.dst):
+                with self.subTest(column=column, path=path):
+                    self.assertEqual(self.floating(path, column)[2], nans)
+                    for lo, hi in ((-math.inf, math.inf), (0, 0), (-2, 3)):
+                        actual = self.floating(path, column, lo, hi)[2]
+                        expected = [(i, v) for i, v in enumerate(values) if v is not None and lo <= v <= hi]
+                        # Preserve the signs of zeros in returned results.
+                        self.assertEqual([struct.pack("<Qd", *pair) for pair in actual],
+                                         [struct.pack("<Qd", *pair) for pair in expected])
+            self.assertEqual(self.floating(self.src, column, -math.inf, math.inf)[:2],
+                             (4, 1) if column % 2 == 0 else (5, 0))
+
+    def test_float_scan_orders(self):
+        for typ, inf in ((pa.float16(), 0x7c00), (pa.float32(), 0x7f800000),
+                         (pa.float64(), 0x7ff0000000000000)):
+            width = typ.bit_width//8
+            sign = 1 << (typ.bit_width-1)
+            bits = [inf + 1, sign + inf + 2, None, None, sign, 0, 1, sign+1, inf, sign+inf]
+            valid = sum((v is not None) << i for i, v in enumerate(bits))
+            raw = b"".join((v or 0).to_bytes(width, "little") for v in bits)
+            array = pa.Array.from_buffers(typ, len(bits), [pa.py_buffer(valid.to_bytes(2, "little")),
+                                                           pa.py_buffer(raw)])
+            pq.write_table(pa.table({"v": array}), self.src, use_dictionary=False, write_statistics=False)
+            data = self.src.read_bytes()
+            meta = footer(data)
+            meta.column_orders = [spec.ColumnOrder(IEEE_754_TOTAL_ORDER=spec.IEEE754TotalOrder())]
+            self.src.write_bytes(replace_footer(data, meta))
+            for enc in ("plain", "dict", "split"):
+                with self.subTest(typ=typ, enc=enc):
+                    run(PQR, "physical-indexed", self.src, self.dst, enc, "snappy", "2")
+                    self.assertEqual(self.floating(self.dst, 0),
+                                     (1, 4, [(0, inf+1), (1, sign+inf+2)]))
+                    decoded, skipped, hits = self.floating(self.dst, 0, -0.0, 0.0)
+                    # The subnormal and infinity pairs also straddle zero.
+                    self.assertEqual((decoded, skipped), (3, 2))
+                    self.assertEqual([(i, math.copysign(1, v)) for i, v in hits], [(4, -1), (5, 1)])
+                    tiny = array[6].as_py()
+                    self.assertEqual(self.floating(self.dst, 0, tiny, tiny)[2], [(6, tiny)])
+                    self.assertEqual(self.floating(self.dst, 0, math.inf, math.inf)[2], [(8, math.inf)])
+            no_order = self.dst.read_bytes()
+            meta = footer(no_order)
+            meta.column_orders = None
+            self.dst.write_bytes(replace_footer(no_order, meta))
+            self.assertEqual(self.floating(self.dst, 0)[:2], (5, 0))
+            self.assertEqual(self.floating(self.dst, 0, 0, 0)[:2], (5, 0))
+
+    def test_legacy_float_scan_bounds(self):
+        pq.write_table(pa.table({"f": [1., math.nan, None, 2.]}), self.src, write_page_index=True)
+        data = self.src.read_bytes()
+
+        def legacy(index):
+            index.min_values[0] = index.max_values[0] = struct.pack("<d", math.nan)
+            index.nan_counts = None
+
+        self.dst.write_bytes(modify(data, "column_index", legacy))
+        self.assertEqual(self.floating(self.dst, 0, 2, 2), (1, 0, [(3, 2.)]))
+        self.assertEqual(self.floating(self.dst, 0)[2][0][0], 1)
+        for lo, hi in ((math.nan, 1), (1, math.nan), (1, -1)):
+            with self.assertRaisesRegex(ValueError, "invalid floating range"):
+                self.floating(self.dst, 0, lo, hi)
+        for edit, error in [(lambda x: x.min_values.__setitem__(0, b"x"), "invalid floating bound"),
+                            (lambda x: x.min_values.__setitem__(0, struct.pack("<d", 5)), "reversed"),
+                            (lambda x: setattr(x, "nan_counts", [5]), "inconsistent NaN")]:
+            self.dst.write_bytes(modify(data, "column_index", edit))
+            with self.assertRaisesRegex(ValueError, error):
+                self.floating(self.dst, 0, 2, 2)
+        pq.write_table(pa.table({"n": [1, 2]}), self.dst)
+        with self.assertRaisesRegex(ValueError, "expected floating"):
+            self.floating(self.dst, 0)

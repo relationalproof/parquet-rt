@@ -424,6 +424,18 @@ fn run() -> Outcome<()> {
         let out = scan_output(hits, u64::to_le_bytes);
         return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write scan");
     }
+    if (args.len() == 7 && args[1] == "scan-float") || (args.len() == 5 && args[1] == "scan-nan") {
+        let file = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
+        let column = number(&args[4])?;
+        let out = if args[1] == "scan-nan" {
+            scan_output(parquet::scan_nan(&file, column)?, u64::to_le_bytes)
+        } else {
+            let low = args[5].parse::<f64>().map_err(|_| "invalid lower bound")?;
+            let high = args[6].parse::<f64>().map_err(|_| "invalid upper bound")?;
+            scan_output(parquet::scan_float_range(&file, column, low, high)?, f64::to_le_bytes)
+        };
+        return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write scan");
+    }
     if args.len() == 7 && args[1] == "scan-binary" {
         let file = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
         let low = fs::read(args[5].as_str()).map_err(|_| "cannot read lower bound")?;

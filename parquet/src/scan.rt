@@ -426,3 +426,78 @@ pub fn scan_binary_range(file: &[u8], column: usize, low: &[u8], high: &[u8]) ->
         Ok(Some(value.to_vec()))
     })
 }
+
+fn float_width(meta: &crate::Metadata, column: usize) -> Outcome<usize> {
+    let leaf = meta.schema.get(column).ok_or("unknown scan column")?;
+    let a = leaf.annotations.last().ok_or("missing scan annotation")?;
+    if a.converted.is_none() && matches!((leaf.typ, a.logical),
+            (4 | 5, None) | (7, Some(crate::LogicalType::Float16))) {
+        Ok(leaf.width)
+    } else { Err("expected floating column") }
+}
+
+fn number(bytes: &[u8], width: usize) -> Outcome<f64> {
+    if bytes.len() != width { return Err("invalid floating bound"); }
+    if width == 8 { return Ok(f64::from_le_bytes(bytes.try_into().unwrap())); }
+    if width == 4 { return Ok(f32::from_le_bytes(bytes.try_into().unwrap()) as f64); }
+    // Binary16 subnormals are multiples of 2^-24. Re-bias the other
+    // exponents and align the ten fraction bits with the binary64 field.
+    let bits = u16::from_le_bytes(bytes.try_into().unwrap()) as u64;
+    let exp = (bits >> 10) & 31;
+    let fraction = bits & 1023;
+    let magnitude = if exp == 0 { fraction as f64 / 16777216.0 } else {
+        let exponent = if exp == 31 { 2047 } else { exp + 1008 };
+        f64::from_bits((exponent << 52) | (fraction << 42))
+    };
+    Ok(if bits & 32768 != 0 { -magnitude } else { magnitude })
+}
+
+fn nan_count(index: &ColumnIndex, i: usize, n: usize) -> Outcome<Option<usize>> {
+    let Some(counts) = &index.nan_counts else { return Ok(None); };
+    if counts[i] > n - index.null_counts.as_ref().map_or(0, |v| v[i]) {
+        return Err("inconsistent NaN count");
+    }
+    Ok(Some(counts[i]))
+}
+
+/// Numeric FLOAT16, FLOAT or DOUBLE range. Both zeros compare equal.
+/// NaNs never match. Smaller formats widen exactly to binary64.
+pub fn scan_float_range(file: &[u8], column: usize, low: f64, high: f64) -> Outcome<Matches<f64>> {
+    if !(low <= high) { return Err("invalid floating range"); }
+    let meta = crate::metadata(file)?;
+    let width = float_width(&meta, column)?;
+    let order = meta.orders.get(column).copied().unwrap_or(0);
+    // A single Bloom key for zero would miss the opposite zero sign.
+    physical(file, meta, column, matches!(order, 1 | 2), None, |index, i, n| {
+        let nan = nan_count(index, i, n)?;
+        if let (Some(count), Some(nulls)) = (nan, &index.null_counts) {
+            if count + nulls[i] == n { return Ok(true); }
+        }
+        let min = number(index.min[i], width)?;
+        let max = number(index.max[i], width)?;
+        // Only total order gives all-NaN extrema a pruning meaning.
+        // Ignore an individual legacy NaN bound via unordered comparisons.
+        if order == 2 && min.is_nan() && max.is_nan() { return Ok(true); }
+        if max < min { return Err("reversed page bounds"); }
+        Ok(high < min || low > max)
+    }, |value| {
+        let v = number(value, width)?;
+        Ok((low <= v && v <= high).then_some(v))
+    })
+}
+
+/// Match NaNs, preserving sign, signaling bit and payload in the low
+/// 16, 32 or 64 bits. A missing NaN count never excludes a candidate.
+pub fn scan_nan(file: &[u8], column: usize) -> Outcome<Matches<u64>> {
+    let meta = crate::metadata(file)?;
+    let width = float_width(&meta, column)?;
+    let ordered = matches!(meta.orders.get(column), Some(1 | 2));
+    physical(file, meta, column, ordered, None, |index, i, n| {
+        Ok(nan_count(index, i, n)? == Some(0))
+    }, |value| {
+        if !number(value, width)?.is_nan() { return Ok(None); }
+        let mut word = [0; 8];
+        word[..width].copy_from_slice(value);
+        Ok(Some(u64::from_le_bytes(word)))
+    })
+}
