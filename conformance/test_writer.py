@@ -77,3 +77,26 @@ class Writer(unittest.TestCase):
                             expected_pages.append(f"{g} {c} {first} {page.count(None)} {low} {high}")
                 pages = subprocess.check_output([RS, "indexes", dst], text=True).splitlines()
                 self.assertEqual(pages, expected_pages)
+
+    def test_large_compressed_pages(self):
+        import random
+        import pyarrow as pa
+        rng = random.Random(1049)
+        # One incompressible 128 KiB prefix, then repeated substrings,
+        # overlapping matches and an incompressible tail.
+        noise = [rng.randrange(-2**63, 2**63) for _ in range(16384)]
+        values = noise + list(range(159)) * 150 + [0] * 4096 + noise[:47]
+        table = pa.table({"v": values})
+        with tempfile.TemporaryDirectory() as folder:
+            src, dst = Path(folder) / "src", Path(folder) / "dst"
+            pq.write_table(table, src, compression=None, use_dictionary=False)
+            for name in ("gzip", "zstd", "snappy", "lz4"):
+                with self.subTest(codec=name):
+                    subprocess.run([PQR, name, src, dst, "50000", "50000"], check=True, timeout=10)
+                    meta = pq.ParquetFile(dst).metadata
+                    self.assertEqual(meta.num_row_groups, 1)
+                    col = meta.row_group(0).column(0)
+                    self.assertEqual(col.compression, name.upper())
+                    self.assertLess(col.total_compressed_size, col.total_uncompressed_size)
+                    self.assertTrue(pq.read_table(dst, page_checksum_verification=True).equals(table))
+                    self.assertEqual(inspect(dst), expected(table))

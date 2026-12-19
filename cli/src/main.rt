@@ -129,7 +129,16 @@ fn run() -> Outcome<()> {
         let v = fs::read(args[3].as_str()).map_err(|_| "cannot read Variant value")?;
         return parquet::validate_variant_parts(&m, &v);
     }
-    if args.len() == 4 && (args[1] == "metadata" || args[1] == "inspect" || args[1] == "rewrite" || args[1] == "with-bloom" || args[1].starts_with("physical") || args[1] == "snappy" || args[1] == "lz4" || args[1] == "gzip" || args[1] == "zstd") {
+    let command = args.get(1).map(|s| s.as_str()).unwrap_or("");
+    let codec = match command {
+        "snappy" => Some(parquet::Compression::Snappy),
+        "zstd" => Some(parquet::Compression::Zstd),
+        "gzip" => Some(parquet::Compression::Gzip),
+        "lz4" => Some(parquet::Compression::Lz4Raw),
+        _ => None,
+    };
+    if (args.len() == 4 && (matches!(command, "metadata" | "inspect" | "rewrite" | "with-bloom")
+        || command.starts_with("physical"))) || (codec.is_some() && matches!(args.len(), 4 | 6)) {
         let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
         let bytes = if args[1] == "metadata" {
             metadata(&data)?
@@ -154,13 +163,10 @@ fn run() -> Outcome<()> {
             inspect(&data)?
         } else {
             let (cols, fields) = parquet::decode_table(&data)?;
-            let codec = match args[1].as_str() {
-                "snappy" => parquet::Compression::Snappy,
-                "zstd" => parquet::Compression::Zstd,
-                "gzip" => parquet::Compression::Gzip,
-                _ => parquet::Compression::Lz4Raw,
-            };
-            parquet::encode_table_compressed(&cols, &fields, 1024, 256, codec)?
+            let (group, page) = if args.len() == 6 {
+                (number(&args[4])?, number(&args[5])?)
+            } else { (1024, 256) };
+            parquet::encode_table_compressed(&cols, &fields, group, page, codec.ok_or("unknown codec")?)?
         };
         return fs::write(args[3].as_str(), &bytes[..]).map_err(|_| "cannot write output");
     }
