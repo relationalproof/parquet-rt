@@ -403,10 +403,24 @@ fn run() -> Outcome<()> {
         "lz4" => Some(parquet::Compression::Lz4Raw),
         _ => None,
     };
-    if matches!(command, "variants" | "variants-compatible" | "unshred" | "shred") && args.len() >= 5 {
+    if matches!(command, "variant-entries" | "variant-entries-compatible" | "variants" | "variants-compatible" | "unshred" | "shred") && args.len() >= 5 {
         let file = fs::read(args[2].as_str()).map_err(|_| "cannot read file")?;
         let table = parquet::decode_physical(&file)?;
         let path: Vec<_> = args[4..].iter().map(|s| s.as_str()).collect();
+        if command.starts_with("variant-entries") {
+            let entries = if command == "variant-entries" { table.variant_entries(&path)? }
+                          else { table.variant_entries_compatible(&path)? };
+            let mut out = Vec::new();
+            for e in entries {
+                out.extend_from_slice(&[e.repetition, e.definition]);
+                if let Some(v) = e.record {
+                    put(&mut out, v.metadata.len() + v.value.len());
+                    out.extend_from_slice(v.metadata);
+                    out.extend_from_slice(&v.value);
+                } else { put(&mut out, 0); }
+            }
+            return fs::write(args[3].as_str(), out).map_err(|_| "cannot write Variant entries");
+        }
         let rows = if command != "variants-compatible" { table.variants(&path)? } else { table.variants_compatible(&path)? };
         if command == "unshred" || command == "shred" {
             let name = path[path.len() - 1];

@@ -48,7 +48,7 @@ mod variant;
 mod shred;
 mod shred_write;
 pub use shred_write::{encode_variants, encode_shredded_variants};
-pub use shred::VariantRecord;
+pub use shred::{VariantEntry, VariantRecord};
 pub use variant::{variant_fields, validate_variant, validate_variant_parts};
 mod wire;
 pub use wire::PageHeader;

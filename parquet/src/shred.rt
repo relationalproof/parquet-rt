@@ -288,46 +288,83 @@ impl<'a> Node<'a> {
     }
 }
 
+/// One position in the required metadata leaf. The levels describe
+/// ancestors through the Variant group, excluding its shredded children.
+pub struct VariantEntry<'a> {
+    pub repetition: u8,
+    pub definition: u8,
+    pub record: Option<VariantRecord<'a>>,
+}
+
 impl PhysicalTable {
     /// Reassemble one binary Variant per row. A null Parquet group is None.
     pub fn variants(&self, path: &[&str]) -> Outcome<Vec<Option<VariantRecord<'_>>>> {
-        self.reconstruct(path, false)
+        self.reconstruct(path, false, false, |v| v.record)
     }
 
     /// Additionally tolerate omitted value columns and optional field groups.
     /// Shredded fields take precedence over overlapping residual object keys.
     pub fn variants_compatible(&self, path: &[&str]) -> Outcome<Vec<Option<VariantRecord<'_>>>> {
-        self.reconstruct(path, true)
+        self.reconstruct(path, true, false, |v| v.record)
     }
 
-    fn reconstruct(&self, path: &[&str], compat: bool) -> Outcome<Vec<Option<VariantRecord<'_>>>> {
+    /// Retain the repetition and definition levels of every occurrence,
+    /// including placeholders for empty lists and absent ancestors.
+    pub fn variant_entries(&self, path: &[&str]) -> Outcome<Vec<VariantEntry<'_>>> {
+        self.reconstruct(path, false, true, |v| v)
+    }
+
+    pub fn variant_entries_compatible(&self, path: &[&str]) -> Outcome<Vec<VariantEntry<'_>>> {
+        self.reconstruct(path, true, true, |v| v)
+    }
+
+    fn reconstruct<'a, T>(&'a self, path: &[&str], compat: bool, repeated: bool,
+                          emit: impl Fn(VariantEntry<'a>) -> T) -> Outcome<Vec<T>> {
         let depth = path.len().checked_sub(1).ok_or("empty Variant path")?;
         let cols: Vec<&Leaf> = self.columns().iter().filter(|l| l.path.len() > depth &&
             l.path.iter().zip(path).all(|(a, b)| a.as_str() == *b)).collect();
         let first = cols.first().ok_or("unknown Variant path")?;
-        if !matches!(first.annotations[depth].logical, Some(LogicalType::Variant { version: None | Some(1) })) ||
-            first.annotations[..=depth].iter().any(|a| a.repetition == 2) {
-            return Err("expected non-repeated Variant v1");
+        let mut def = 0;
+        let mut thresholds = vec![0];
+        for a in &first.annotations[..=depth] {
+            def += (a.repetition != 0) as u8;
+            if a.repetition == 2 { thresholds.push(def); }
         }
-        let parents = first.annotations[..depth].iter().filter(|a| a.repetition == 1).count();
-        let mut root = Node::build(&cols, depth, parents as u8, 0)?;
+        if !matches!(first.annotations[depth].logical, Some(LogicalType::Variant { version: None | Some(1) })) ||
+            (!repeated && thresholds.len() > 1) {
+            return Err(if repeated { "expected Variant v1" } else { "expected non-repeated Variant v1" });
+        }
+        let mode = first.annotations[depth].repetition;
+        let parents = def - (mode != 0) as u8;
+        let reps = (thresholds.len()-1) as u8 - (mode == 2) as u8;
+        let mut root = Node::build(&cols, depth, parents, reps)?;
         root.check_pair(true, false, compat)?;
         let index = root.children.iter().position(|c| c.name() == "metadata").ok_or("missing Variant metadata")?;
+        // A shredded array can have several element levels per Variant.
+        // Its required metadata sibling always has exactly one.
+        let anchor = root.children[index].leaf;
+        let count = if def == 0 { self.rows() } else { anchor.definitions.len() };
         let mut rows = Vec::new();
-        for _ in 0..self.rows() {
-            let d = root.level()?;
-            if d < root.def {
-                root.absent(d, 0)?;
-                rows.push(None);
-                continue;
+        let mut previous = 0;
+        for i in 0..count {
+            let d = anchor.definitions.get(i).copied().unwrap_or(0);
+            let rep = anchor.repetitions.get(i).copied().unwrap_or(0);
+            let threshold = *thresholds.get(rep as usize).ok_or("invalid Variant repetition")?;
+            if d > def || d < threshold || previous < threshold {
+                return Err("invalid Variant ancestor continuation");
             }
-            let m = &mut root.children[index];
-            if !m.present(0)? { return Err("absent Variant metadata"); }
-            let metadata = m.take()?;
-            let dict = variant::names(metadata)?;
-            let value = root.pair(&dict, 0, compat)?.unwrap_or_else(|| vec![0]);
-            variant::validate_variant_parts(metadata, &value)?;
-            rows.push(Some(VariantRecord { metadata, value }));
+            previous = d;
+            let record = if d < def {
+                root.absent(d, rep)?;
+                None
+            } else {
+                let metadata = root.children[index].take()?;
+                let dict = variant::names(metadata)?;
+                let value = root.pair(&dict, rep, compat)?.unwrap_or_else(|| vec![0]);
+                variant::value(&value, &dict, 0)?;
+                Some(VariantRecord { metadata, value })
+            };
+            rows.push(emit(VariantEntry { repetition: rep, definition: d, record }));
         }
         root.finish()?;
         Ok(rows)
