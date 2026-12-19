@@ -16,9 +16,9 @@ These cells reflect this fixture only.
 ## Apache corpus
 
 [Pinned corpus](https://github.com/apache/parquet-testing/tree/dd09f3582a7aa86ad6cc6d8445972c845b7b9698). Scanned 261 .parquet and .parquet.encrypted files.
-212 distinct files have passing value checks across the two APIs.
-Both APIs scan all files. The physical path has 210 independent value checks.
-22 additional physical rewrites completed without a value oracle. These include
+214 distinct files have passing value checks across the two APIs.
+Both APIs scan all files. The physical path has 212 independent value checks.
+20 additional physical rewrites completed without a value oracle. These include
 negative fixtures. A structural rewrite is not evidence of correct logical interpretation.
 The 137 shredded Variant cases check stored fields and values, without reconstructing Variant objects.
 Separately, the [Variant validator](../conformance/test_variant.py) accepts 137 binary reference
@@ -94,8 +94,8 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/encrypt_columns_plaintext_footer.parquet.encrypted` | rejected — expected flat INT32 or INT64 | rejected — missing or invalid required field |
 | `data/encrypt_columns_plaintext_footer_ctr.parquet.encrypted` | rejected — expected flat INT32 or INT64 | rejected — missing or invalid required field |
 | `data/external_key_material_java.parquet.encrypted` | rejected — invalid Parquet magic | rejected — invalid Parquet magic |
-| `data/file_reference.parquet` | rejected — nested schema | rewritten, values unchecked |
-| `data/file_reference_shapes.parquet` | rejected — nested schema | rewritten, values unchecked |
+| `data/file_reference.parquet` | rejected — nested schema | values checked |
+| `data/file_reference_shapes.parquet` | rejected — nested schema | values checked |
 | `data/finite_vector_v1.parquet` | rejected — nested schema | rewritten, values unchecked |
 | `data/finite_vector_v2.parquet` | rejected — nested schema | rewritten, values unchecked |
 | `data/fixed_length_byte_array.parquet` | rejected — expected flat INT32 or INT64 | values checked |

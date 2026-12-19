@@ -14,6 +14,7 @@ pub enum LogicalType {
     Variant { version: Option<u8> },
     Geometry,
     Geography { algorithm: Option<usize> },
+    File,
     Other(usize),
 }
 
@@ -91,6 +92,7 @@ fn logical(r: &mut Reader, crs: &mut Option<String>) -> Outcome<LogicalType> {
                 _ => Geography { algorithm },
             });
         }
+        19 => File,
         _ => Other(id),
     };
     r.end(if id == 5 || id == 7 || id == 8 || id == 10 { 2 } else { 0 }, 0)?;
@@ -135,7 +137,7 @@ impl Annotation {
         use LogicalType::*;
         let valid = match self.logical {
             Some(String | Enum | Json | Bson | Geometry | Geography { .. }) => typ == Some(6),
-            Some(Map | List | Variant { .. }) => typ.is_none(),
+            Some(Map | List | File | Variant { .. }) => typ.is_none(),
             Some(Decimal { scale, precision }) => {
                 decimal(typ, width, scale, precision) &&
                     self.scale.unwrap_or(scale) == scale && self.precision.unwrap_or(precision) == precision

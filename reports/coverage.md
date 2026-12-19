@@ -1,7 +1,7 @@
 # Feature evidence
 
 Reference [parquet-format 2.14.0](https://github.com/apache/parquet-format/blob/04d56f291ff963e98bc37ab8100e2fc133ff583c/src/main/thrift/parquet.thrift).
-81 read and 73 write entries have passing examples
+82 read and 74 write entries have passing examples
 among 87 tracked items. Each link covers the **tested subset** only.
 A dash means no positive claim. Counts include legacy features and do not
 measure a percentage of the full standard. See [scope](../README.md).
@@ -47,7 +47,7 @@ and arrow-rs membership queries. Neither direction tests pruning or ordering com
 | `LogicalType.VARIANT` | [schema only · test_physical_fixtures](../conformance/test_physical.py) | [schema only · test_physical_fixtures](../conformance/test_physical.py) |
 | `LogicalType.GEOMETRY` | [schema only · test_physical_fixtures](../conformance/test_physical.py) | [schema only · test_physical_fixtures](../conformance/test_physical.py) |
 | `LogicalType.GEOGRAPHY` | [schema only · test_physical_fixtures](../conformance/test_physical.py) | [schema only · test_physical_fixtures](../conformance/test_physical.py) |
-| `LogicalType.FILE` | — | — |
+| `LogicalType.FILE` | [schema only · test_file_groups](../conformance/test_annotations.py) | [schema only · test_file_groups](../conformance/test_annotations.py) |
 | `ConvertedType.UTF8` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
 | `ConvertedType.MAP` | [schema only · test_legacy_groups](../conformance/test_annotations.py) | [schema only · test_legacy_groups](../conformance/test_annotations.py) |
 | `ConvertedType.MAP_KEY_VALUE` | [schema only · test_legacy_groups](../conformance/test_annotations.py) | [schema only · test_legacy_groups](../conformance/test_annotations.py) |

@@ -27,6 +27,31 @@ impl PhysicalTable {
     pub fn columns(&self) -> &[Leaf] { &self.leaves }
 }
 
+// FILE children are identified by case-sensitive names in arbitrary order.
+// The bit mask rejects duplicate fields without allocating per group.
+fn file_child(leaf: &Leaf, depth: usize, def: usize, rep: usize) -> Outcome<u8> {
+    use crate::LogicalType;
+    if leaf.path.len() != depth + 1 || leaf.max_def != def + 1 || leaf.max_rep != rep {
+        return Err("expected optional FILE leaf");
+    }
+    let a = &leaf.annotations[depth];
+    let plain = a.logical.is_none() && a.converted.is_none();
+    let string = leaf.typ == 6 && match a.logical {
+        Some(LogicalType::String) => a.converted.unwrap_or(0) == 0,
+        None => a.converted == Some(0),
+        _ => false,
+    };
+    match leaf.path[depth].as_str() {
+        "uri" if string => Ok(1),
+        "content_type" if string => Ok(2),
+        "checksum" if string => Ok(4),
+        "inline" if leaf.typ == 6 && plain => Ok(8),
+        "offset" if leaf.typ == 2 && plain => Ok(16),
+        "size" if leaf.typ == 2 && plain => Ok(32),
+        _ => Err("invalid FILE child"),
+    }
+}
+
 fn node(meta: &mut Reader, leaves: &mut Vec<Leaf>, left: &mut usize,
         path: &mut Vec<String>, annotations: &mut Vec<crate::Annotation>, rep: usize, def: usize) -> Outcome<()> {
     if *left == 0 || path.len() >= 32 { return Err("invalid schema depth or count"); }
@@ -53,6 +78,7 @@ fn node(meta: &mut Reader, leaves: &mut Vec<Leaf>, left: &mut usize,
         prev = id;
     }
     annotation.check(typ, len)?;
+    let file = matches!(annotation.logical, Some(crate::LogicalType::File));
     annotations.push(annotation);
     let mode = repetition.ok_or("missing repetition type")?;
     if mode > 2 { return Err("unknown repetition type"); }
@@ -75,7 +101,16 @@ fn node(meta: &mut Reader, leaves: &mut Vec<Leaf>, left: &mut usize,
         });
     } else {
         if children == 0 || children > *left { return Err("invalid group"); }
-        for _ in 0..children { node(meta, leaves, left, path, annotations, max_rep, max_def)?; }
+        let mut seen = 0;
+        for _ in 0..children {
+            let first = leaves.len();
+            node(meta, leaves, left, path, annotations, max_rep, max_def)?;
+            if file {
+                let bit = file_child(&leaves[first], path.len(), max_def, max_rep)?;
+                if seen & bit != 0 { return Err("duplicate FILE child"); }
+                seen |= bit;
+            }
+        }
     }
     path.pop();
     annotations.pop();

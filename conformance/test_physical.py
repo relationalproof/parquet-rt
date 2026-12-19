@@ -12,7 +12,8 @@ from conformance.test_pages import PQR, CORPUS
 SHREDDED = {f"shredded_variant/{p.name}" for p in (CORPUS / "shredded_variant").glob("case-*.parquet")}
 GEO = {p.relative_to(CORPUS).as_posix() for p in (CORPUS / "data/geospatial").glob("*.parquet")}
 ALP = "data/alp_extended.zstd.parquet"
-PHYSICAL = SHREDDED | GEO | {ALP} | {f"data/{name}.parquet" for name in (
+FILE_GROUPS = {"data/file_reference.parquet", "data/file_reference_shapes.parquet"}
+PHYSICAL = FILE_GROUPS | SHREDDED | GEO | {ALP} | {f"data/{name}.parquet" for name in (
     "delta_byte_array", "delta_encoding_optional_column", "delta_encoding_required_column",
     "alltypes_tiny_pages", "datapage_v2.snappy", "list_columns", "map_no_value",
     "nested_lists.snappy", "nested_maps.snappy", "nonnullable.impala", "null_list",
@@ -47,7 +48,7 @@ class Physical(unittest.TestCase):
         self.assertEqual(len(SHREDDED), 137)
         self.assertEqual(len(GEO), 10)
         with tempfile.TemporaryDirectory() as d:
-            for name in sorted(PHYSICAL - {ALP}):
+            for name in sorted(PHYSICAL - FILE_GROUPS - {ALP}):
                 with self.subTest(file=name):
                     path = CORPUS / name
                     result = rewrite(path, Path(d) / "out")

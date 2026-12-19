@@ -103,3 +103,55 @@ class Annotations(unittest.TestCase):
                     ):
                         fields = bytes([0x15, children * 2, 0x15, converted * 2, 0])
                         self.assertIn(group + fields, footer.lower())
+
+    def test_file_groups(self):
+        from conformance.test_physical import FILE_GROUPS
+
+        def as_struct(path, count):
+            # PyArrow rejects logical union arm 19. Remove just the empty FILE
+            # annotation in a copy of the footer, leaving every page unchanged.
+            data = path.read_bytes()
+            start = len(data) - 8 - int.from_bytes(data[-8:-4], "little")
+            footer = data[start:-8]
+            tag = bytes.fromhex("5c 0c 26 00 00")
+            self.assertEqual(footer.count(tag), count)
+            footer = footer.replace(tag, b"")
+            plain = data[:start] + footer + len(footer).to_bytes(4, "little") + b"PAR1"
+            return pq.read_table(pa.BufferReader(plain))
+
+        with tempfile.TemporaryDirectory() as d:
+            dst = Path(d) / "out"
+            for name in sorted(FILE_GROUPS):
+                src = CORPUS / name
+                groups = 6 if "shapes" in name else 1
+                subprocess.run([PQR, "physical", src, dst], timeout=5, check=True)
+                result = as_struct(dst, groups)
+                self.assertTrue(result.equals(as_struct(src, groups)))
+                if groups == 1:
+                    rows = result["file"].to_pylist()
+                    self.assertEqual(rows[1]["inline"], b"")
+                    self.assertEqual(rows[4]["offset"], 4096)
+                    self.assertEqual(rows[6]["inline"], b"hello")
+                    self.assertIsNone(rows[13])
+                else:
+                    self.assertEqual(result["attachments"][0].as_py()[0]["inline"], b"hello")
+                    self.assertEqual(result["renditions"][0].as_py()[0][1]["size"], 100)
+
+    def test_invalid_file_groups(self):
+        original = (CORPUS / "data/file_reference.parquet").read_bytes()
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "in", Path(d) / "out"
+            for old, new, error in (
+                (b"uri", b"URI", b"invalid FILE child"),
+                (b"\x02\x18\x03uri", b"\x00\x18\x03uri", b"expected optional FILE leaf"),
+                (b"\x04\x25\x02\x18\x04size", b"\x02\x25\x02\x18\x04size", b"invalid FILE child"),
+                (b"\x06offset", b"\x04size", b"duplicate FILE child"),
+            ):
+                with self.subTest(old=old):
+                    start = len(original) - 8 - int.from_bytes(original[-8:-4], "little")
+                    footer = original[start:-8].replace(old, new, 1)
+                    src.write_bytes(original[:start] + footer + len(footer).to_bytes(4, "little") + b"PAR1")
+                    proc = subprocess.run([PQR, "physical", src, dst], capture_output=True, timeout=5)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn(error, proc.stderr)
+                    self.assertFalse(dst.exists())
