@@ -595,6 +595,8 @@ fn read_compact_levels() {
     let cols = [col("id", &[-9, 8, 3, 4])];
     let fields = [Field { width: 8, optional: true, valid: vec![false, true, false, true] }];
     let optional = encode_table(&cols, &fields, 3, 2).unwrap();
+    assert_eq!(decode_physical(&optional).unwrap().columns()[0].annotations[0].repetition, 1);
+    assert_eq!(decode_physical(&encode(&cols, 2, 1).unwrap()).unwrap().columns()[0].annotations[0].repetition, 0);
     batch.read(&optional).unwrap();
     assert_eq!(batch.name, "id");
     assert_eq!(batch.rows(), 4);

@@ -20,6 +20,8 @@ pub enum LogicalType {
 
 #[derive(Clone, Debug, Default)]
 pub struct Annotation {
+    /// Parquet FieldRepetitionType for this path component (0, 1 or 2).
+    pub repetition: usize,
     pub field_id: Option<i32>,
     pub converted: Option<usize>,
     pub scale: Option<usize>,

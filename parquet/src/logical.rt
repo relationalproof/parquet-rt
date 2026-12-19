@@ -1,7 +1,7 @@
 //! Checks on the non-null PLAIN values of a decoded physical leaf.
 use crate::{Leaf, LogicalType, Outcome, PhysicalTable, compact::Reader};
 
-fn label(leaf: &Leaf) -> Option<LogicalType> {
+pub(crate) fn label(leaf: &Leaf) -> Option<LogicalType> {
     use LogicalType::*;
     let a = leaf.annotations.last()?;
     if a.logical.is_some() { return a.logical; }
@@ -9,7 +9,9 @@ fn label(leaf: &Leaf) -> Option<LogicalType> {
         0 => Some(String),
         4 => Some(Enum),
         5 => Some(Decimal { scale: a.scale.unwrap_or(0), precision: a.precision? }),
+        6 => Some(Date),
         id @ 7..=8 => Some(Time { adjusted: true, unit: id - 6 }),
+        id @ 9..=10 => Some(Timestamp { adjusted: true, unit: id - 8 }),
         id @ 11..=18 => Some(Integer { bits: 8 << ((id - 11) % 4), signed: id >= 15 }),
         19 => Some(Json),
         _ => None,

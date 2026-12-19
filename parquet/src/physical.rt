@@ -81,9 +81,10 @@ fn node(meta: &mut Reader, leaves: &mut Vec<Leaf>, left: &mut usize,
     }
     annotation.check(typ, len)?;
     let file = matches!(annotation.logical, Some(crate::LogicalType::File));
-    annotations.push(annotation);
     let mode = repetition.ok_or("missing repetition type")?;
     if mode > 2 { return Err("unknown repetition type"); }
+    annotation.repetition = mode;
+    annotations.push(annotation);
     let max_def = def + (mode != 0) as usize;
     let max_rep = rep + (mode == 2) as usize;
     path.push(name.ok_or("unnamed field")?);
