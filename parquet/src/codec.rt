@@ -75,32 +75,37 @@ fn snappy(r: &mut Reader, out: &mut Vec<u8>, size: usize) -> Outcome<()> {
             continue;
         }
         r.pos += 1;
-        // Many short literals and non-overlapping copies in packed levels.
-        // Only touch complete words in both buffers. Trim the unused bytes
-        // before the next command so they can never become copy history.
+        // Bound each full-width load, then discard padding before the
+        // next command can use it as history. Variable strings commonly
+        // alternate short literals with copies of their shared prefixes.
         let end = out.len();
-        if r.data.len()-r.pos >= 8 && size-end >= 8 && tag & 3 != 3 {
-            let kind = tag & 3;
-            if kind == 0 && tag < 32 {
-                let n = (tag >> 2) + 1;
-                out.extend_from_slice(&r.data[r.pos..r.pos+8]);
+        let kind = tag & 3;
+        if kind == 0 && tag < 128 && r.data.len()-r.pos >= 32 && size-end >= 32 {
+            let n = (tag >> 2) + 1;
+            out.extend_from_slice(&r.data[r.pos..r.pos+32]);
+            out.truncate(end+n);
+            r.pos += n;
+            continue;
+        }
+        if (kind == 1 || kind == 2) && r.data.len()-r.pos >= 2 && size-end >= 16 {
+            let (n, distance) = if kind == 1 {
+                (4 + ((tag >> 2) & 7), ((tag & 224) << 3) | r.data[r.pos] as usize)
+            } else {
+                (1 + (tag >> 2), u16::from_le_bytes([r.data[r.pos], r.data[r.pos+1]]) as usize)
+            };
+            if n <= 16 && distance >= 16 && distance <= end {
+                let start = end - distance;
+                out.extend_from_within(start..start+16);
                 out.truncate(end+n);
-                r.pos += n;
+                r.pos += kind;
                 continue;
             }
-            if kind == 1 || (kind == 2 && tag < 32) {
-                let (n, distance) = if kind == 1 {
-                    (4 + ((tag >> 2) & 7), ((tag & 224) << 3) | r.data[r.pos] as usize)
-                } else {
-                    (1 + (tag >> 2), u16::from_le_bytes([r.data[r.pos], r.data[r.pos+1]]) as usize)
-                };
-                if n <= 8 && distance >= 8 && distance <= end {
-                    let start = end - distance;
-                    out.extend_from_within(start..start+8);
-                    out.truncate(end+n);
-                    r.pos += kind;
-                    continue;
-                }
+            if n <= 8 && distance >= 8 && distance <= end {
+                let start = end - distance;
+                out.extend_from_within(start..start+8);
+                out.truncate(end+n);
+                r.pos += kind;
+                continue;
             }
         }
         match tag & 3 {

@@ -1320,3 +1320,29 @@ fn snappy_fixed_binary_sampling() {
         assert!(!compress::skip_fixed_snappy(&mixed));
     }
 }
+
+#[test]
+fn snappy_short_commands_and_tails() {
+    let data: Vec<u8> = (0..64).collect();
+    for n in 1..=32 {
+        for distance in [8usize, 15, 16, 32, 64] {
+            let mut expected = data.clone();
+            for _ in 0..n { expected.push(expected[expected.len()-distance]); }
+            expected.extend_from_slice(&data[..32]);
+            let mut input = Vec::new();
+            write::varint(&mut input, expected.len());
+            for bytes in data.chunks(n) {
+                input.push(((bytes.len()-1)*4) as u8);
+                input.extend_from_slice(bytes);
+            }
+            input.extend_from_slice(&[((n-1)*4+2) as u8, distance as u8, 0, 124]);
+            input.extend_from_slice(&data[..32]);
+            assert_eq!(codec::decompress(1, &input, expected.len()).unwrap(), expected);
+            let index = input.len() - 35;
+            for invalid in [0, 65] {
+                input[index] = invalid;
+                assert!(codec::decompress(1, &input, expected.len()).is_err());
+            }
+        }
+    }
+}
