@@ -114,7 +114,7 @@ class FlatBench(unittest.TestCase):
 
     def test_published_list_codec_samples(self):
         root = Path(__file__).resolve().parents[1]
-        revision = "c64a53ab89ef6fb32bdf22848ffa56fb173d206d"
+        revision = "86b49b4e691b721319f4fa3c7c65af25d5983948"
         path = root / "results/list-codecs.csv"
         expected, _ = flat.report(path, revision, lists="codecs")
         self.assertEqual((root / "reports/list-codecs.md").read_text(), expected)
