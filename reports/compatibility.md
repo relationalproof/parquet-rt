@@ -16,11 +16,14 @@ These cells reflect this fixture only.
 ## Apache corpus
 
 [Pinned corpus](https://github.com/apache/parquet-testing/tree/dd09f3582a7aa86ad6cc6d8445972c845b7b9698). Scanned 261 .parquet and .parquet.encrypted files.
-231 distinct files have passing value checks, excluding invalid binary Variant payloads.
+234 distinct files have passing value checks, excluding invalid binary Variant payloads.
 Both keyless APIs scan all files. The default physical rewrite accounts for 216 checks.
 The [provider tests](../conformance/test_crypto.py) compare 14 encrypted files
 with parquet-java, including the external key fixture. These use public test keys.
 The comparison checks every leaf value and repetition count, including binary and float bits.
+The [opt-in compatibility checks](../conformance/test_compatible.py) cover 3 more files.
+These verify INT32 bytes under an invalid UUID label, 96-bit physical timestamp values
+and a zero file count with six rows in its group. The strict reader still rejects these files.
 The [large map check](../conformance/test_physical.py) raises the physical reader limits
 and checks all bytes and levels using lossless runs. It does not rewrite the 2 GiB column.
 2 additional physical rewrites completed without a value oracle. These include
@@ -109,7 +112,7 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/fixed_length_byte_array.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/fixed_length_decimal.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/fixed_length_decimal_legacy.parquet` | rejected — expected flat INT32 or INT64 | values checked |
-| `data/flba12_timestamp.parquet` | rejected — expected flat INT32 or INT64 | rejected — logical type incompatible with schema |
+| `data/flba12_timestamp.parquet` | rejected — expected flat INT32 or INT64 | strict rejection, values checked with compatibility reader |
 | `data/float16_nonzeros_and_nans.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/float16_zeros_and_nans.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/floating_orders_nan_count.parquet` | rejected — expected flat INT32 or INT64 | values checked |
@@ -128,7 +131,7 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/incorrect_map_schema.parquet` | rejected — nested schema | rewritten, values unchecked |
 | `data/int32_decimal.parquet` | rejected — unsupported logical or nested type | values checked |
 | `data/int32_with_null_pages.parquet` | values checked | values checked |
-| `data/int32_with_uuid_logical_type.parquet` | rejected — unsupported logical or nested type | rejected — logical type incompatible with schema |
+| `data/int32_with_uuid_logical_type.parquet` | rejected — unsupported logical or nested type | strict rejection, values checked with compatibility reader |
 | `data/int64_decimal.parquet` | rejected — unsupported logical or nested type | values checked |
 | `data/int96_from_spark.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/int96_timestamp_order.parquet` | rejected — expected flat INT32 or INT64 | values checked |
@@ -152,7 +155,7 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/overflow_i16_page_cnt.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/page_v2_empty_compressed.parquet` | values checked | values checked |
 | `data/plain-dict-uncompressed-checksum.parquet` | rejected — expected flat INT32 or INT64 | values checked |
-| `data/repeated_no_annotation.parquet` | rejected — nested schema | rejected — bad chunk length |
+| `data/repeated_no_annotation.parquet` | rejected — nested schema | strict rejection, values checked with compatibility reader |
 | `data/repeated_primitive_no_list.parquet` | rejected — nested schema | values checked |
 | `data/rle-dict-snappy-checksum.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/rle-dict-uncompressed-corrupt-checksum.parquet` | rejected — expected flat INT32 or INT64 | CRC rejection checked |

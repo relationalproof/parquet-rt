@@ -249,6 +249,10 @@ fn run() -> Outcome<()> {
         let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
         let bytes = if args[1] == "metadata" {
             metadata(&data)?
+        } else if command == "physical-compatible" {
+            let (table, repairs) = parquet::decode_physical_compatible(&data)?;
+            println!("{} {}", repairs.ignored_logical_types, repairs.recovered_rows);
+            parquet::encode_physical(&table)?
         } else if args[1].starts_with("physical") {
             let table = parquet::decode_physical(&data)?;
             match args[1].as_str() {

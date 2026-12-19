@@ -357,6 +357,75 @@ impl Default for PhysicalLimits {
     }
 }
 
+/// Adjustments made by the optional compatibility reader. The default reader
+/// rejects the same inconsistent files.
+#[derive(Default)]
+pub struct Repairs {
+    pub ignored_logical_types: usize,
+    pub recovered_rows: bool,
+}
+
+// Copy the schema list only. Remove an incompatible terminal LogicalType
+// field on primitive leaves, retaining names, field IDs and physical widths.
+// Keep malformed unions, ambiguous legacy labels and group layouts strict.
+fn compatible_schema(meta: &mut Reader, repairs: &mut Repairs) -> Outcome<Vec<u8>> {
+    let start = meta.pos;
+    meta.required(1, 2, 9)?;
+    let count = meta.list(12)?;
+    let mut schema = meta.data[start..meta.pos].to_vec();
+    for _ in 0..count {
+        let begin = meta.pos;
+        let mut typ = None;
+        let mut width = 0;
+        let mut annotation = crate::Annotation::default();
+        let mut prev = 0;
+        let mut logical = begin;
+        loop {
+            let field = meta.pos;
+            let (id, kind) = meta.field(prev)?;
+            if id == 0 { break; }
+            if id == 10 { logical = field; }
+            match (id, kind) {
+                (1, 5) => typ = Some(meta.number()?),
+                (2, 5) => width = meta.number()?,
+                (6..=10, _) => annotation.field(meta, id, kind)?,
+                _ => meta.skip(kind, 0)?,
+            }
+            prev = id;
+        }
+        if typ.is_some() && prev == 10 && annotation.converted.is_none()
+            && annotation.precision.is_none() && annotation.scale.is_none()
+            && !matches!(annotation.logical, Some(crate::LogicalType::Decimal { .. }))
+            && annotation.check(typ, width).is_err() {
+            schema.extend_from_slice(&meta.data[begin..logical]);
+            schema.push(0);
+            repairs.ignored_logical_types += 1;
+        } else {
+            schema.extend_from_slice(&meta.data[begin..meta.pos]);
+        }
+    }
+    Ok(schema)
+}
+
+fn group_rows(meta: &Reader, groups: usize) -> Outcome<usize> {
+    let mut src = Reader::new(&meta.data[meta.pos..]);
+    let mut rows = 0usize;
+    for _ in 0..groups {
+        rows = rows.checked_add(src.integer(0, 3, 6)?).ok_or("row count overflow")?;
+        src.end(3, 0)?;
+    }
+    Ok(rows)
+}
+
+/// Opt in to physical recovery for unsupported leaf annotations and files
+/// whose footer reports zero rows despite nonempty row groups. Statistics
+/// are never used by this API. Drop order hints if any label was removed.
+pub fn decode_physical_compatible(file: &[u8]) -> Outcome<(PhysicalTable, Repairs)> {
+    let mut repairs = Repairs::default();
+    let table = read_table(file, PhysicalLimits::default(), Some(&mut repairs))?;
+    Ok((table, repairs))
+}
+
 /// Read all eight physical types, preserving the serialized schema.
 pub fn decode_physical(file: &[u8]) -> Outcome<PhysicalTable> {
     decode_physical_with_limits(file, PhysicalLimits::default())
@@ -364,16 +433,32 @@ pub fn decode_physical(file: &[u8]) -> Outcome<PhysicalTable> {
 
 /// Read trusted files with explicit page and dictionary limits.
 pub fn decode_physical_with_limits(file: &[u8], limits: PhysicalLimits) -> Outcome<PhysicalTable> {
+    read_table(file, limits, None)
+}
+
+fn read_table(file: &[u8], limits: PhysicalLimits, mut repairs: Option<&mut Repairs>) -> Outcome<PhysicalTable> {
     let (data, mut meta) = wire::footer(file)?;
     let start = meta.pos;
-    let mut leaves = schema(&mut meta)?;
-    let schema = meta.data[start..meta.pos].to_vec();
-    let rows = meta.integer(2, 3, 6)?;
-    if rows > 67108864 / leaves.len() { return Err("too many physical values"); }
+    let (mut leaves, schema) = if let Some(ref mut report) = repairs {
+        let bytes = compatible_schema(&mut meta, report)?;
+        let leaves = schema(&mut Reader::new(&bytes))?;
+        (leaves, bytes)
+    } else {
+        let leaves = schema(&mut meta)?;
+        (leaves, meta.data[start..meta.pos].to_vec())
+    };
+    let mut rows = meta.integer(2, 3, 6)?;
     meta.required(3, 4, 9)?;
+    let groups = meta.list(12)?;
+    if let Some(ref mut report) = repairs {
+        if rows == 0 {
+            rows = group_rows(&meta, groups)?;
+            report.recovered_rows = rows > 0;
+        }
+    }
+    if rows > 67108864 / leaves.len() { return Err("too many physical values"); }
     let mut left = rows;
     let mut next = 4;
-    let groups = meta.list(12)?;
     let mut sorting = Vec::new();
     for _ in 0..groups {
         meta.required(0, 1, 9)?;
@@ -390,7 +475,13 @@ pub fn decode_physical_with_limits(file: &[u8], limits: PhysicalLimits) -> Outco
         if groups == 1 { sorting = keys; }
         left -= n;
     }
-    let orders = crate::metadata::orders(&mut meta, leaves.len())?;
+    let mut orders = crate::metadata::orders(&mut meta, leaves.len())?;
+    if let Some(report) = repairs {
+        if report.ignored_logical_types > 0 {
+            sorting.clear();
+            orders.clear();
+        }
+    }
     if left != 0 || meta.pos != meta.data.len() { return Err("incomplete physical table"); }
     Ok(PhysicalTable { rows, leaves, schema, orders, sorting })
 }

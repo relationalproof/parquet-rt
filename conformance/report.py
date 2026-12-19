@@ -8,6 +8,7 @@ import tomllib
 import unittest
 
 from conformance.performance import performance
+from conformance.test_compatible import COMPATIBLE
 from conformance.test_crypto import FILES as ENCRYPTED_FILES
 from conformance.test_corpus import BAD_CRC, GOLDEN, PHYSICAL_CRC, STRUCTURAL, scan
 from conformance.test_variant import BAD_VARIANTS
@@ -108,7 +109,7 @@ def compatibility():
     results = scan()
     rewrites = scan(True)
     encrypted = {p.relative_to(CORPUS).as_posix() for p in ENCRYPTED_FILES}
-    checked = GOLDEN | PHYSICAL | encrypted | {"data/large_string_map.brotli.parquet"}
+    checked = GOLDEN | PHYSICAL | COMPATIBLE | encrypted | {"data/large_string_map.brotli.parquet"}
     if not checked <= results.keys():
         raise ValueError("unknown corpus paths")
     matrix = ["| Writer ↓ / Reader → | " + " | ".join(ENGINES) + " |",
@@ -123,6 +124,9 @@ def compatibility():
                f"The [provider tests](../conformance/test_crypto.py) compare {len(encrypted)} encrypted files",
                "with parquet-java, including the external key fixture. These use public test keys.",
                "The comparison checks every leaf value and repetition count, including binary and float bits.",
+               f"The [opt-in compatibility checks](../conformance/test_compatible.py) cover {len(COMPATIBLE)} more files.",
+               "These verify INT32 bytes under an invalid UUID label, 96-bit physical timestamp values",
+               "and a zero file count with six rows in its group. The strict reader still rejects these files.",
                "The [large map check](../conformance/test_physical.py) raises the physical reader limits",
                "and checks all bytes and levels using lossless runs. It does not rewrite the 2 GiB column.",
                f"{len(STRUCTURAL)} additional physical rewrites completed without a value oracle. These include",
@@ -142,6 +146,8 @@ def compatibility():
             "CRC rejection checked" if name == BAD_CRC else f"rejected — {observed}")
         if name in encrypted:
             physical = "keyless rejection, values checked with provider"
+        elif name in COMPATIBLE:
+            physical = "strict rejection, values checked with compatibility reader"
         elif name in PHYSICAL:
             physical = "values checked"
         elif name == "data/large_string_map.brotli.parquet":
