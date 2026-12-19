@@ -77,7 +77,7 @@ pub fn page_v2(out: &mut Vec<u8>, values: &[i64], field: &Field, start: usize, c
     }
     data_v2(out, &mut body, codec, V2 {
         positions: values.len(), rows: values.len(), nulls: bounds.nulls, encoding: 0,
-        definitions: levels, repetitions: 0,
+        definitions: levels, repetitions: 0, crc: true,
     })
 }
 
@@ -88,6 +88,7 @@ pub(crate) struct V2 {
     pub encoding: usize,
     pub definitions: usize,
     pub repetitions: usize,
+    pub crc: bool,
 }
 
 pub(crate) fn checksum(out: &mut Vec<u8>, body: &[u8]) {
@@ -112,8 +113,8 @@ pub(crate) fn data_v2(out: &mut Vec<u8>, body: &mut Vec<u8>, codec: Compression,
     int(out, 0x15, 3); // DATA_PAGE_V2
     int(out, 0x15, size);
     int(out, 0x15, body.len());
-    checksum(out, body);
-    out.push(0x4c); // field 8 after field 4
+    if page.crc { checksum(out, body); }
+    out.push(if page.crc { 0x4c } else { 0x5c }); // field 8 after field 4 or 3
     int(out, 0x15, page.positions);
     int(out, 0x15, page.nulls);
     int(out, 0x15, page.rows);

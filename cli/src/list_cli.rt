@@ -14,7 +14,8 @@ pub fn run(args: &[String], data: &[u8]) -> Outcome<Vec<u8>> {
             for v in col.values { bytes.extend_from_slice(&v.to_le_bytes()); }
             Ok(bytes)
         }
-        "list-write" | "list-reuse-write" | "list-v2-write" | "list-reuse-v2-write" if args.len() == 9 => {
+        "list-write" | "list-reuse-write" | "list-v2-write" | "list-reuse-v2-write" |
+        "list-v2-nocrc-write" | "list-reuse-v2-nocrc-write" if args.len() == 9 => {
             if data.len() < 8 { return Err("short LIST header"); }
             let len = u64::from_le_bytes(data[..8].try_into().unwrap()) as usize;
             if len > 67108864 || 8 + 4*len > data.len() || (data.len()-8-4*len) % 8 != 0 {
@@ -35,7 +36,9 @@ pub fn run(args: &[String], data: &[u8]) -> Outcome<Vec<u8>> {
             };
             let codec = if args[8] == "none" { Compression::Uncompressed }
                         else { super::compression(&args[8]).ok_or("unknown LIST codec")? };
-            if args[1].ends_with("v2-write") {
+            if args[1].ends_with("v2-nocrc-write") {
+                output(n, reuse, |out| col.write_v2_without_crc(out, group, page, enc, codec))
+            } else if args[1].ends_with("v2-write") {
                 output(n, reuse, |out| col.write_v2(out, group, page, enc, codec))
             } else {
                 output(n, reuse, |out| col.write_encoded(out, group, page, enc, codec))

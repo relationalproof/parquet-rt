@@ -260,6 +260,9 @@ fn boundary(reps: &[i16], start: usize, rows: usize) -> Outcome<usize> {
     Ok(start + i)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pages { V1, V2, V2Crc }
+
 impl ListI64 {
     /// Write PLAIN V1 pages with whole rows. Both limits count lists,
     /// including null and empty lists. Discard partial output on error.
@@ -271,18 +274,27 @@ impl ListI64 {
     /// and groups exceeding the bounded hash table fall back to PLAIN.
     pub fn write_encoded(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
                          encoding: Encoding, codec: Compression) -> Outcome<()> {
-        self.write_pages(out, group, page_rows, encoding, codec, false)
+        self.write_pages(out, group, page_rows, encoding, codec, Pages::V1)
     }
 
     /// V2 data pages keep levels outside compression and carry a CRC32.
     /// Dictionary pages are always compressed with the column codec.
     pub fn write_v2(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
                     encoding: Encoding, codec: Compression) -> Outcome<()> {
-        self.write_pages(out, group, page_rows, encoding, codec, true)
+        self.write_pages(out, group, page_rows, encoding, codec, Pages::V2Crc)
+    }
+
+    /// V2 with the optional CRC omitted from both dictionary and data pages.
+    /// Use write_v2 for corruption detection.
+    pub fn write_v2_without_crc(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
+                                encoding: Encoding, codec: Compression) -> Outcome<()> {
+        self.write_pages(out, group, page_rows, encoding, codec, Pages::V2)
     }
 
     fn write_pages(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
-                   encoding: Encoding, codec: Compression, v2: bool) -> Outcome<()> {
+                   encoding: Encoding, codec: Compression, pages: Pages) -> Outcome<()> {
+        let v2 = pages != Pages::V1;
+        let crc = pages == Pages::V2Crc;
         if !matches!(encoding, Encoding::Plain | Encoding::Dictionary | Encoding::Delta | Encoding::ByteStreamSplit) {
             return Err("invalid LIST encoding");
         }
@@ -319,7 +331,7 @@ impl ListI64 {
             if let Some((keys, _)) = &dict {
                 body.clear();
                 crate::plain::put_values(&mut body, keys);
-                size += crate::flat::page(out, &body, keys.len(), true, 0, codec, v2)?;
+                size += crate::flat::page(out, &body, keys.len(), true, 0, codec, crc)?;
             }
             let dict_size = out.len()-offset;
             let code = match encoding {
@@ -363,7 +375,7 @@ impl ListI64 {
                     let before = out.len();
                     let saved = crate::write::data_v2(out, &mut body, codec, crate::write::V2 {
                         positions: end-first, rows: take, nulls: end-first-present,
-                        encoding: code, repetitions, definitions,
+                        encoding: code, repetitions, definitions, crc,
                     })?;
                     size += out.len()-before + saved;
                 } else {

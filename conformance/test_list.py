@@ -29,9 +29,10 @@ def transport(rows):
     return struct.pack("<Q", len(reps)) + reps.tobytes() + defs.tobytes() + values.tobytes()
 
 
-def layout(data, rows, group, page, enc, codec):
+def layout(data, rows, group, page, enc, codec, v2=False):
+    codes = {"plain": 0, "dict": 8, "delta": 5, "split": 9}
     meta = footer(data)
-    if (meta.num_rows, len(meta.row_groups)) != (len(rows), (len(rows)+group-1)//group) or enc not in ("plain", "dict"):
+    if (meta.num_rows, len(meta.row_groups)) != (len(rows), (len(rows)+group-1)//group) or enc not in codes:
         raise ValueError("unexpected LIST dimensions or encoding")
     if ([(s.name, s.repetition_type) for s in meta.schema[1:]] != [("c0", 1), ("list", 2), ("element", 1)]
             or meta.schema[1].logicalType.LIST is None or meta.schema[-1].type != spec.Type.INT64):
@@ -62,10 +63,21 @@ def layout(data, rows, group, page, enc, codec):
         for j in range(0, len(part), page):
             count = sum(len(r) if r else 1 for r in part[j:j+page])
             h, n = parse(spec.PageHeader, data[pos:pos+256])
-            p = h.data_page_header
-            if (h.type, h.crc, p.num_values, p.encoding, p.definition_level_encoding,
-                    p.repetition_level_encoding, p.statistics) != (0, None, count, 8 if enc == "dict" else 0, 3, 3, None):
+            p = h.data_page_header_v2 if v2 else h.data_page_header
+            if p is None or (h.type, h.crc, p.num_values, p.encoding, p.statistics) != (
+                    3 if v2 else 0, None, count, codes[enc], None):
                 raise ValueError("unexpected LIST page")
+            if v2:
+                batch = part[j:j+page]
+                present = sum(v is not None for r in batch if r for v in r)
+                if (p.num_rows != len(batch) or p.num_nulls != count-present
+                        or min(p.repetition_levels_byte_length, p.definition_levels_byte_length) <= 0
+                        or p.repetition_levels_byte_length+p.definition_levels_byte_length > h.compressed_page_size
+                        or (codec == "none" and p.is_compressed)
+                        or (not p.is_compressed and h.compressed_page_size != h.uncompressed_page_size)):
+                    raise ValueError("unexpected V2 LIST counts or compression")
+            elif (p.definition_level_encoding, p.repetition_level_encoding) != (3, 3):
+                raise ValueError("unexpected LIST level encoding")
             pos += n + h.compressed_page_size
             raw += n + h.uncompressed_page_size
             levels += count
@@ -428,3 +440,22 @@ class Lists(unittest.TestCase):
         reframe([levels+4097], b"\0")
         bad = subprocess.run([PQR, "list-read", self.dst, self.out, "1"], capture_output=True, timeout=5)
         self.assertEqual(bad.returncode, 1)
+
+    def test_list_v2_without_crc(self):
+        rows = [[None, 0, 7], None, [], [None], [3, 4, 3]*90, [None, -5], [2**63-1, -2**63], [0]]
+        self.src.write_bytes(transport(rows))
+        for enc in ("plain", "dict", "delta", "split"):
+            for codec in ("none", "snappy"):
+                for writer in (PQR, RS):
+                    with self.subTest(enc=enc, codec=codec, writer=writer):
+                        args = 4, 4, enc, codec
+                        run(writer, "list-reuse-v2-nocrc-write", self.src, self.dst, "2", *map(str, args))
+                        layout(self.dst.read_bytes(), rows, *args, v2=True)
+                        self.assertEqual(pq.read_table(self.dst).column(0).to_pylist(), rows)
+                        for reader in (PQR, RS):
+                            run(reader, "list-read", self.dst, self.out, "1")
+                            self.assertEqual(self.src.read_bytes(), self.out.read_bytes())
+        for cmd in ("list-write", "list-v2-write"):
+            run(PQR, cmd, self.src, self.dst, "1", "4", "4", "plain", "none")
+            with self.assertRaisesRegex(ValueError, "unexpected LIST page"):
+                layout(self.dst.read_bytes(), rows, 4, 4, "plain", "none", v2=True)

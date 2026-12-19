@@ -351,9 +351,12 @@ fn main() {
     }
     let n = args[4].parse().unwrap();
     let out = match args[1].as_str() {
-        "list-read" | "list-write" | "list-reuse-read" | "list-reuse-write" => {
-            list::run(&args, input, n)
-        }
+        "list-read"
+        | "list-write"
+        | "list-reuse-read"
+        | "list-reuse-write"
+        | "list-v2-nocrc-write"
+        | "list-reuse-v2-nocrc-write" => list::run(&args, input, n),
         "flat-read"
         | "flat-write"
         | "flat-reuse-read"
