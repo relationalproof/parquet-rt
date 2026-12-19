@@ -3,6 +3,7 @@
 #![dialect(Rust)]
 
 mod flat_cli;
+mod list_cli;
 use parquet::{Column, Outcome};
 use std::{fs, hint::black_box, time::Instant};
 
@@ -372,9 +373,10 @@ fn run() -> Outcome<()> {
         return parquet::validate_variant_parts(&m, &v);
     }
     let command = args.get(1).map(|s| s.as_str()).unwrap_or("");
-    if command.starts_with("flat-") && args.len() >= 5 {
+    if (command.starts_with("flat-") || command.starts_with("list-")) && args.len() >= 5 {
         let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
-        let out = flat_cli::run(&args, &data)?;
+        let out = if command.starts_with("list-") { list_cli::run(&args, &data)? }
+                  else { flat_cli::run(&args, &data)? };
         return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write output");
     }
     if command == "physical-runs" && args.len() == 6 {

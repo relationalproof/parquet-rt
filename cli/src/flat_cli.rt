@@ -19,7 +19,7 @@ fn parse(input: &[u8]) -> Outcome<FlatI64> {
     Ok(col)
 }
 
-fn output<T: Default>(n: usize, reuse: bool, mut f: impl FnMut(&mut T) -> Outcome<()>) -> Outcome<T> {
+pub(super) fn output<T: Default>(n: usize, reuse: bool, mut f: impl FnMut(&mut T) -> Outcome<()>) -> Outcome<T> {
     if reuse {
         let mut out = T::default();
         timed(n, || {

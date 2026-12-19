@@ -11,6 +11,25 @@ pub struct FlatI64 {
     pub values: Vec<i64>,
 }
 
+pub(crate) fn append_i64(encoding: usize, data: &[u8], present: usize, chunk: &wire::Chunk,
+                         values: &mut Vec<i64>) -> Outcome<()> {
+    match encoding {
+        0 => {
+            if data.len() != present * 8 { return Err("bad INT64 page length"); }
+            crate::plain::append_values(values, data.as_chunks::<8>().0);
+        }
+        2 | 8 => {
+            if chunk.dictionary_bytes == 0 { return Err("missing dictionary"); }
+            crate::encoding::dictionary_into(data, present, &chunk.dict, values)?;
+        }
+        _ => {
+            let decoded = crate::encoding::decode(encoding, data, present, 8)?;
+            values.extend_from_slice(&decoded);
+        }
+    }
+    Ok(())
+}
+
 impl FlatI64 {
     pub fn rows(&self) -> usize {
         self.definitions.as_ref().map_or(self.values.len(), |d| d.len())
@@ -81,20 +100,7 @@ impl FlatI64 {
                 };
                 if page.kind == 3 && page.n - present != page.nulls { return Err("wrong V2 null count"); }
                 let data = &body.data[body.pos..];
-                match page.encoding {
-                    0 => {
-                        if data.len() != present * 8 { return Err("bad INT64 page length"); }
-                        crate::plain::append_values(&mut self.values, data.as_chunks::<8>().0);
-                    }
-                    2 | 8 => {
-                        if chunk.dictionary_bytes == 0 { return Err("missing dictionary"); }
-                        crate::encoding::dictionary_into(data, present, &chunk.dict, &mut self.values)?;
-                    }
-                    _ => {
-                        let values = crate::encoding::decode(page.encoding, data, present, 8)?;
-                        self.values.extend_from_slice(&values);
-                    }
-                }
+                append_i64(page.encoding, data, present, &chunk, &mut self.values)?;
                 left -= page.n;
             }
             if left != 0 || chunk.budget != 0 { return Err("incomplete INT64 chunk"); }
@@ -178,7 +184,7 @@ fn definitions(body: &mut Vec<u8>, levels: &[i16]) -> Outcome<usize> {
 }
 
 // V1 always compresses the whole body, even when it expands.
-fn page(out: &mut Vec<u8>, raw: &[u8], rows: usize, dictionary: bool,
+pub(crate) fn page(out: &mut Vec<u8>, raw: &[u8], rows: usize, dictionary: bool,
         encoding: usize, codec: Compression) -> Outcome<usize> {
     let packed;
     let data = if codec == Compression::Uncompressed { raw } else {

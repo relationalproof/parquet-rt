@@ -1,0 +1,226 @@
+//! Compact nullable LIST of nullable signed INT64 elements.
+use crate::{Outcome, LogicalType, compact::Reader, wire};
+
+#[derive(Default)]
+pub struct ListI64 {
+    pub name: String,
+    /// 0 starts a row, 1 continues a nonempty list.
+    pub repetitions: Vec<i16>,
+    /// 0 null list, 1 empty list, 2 null element, 3 present element.
+    pub definitions: Vec<i16>,
+    /// Only elements whose definition level is 3.
+    pub values: Vec<i64>,
+}
+
+fn levels(body: &mut Reader, n: usize, v2: Option<&[u8]>, packed: bool,
+          max: usize, out: &mut Vec<i16>) -> Outcome<()> {
+    if packed {
+        for d in crate::levels::legacy(body, n, max)? { out.push(d as i16); }
+    } else {
+        let bytes = if let Some(b) = v2 { b } else {
+            let len = u32::from_le_bytes(body.take(4)?.try_into().unwrap());
+            body.take(len as usize)?
+        };
+        if max == 1 { crate::levels::append_to(bytes, n, out, 0, 1)?; }
+        else { crate::encoding::hybrid_into(bytes, n, 4, 2, out, |d| d as i16)?; }
+    }
+    Ok(())
+}
+
+// A continuation needs a materialized repeated group on both sides.
+// V1 may continue a list across pages within the same row group.
+fn counts(reps: &[i16], defs: &[i16], mut previous: i16) -> Outcome<(usize, usize)> {
+    let mut rows = 0;
+    let mut present = 0;
+    let mut invalid = 0;
+    for (&r, &d) in reps.iter().zip(defs) {
+        rows += (r == 0) as usize;
+        present += (d == 3) as usize;
+        invalid |= (r & !1) | (d & !3) | (r & !((d & previous) >> 1));
+        previous = d;
+    }
+    if invalid != 0 { return Err("invalid LIST levels"); }
+    Ok((rows, present))
+}
+
+impl ListI64 {
+    /// Read one three-level optional LIST. Reuses all three buffers.
+    /// Discard partial output on error.
+    pub fn read(&mut self, file: &[u8]) -> Outcome<()> {
+        let meta = crate::metadata(file)?;
+        let [leaf] = meta.schema.as_slice() else { return Err("expected one LIST column"); };
+        let [a, b, c] = leaf.annotations.as_slice() else { return Err("expected three-level LIST"); };
+        if leaf.typ != 2 || (a.repetition, b.repetition, c.repetition) != (1, 2, 1) ||
+            !(matches!(a.logical, Some(LogicalType::List)) || a.converted == Some(3)) ||
+            !matches!(a.logical, None | Some(LogicalType::List)) || !matches!(a.converted, None | Some(3)) ||
+            b.logical.is_some() || b.converted.is_some() ||
+            !matches!(c.logical, None | Some(LogicalType::Integer { signed: true, bits: 64 })) ||
+            !matches!(c.converted, None | Some(18)) {
+            return Err("expected optional LIST of optional signed INT64");
+        }
+        let n = meta.groups.iter().map(|g| g.columns[0].values).sum::<usize>();
+        if n > 67108864 || n < meta.rows { return Err("invalid LIST dimensions"); }
+        self.name = leaf.path[0].clone();
+        self.repetitions.clear();
+        self.definitions.clear();
+        self.values.clear();
+        self.repetitions.reserve(n);
+        self.definitions.reserve(n);
+        self.values.reserve(n);
+        for group in &meta.groups {
+            let col = &group.columns[0];
+            let start = col.end - col.compressed_size;
+            let mut r = Reader::new(&file[start..col.end]);
+            let mut chunk = wire::Chunk {
+                codec: col.codec, budget: col.uncompressed_size, max_page_bytes: 536870912,
+                dictionary_bytes: if col.data_offset == 0 { col.compressed_size } else { col.data_offset - start },
+                dict: Vec::new(),
+            };
+            let mut scratch = Vec::new();
+            let mut left = col.values;
+            let mut rows = 0;
+            let mut previous = 0;
+            while r.pos < r.data.len() {
+                let page = wire::page(&mut r, left, true, true, 8, &mut chunk, &mut scratch)?;
+                if page.kind == 1 { continue; }
+                if page.kind == 2 {
+                    crate::plain::append_values(&mut chunk.dict, page.payload.as_chunks::<8>().0);
+                    continue;
+                }
+                let first = self.repetitions.len();
+                let mut body = Reader::new(page.payload);
+                let v2 = page.kind == 3;
+                if v2 || page.n != 0 || !page.payload.is_empty() {
+                    let (rep, def) = page.levels.split_at(page.rep);
+                    levels(&mut body, page.n, v2.then_some(rep), page.packed_rep, 1, &mut self.repetitions)?;
+                    levels(&mut body, page.n, v2.then_some(def), page.packed_def, 3, &mut self.definitions)?;
+                }
+                let defs = &self.definitions[first..];
+                let (starts, present) = counts(&self.repetitions[first..], defs, if v2 { 0 } else { previous })?;
+                if v2 && (page.rows != starts || page.nulls != page.n - present) {
+                    return Err("wrong LIST V2 counts");
+                }
+                if let Some(&d) = defs.last() { previous = d; }
+                crate::flat::append_i64(page.encoding, &body.data[body.pos..], present, &chunk, &mut self.values)?;
+                rows += starts;
+                left -= page.n;
+            }
+            if left != 0 || chunk.budget != 0 || rows != group.rows { return Err("incomplete LIST chunk"); }
+        }
+        Ok(())
+    }
+}
+
+use crate::{Compression, write::{binary, chunk_meta, int, structs, varint, ChunkMeta}};
+
+// One packed run per stream, with zero padding confined to the final group.
+fn pack(body: &mut Vec<u8>, levels: &[i16], bits: usize) {
+    let start = body.len();
+    body.extend_from_slice(&[0; 4]);
+    varint(body, (levels.len()+7)/8 * 2 + 1);
+    let (groups, rest) = levels.as_chunks::<8>();
+    let mut emit = |g: &[i16; 8]| {
+        let mut word = 0u16;
+        for i in 0..8 { word |= (g[i] as u16) << (bits*i); }
+        body.push(word as u8);
+        if bits == 2 { body.push((word >> 8) as u8); }
+    };
+    for g in groups { emit(g); }
+    if !rest.is_empty() {
+        let mut last = [0; 8];
+        last[..rest.len()].copy_from_slice(rest);
+        emit(&last);
+    }
+    let len = (body.len()-start-4) as u32;
+    body[start..start+4].copy_from_slice(&len.to_le_bytes());
+}
+
+fn schema(out: &mut Vec<u8>, name: &str) {
+    int(out, 0x15, 1);
+    structs(out, 4);
+    out.push(0x48);
+    binary(out, "schema");
+    int(out, 0x15, 1);
+    out.push(0);
+    for (label, mode) in [(name, 1), ("list", 2)] {
+        int(out, 0x35, mode);
+        out.push(0x18);
+        binary(out, label);
+        int(out, 0x15, 1);
+        if mode == 1 { out.extend_from_slice(&[0x15, 6, 0x4c, 0x3c, 0, 0]); }
+        out.push(0);
+    }
+    int(out, 0x15, 2);
+    int(out, 0x25, 1);
+    out.push(0x18);
+    binary(out, "element");
+    out.push(0);
+}
+
+impl ListI64 {
+    /// Write PLAIN V1 pages with whole rows. Both limits count lists,
+    /// including null and empty lists. Discard partial output on error.
+    pub fn write(&self, out: &mut Vec<u8>, group: usize, page_rows: usize, codec: Compression) -> Outcome<()> {
+        let n = self.repetitions.len();
+        if n != self.definitions.len() || n > 67108864 || self.name.is_empty() ||
+            self.name.len() > 0x7fffffff || group == 0 || page_rows == 0 ||
+            !matches!(codec, Compression::Uncompressed | Compression::Snappy) {
+            return Err("invalid LIST dimensions or codec");
+        }
+        let (rows, values) = counts(&self.repetitions, &self.definitions, 0)?;
+        if values != self.values.len() { return Err("wrong LIST value count"); }
+        out.clear();
+        out.reserve(values * 8 + n / 2 + 4096);
+        out.extend_from_slice(b"PAR1");
+        let mut footer = Vec::new();
+        schema(&mut footer, &self.name);
+        int(&mut footer, 0x16, rows);
+        structs(&mut footer, rows / group + (rows % group != 0) as usize);
+        let path = [self.name.clone(), "list".to_string(), "element".to_string()];
+        let mut body = Vec::new();
+        let mut first = 0;
+        let mut pos = 0;
+        let mut left = rows;
+        while left > 0 {
+            let start = first;
+            let offset = out.len();
+            let mut size = 0;
+            let count = left.min(group);
+            let mut remaining = count;
+            while remaining > 0 {
+                let take = remaining.min(page_rows);
+                let end = if take == left { n } else {
+                    first + self.repetitions[first..].iter().enumerate().filter(|(_, r)| **r == 0)
+                        .nth(take).ok_or("missing LIST row")?.0
+                };
+                let defs = &self.definitions[first..end];
+                let present = defs.iter().filter(|&&d| d == 3).count();
+                body.clear();
+                body.reserve(present*8 + defs.len()/2 + 32);
+                pack(&mut body, &self.repetitions[first..end], 1);
+                pack(&mut body, defs, 2);
+                crate::plain::put_values(&mut body, &self.values[pos..pos+present]);
+                size += crate::flat::page(out, &body, end-first, false, 0, codec)?;
+                pos += present;
+                first = end;
+                remaining -= take;
+                left -= take;
+            }
+            structs(&mut footer, 1);
+            let meta = ChunkMeta {
+                offset, size: out.len()-offset, uncompressed: size, codec, encoding: 0,
+                dict_size: 0, root_index: None, level_encoding: 3,
+            };
+            chunk_meta(&mut footer, &path, 2, first-start, &meta, None, None);
+            int(&mut footer, 0x16, size);
+            int(&mut footer, 0x16, count);
+            footer.push(0);
+        }
+        footer.push(0);
+        if footer.len() > 0xffffffff { return Err("LIST footer too large"); }
+        out.extend_from_slice(&footer);
+        out.extend_from_slice(&(footer.len() as u32).to_le_bytes());
+        out.extend_from_slice(b"PAR1");
+        Ok(())
+    }
+}

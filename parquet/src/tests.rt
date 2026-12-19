@@ -754,3 +754,34 @@ fn variant_list_continuations() {
     assert_eq!(table.rows(), 2);
     assert_eq!(table.variant_entries(&["v", "list", "element"]).unwrap().len(), 3);
 }
+
+#[test]
+fn list_i64_buffers_and_bounds() {
+    let mut col = ListI64 {
+        name: "items".to_string(), repetitions: vec![0, 0, 0, 1, 1], definitions: vec![0, 1, 3, 2, 3],
+        values: vec![i64::MIN, i64::MAX],
+    };
+    let mut buf = Vec::new();
+    let mut back = ListI64::default();
+    for codec in [Compression::Snappy, Compression::Uncompressed] {
+        col.write(&mut buf, 2, 1, codec).unwrap();
+        back.read(&buf).unwrap();
+        assert_eq!(back.name, col.name);
+        assert_eq!(back.repetitions, col.repetitions);
+        assert_eq!(back.definitions, col.definitions);
+        assert_eq!(back.values, col.values);
+    }
+    let cap = back.values.capacity();
+    let bad = |v: &ListI64| v.write(&mut Vec::new(), 2, 1, Compression::Uncompressed).is_err();
+    for (i, r, d) in [(0, 1, 2), (1, 1, 2), (2, 0, 4), (3, 1, 1), (3, 2, 2), (3, -1, 2), (3, 1, -1)] {
+        back.repetitions[i] = r;
+        back.definitions[i] = d;
+        assert!(bad(&back));
+        back.read(&buf).unwrap();
+        assert_eq!(back.values.capacity(), cap);
+    }
+    col.values.pop();
+    assert!(bad(&col));
+    col.repetitions.pop();
+    assert!(bad(&col));
+}
