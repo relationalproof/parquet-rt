@@ -28,7 +28,24 @@ class Acceptance(unittest.TestCase):
                                         w.writerow([profile, name, *shape, 0, engine, command, 123,
                                                     run, i, int(i < WARMUP), ns])
             self.assertEqual(summary(path)[1], [("64MiB", "write", "glibc-only")])
-            lines = path.read_text().splitlines()
+            # A single slower round must show up separately even when
+            # the other two rounds dominate the pooled median.
+            original = path.read_text()
+            lines = original.splitlines()
+            rows = list(csv.reader(lines))
+            for row in rows[1:]:
+                if (row[0], row[1], row[7], row[8], row[10]) == (
+                        "default", "8MiB", "rattle", "write", "1"):
+                    row[-1] = "20"  # tie
+            with path.open("w", newline="") as f:
+                csv.writer(f).writerows(rows)
+            tied = ("8MiB", "write", "default")
+            self.assertNotIn(tied, summary(path)[1])
+            self.assertIn(tied, summary(path, round_id=1)[1])
+            self.assertNotIn(tied, summary(path, round_id=0)[1])
+            with self.assertRaises(ValueError):
+                summary(path, round_id=ROUNDS)
+
             path.write_text("\n".join([lines[0], lines[1].replace(",123,", ",124,"), *lines[2:]]))
             with self.assertRaisesRegex(ValueError, "inconsistent file size"):
                 summary(path)

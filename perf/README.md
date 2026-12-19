@@ -46,3 +46,11 @@ all batches or segments, with no file I/O and no joining. The harness
 concatenates the last output and checks it byte for byte against each
 driver's contiguous writer or the expected raw values. The original
 contiguous gate stays independent.
+
+## Variation across rounds
+
+Run `python3 -m perf.report REVISION "CPU model"` to render both archived
+CSVs as Markdown. It validates the same input dimensions and sample counts
+as the strict checks, and requires both archives to use the same logical CPU.
+Per-round wins are diagnostic. The acceptance threshold uses all measured
+iterations, with the original per-process warmup excluded.

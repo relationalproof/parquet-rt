@@ -54,7 +54,9 @@ def measure(cpu, path, segmented=False):
                 dst.flush()
 
 
-def summary(path, segmented=False):
+def summary(path, segmented=False, round_id=None):
+    if round_id is not None and round_id not in range(bench.ROUNDS):
+        raise ValueError("unknown measurement round")
     samples = {}
     cpus = set()
     sizes = {}
@@ -91,7 +93,7 @@ def summary(path, segmented=False):
                     for run in range(bench.ROUNDS):
                         for i in range(bench.WARMUP + bench.SAMPLES):
                             ns = samples.pop((profile, case, engine, command, run, i))
-                            if i >= bench.WARMUP:
+                            if i >= bench.WARMUP and (round_id is None or run == round_id):
                                 measured.append(ns)
                     medians[engine] = statistics.median(measured)
                 ratio = medians["typed"] / medians["rattle"]
