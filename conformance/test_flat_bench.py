@@ -40,3 +40,9 @@ class FlatBench(unittest.TestCase):
                 changed[flat.HEADER.index(field)] = value
                 with self.subTest(field=field), self.assertRaises(ValueError):
                     check([rows[0], changed, *rows[2:]])
+
+    def test_published_flat_samples(self):
+        root = Path(__file__).resolve().parents[1]
+        revision = "06f29e1ddac991c04e02a18d8b93980e891f1b0c"
+        expected, _ = flat.report(root / "results/flat.csv", revision)
+        self.assertEqual((root / "reports/flat.md").read_text(), expected)
