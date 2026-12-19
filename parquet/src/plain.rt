@@ -15,9 +15,16 @@ pub fn page_size(rows: usize) -> Option<usize>
 }
 
 pub fn append_values(values: &mut Vec<i64>, words: &[[u8; 8]]) {
-    for &word in words {
-        values.push(i64::from_le_bytes(word));
+    // A dictionary can be much larger than a single data page. Reserve
+    // once and copy fixed-size tiles from potentially unaligned input.
+    values.reserve(words.len());
+    let (blocks, tail) = words.as_chunks::<128>();
+    let mut tile = [0i64; 128];
+    for block in blocks {
+        for i in 0..128 { tile[i] = i64::from_le_bytes(block[i]); }
+        values.extend_from_slice(&tile);
     }
+    for &word in tail { values.push(i64::from_le_bytes(word)); }
 }
 
 // Avoid zero-filling the entire output page before overwriting it.

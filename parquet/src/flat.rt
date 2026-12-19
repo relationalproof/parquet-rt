@@ -56,6 +56,8 @@ impl FlatI64 {
             d.clear();
             d.reserve(meta.rows);
         } else { self.definitions = None; }
+        let mut scratch = Vec::new();
+        let mut dict = Vec::new();
         for group in &meta.groups {
             let col = &group.columns[i];
             if col.values != group.rows { return Err("wrong INT64 row count"); }
@@ -64,10 +66,9 @@ impl FlatI64 {
             let mut chunk = wire::Chunk {
                 codec: col.codec, budget: col.uncompressed_size, max_page_bytes: 536870912,
                 dictionary_bytes: if col.data_offset == 0 { col.compressed_size } else { col.data_offset - start },
-                dict: Vec::new(),
+                dict,
             };
             let mut left = group.rows;
-            let mut scratch = Vec::new();
             while r.pos < r.data.len() {
                 let page = wire::page(&mut r, left, leaf.max_def != 0, false, 8, &mut chunk, &mut scratch)?;
                 if page.kind == 1 { continue; }
@@ -101,6 +102,8 @@ impl FlatI64 {
                 left -= page.n;
             }
             if left != 0 || chunk.budget != 0 { return Err("incomplete INT64 chunk"); }
+            dict = chunk.dict;
+            dict.clear();
         }
         Ok(())
     }
