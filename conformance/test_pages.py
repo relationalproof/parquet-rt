@@ -70,3 +70,55 @@ class Pages(unittest.TestCase):
         self.assertEqual(decode(path), expected)
         with self.assertRaisesRegex(ValueError, "page checksum mismatch"):
             decode(CORPUS / "data/datapage_v1-corrupt-checksum.parquet")
+
+
+def inspect(path):
+    with tempfile.TemporaryDirectory() as folder:
+        out = Path(folder) / "fields"
+        subprocess.run([PQR, "inspect", path, out], check=True, timeout=5)
+        with out.open("rb") as f:
+            def unpack(fmt):
+                return struct.unpack(fmt, f.read(struct.calcsize(fmt)))
+            result = []
+            for _ in range(unpack("<I")[0]):
+                name = f.read(unpack("<I")[0]).decode()
+                width, optional, rows = unpack("<BBQ")
+                values = []
+                for _ in range(rows):
+                    valid, value = unpack("<Bq")
+                    values.append(value if valid else None)
+                result.append((name, width, bool(optional), values))
+            if f.read(1):
+                raise ValueError("unexpected trailing inspect bytes")
+            return result
+
+
+class Nullable(unittest.TestCase):
+    def test_null_page(self):
+        import pyarrow.parquet as pq
+        path = CORPUS / "data/int32_with_null_pages.parquet"
+        values = pq.read_table(path).column(0).to_pylist()
+        self.assertEqual(values.count(None), 275)
+        self.assertEqual(values[200:300], [None] * 100)
+        self.assertEqual(inspect(path), [("int32_field", 4, True, values)])
+        with self.assertRaisesRegex(ValueError, "null value requires decode_table"):
+            decode(path)
+
+    def test_nullable_round_trips(self):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        import random
+        rng = random.Random(20261219)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "levels.parquet"
+            for version in ("1.0", "2.0"):
+                for n in (1, 7, 8, 9, 63, 64, 65, 129, 1025):
+                    with self.subTest(version=version, rows=n):
+                        a = [rng.randrange(-2**31, 2**31) if rng.randrange(2) else None
+                             for _ in range(n)]
+                        b = [None] * (n // 2) + [0] * (n - n // 2)
+                        t = pa.table({"細": pa.array(a, type=pa.int32()),
+                                      "wide": pa.array(b, type=pa.int64())})
+                        pq.write_table(t, path, row_group_size=65, use_dictionary=False,
+                                       compression=None, data_page_version=version)
+                        self.assertEqual(inspect(path), [("細", 4, True, a), ("wide", 8, True, b)])

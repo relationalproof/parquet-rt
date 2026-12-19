@@ -39,8 +39,33 @@ fn number(s: &str) -> Outcome<usize> {
     s.parse().map_err(|_| "invalid number")
 }
 
+// Self-describing test transport. Preserve field names, physical widths,
+// optionality and validity rather than dropping nulls into a dense vector.
+fn inspect(file: &[u8]) -> Outcome<Vec<u8>> {
+    let (cols, fields) = parquet::decode_table(file)?;
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&(cols.len() as u32).to_le_bytes());
+    for (col, field) in cols.iter().zip(&fields) {
+        bytes.extend_from_slice(&(col.name.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(col.name.as_bytes());
+        bytes.push(field.width as u8);
+        bytes.push(field.optional as u8);
+        bytes.extend_from_slice(&(col.values.len() as u64).to_le_bytes());
+        for (i, v) in col.values.iter().enumerate() {
+            bytes.push((!field.optional || field.valid[i]) as u8);
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    Ok(bytes)
+}
+
 fn run() -> Outcome<()> {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() == 4 && args[1] == "inspect" {
+        let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
+        let bytes = inspect(&data)?;
+        return fs::write(args[3].as_str(), &bytes[..]).map_err(|_| "cannot write output");
+    }
     if args.len() != 5 && args.len() != 8 {
         return Err("usage: pqrt read IN.parquet OUT.raw REPS | pqrt write IN.raw OUT.parquet REPS COLS GROUP_ROWS PAGE_ROWS");
     }

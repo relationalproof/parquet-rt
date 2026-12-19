@@ -1,15 +1,16 @@
-//! In-memory Parquet for flat, required, unannotated INT64 columns.
+//! In-memory Parquet for flat integer columns.
 #![targets("x86_64-linux")]
 #![dialect(Rust)]
 
 mod bounds;
 mod compact;
 mod crc;
+mod levels;
 mod plain;
 mod read;
 mod write;
 
-pub use read::{decode, decode_into};
+pub use read::{decode, decode_into, decode_table, Field};
 pub use write::{encode, encode_into};
 
 pub type Outcome<T> = Result<T, &'static str>;

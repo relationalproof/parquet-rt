@@ -1,0 +1,41 @@
+//! Hybrid RLE / bit-packed definition levels for a single optional leaf.
+use crate::{Outcome, compact::Reader};
+
+/// Append exactly n bits. Only the last packed group may be padded.
+pub fn append(bytes: &[u8], n: usize, valid: &mut Vec<bool>) -> Outcome<usize> {
+    let mut input = Reader::new(bytes);
+    let mut left = n;
+    let mut present = 0;
+    while left > 0 {
+        let header = input.varint()?;
+        let run = header >> 1;
+        if run == 0 || run > 0x7fffffff {
+            return Err("invalid definition run");
+        }
+        if header & 1 == 0 {
+            let v = input.take(1)?[0];
+            if run > left || v > 1 {
+                return Err("invalid RLE level");
+            }
+            valid.resize(valid.len() + run, v == 1);
+            if v == 1 { present += run; }
+            left -= run;
+        } else {
+            if run > (left + 7) / 8 {
+                return Err("too many packed levels");
+            }
+            for &byte in input.take(run)? {
+                for bit in 0..left.min(8) {
+                    let v = byte & (1 << bit) != 0;
+                    valid.push(v);
+                    if v { present += 1; }
+                }
+                left -= left.min(8);
+            }
+        }
+    }
+    if input.pos != bytes.len() {
+        return Err("trailing definition levels");
+    }
+    Ok(present)
+}
