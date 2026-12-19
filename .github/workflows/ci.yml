@@ -24,6 +24,13 @@ jobs:
           .venv/bin/pip install --only-binary=:all: -r conformance/requirements.txt
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
           echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            .cache/java
+            ~/.cargo/registry
+            arrow/target
+          key: drivers-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conformance/jars.sha256', 'arrow/Cargo.lock') }}
       - name: Fetch pinned corpus and build Java and Rust drivers
         run: |
           ./conformance/fetch.sh
