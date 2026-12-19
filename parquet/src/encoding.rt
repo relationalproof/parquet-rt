@@ -84,3 +84,48 @@ pub fn decode(encoding: usize, bytes: &[u8], n: usize, width: usize) -> Outcome<
     }
     Ok(out)
 }
+
+fn lookup(dict: &[i64], id: usize) -> Outcome<i64> {
+    if id >= dict.len() {
+        return Err("dictionary index out of bounds");
+    }
+    Ok(dict[id])
+}
+
+pub fn dictionary(bytes: &[u8], n: usize, dict: &[i64]) -> Outcome<Vec<i64>> {
+    let mut r = Reader::new(bytes);
+    let mut out = Vec::with_capacity(n.min(16384));
+    if n == 0 && bytes.is_empty() { return Ok(out); }
+    let bits = r.take(1)?[0] as usize;
+    if bits > 32 {
+        return Err("invalid dictionary bit width");
+    }
+    while out.len() < n {
+        let header = r.varint()?;
+        let run = header >> 1;
+        let left = n - out.len();
+        if run == 0 || run > left {
+            return Err("invalid dictionary run");
+        }
+        if header & 1 == 0 {
+            let len = (bits + 7) / 8;
+            let id = unpack(r.take(len)?, 0, len * 8) as usize;
+            if id >= 1usize << bits {
+                return Err("dictionary index exceeds bit width");
+            }
+            out.resize(out.len() + run, lookup(dict, id)?);
+        } else {
+            if run > (left + 7) / 8 {
+                return Err("excess dictionary groups");
+            }
+            let data = r.take(run * bits)?;
+            for i in 0..left.min(run * 8) {
+                out.push(lookup(dict, unpack(data, i, bits) as usize)?);
+            }
+        }
+    }
+    if r.pos != bytes.len() {
+        return Err("trailing dictionary data");
+    }
+    Ok(out)
+}

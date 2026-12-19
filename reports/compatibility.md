@@ -16,7 +16,7 @@ These cells reflect this fixture only.
 ## Apache corpus
 
 [Pinned corpus](https://github.com/apache/parquet-testing/tree/dd09f3582a7aa86ad6cc6d8445972c845b7b9698). Scanned 261 .parquet and .parquet.encrypted files.
-7 positive files have value checks. One corrupt page has an explicit CRC rejection check.
+8 positive files have value checks. One corrupt page has an explicit CRC rejection check.
 All other rejections are observations, including unsupported features and malformed fixtures.
 Rejection alone does not establish correct error handling for a format feature.
 
@@ -62,7 +62,7 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/byte_array_decimal.parquet` | rejected — expected flat INT32 or INT64 |
 | `data/byte_stream_split.zstd.parquet` | rejected — expected flat INT32 or INT64 |
 | `data/byte_stream_split_extended.gzip.parquet` | rejected — expected flat INT32 or INT64 |
-| `data/column_chunk_key_value_metadata.parquet` | rejected — overlapping or truncated column chunk |
+| `data/column_chunk_key_value_metadata.parquet` | values checked |
 | `data/concatenated_gzip_members.parquet` | rejected — unsupported logical or nested type |
 | `data/data_index_bloom_encoding_stats.parquet` | rejected — expected flat INT32 or INT64 |
 | `data/data_index_bloom_encoding_with_length.parquet` | rejected — expected flat INT32 or INT64 |

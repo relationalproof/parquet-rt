@@ -8,17 +8,30 @@ pub struct Field {
     pub optional: bool,
     pub valid: Vec<bool>,
 }
-fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Field, codec: usize, budget: &mut usize) -> Outcome<usize> {
+
+struct Chunk {
+    codec: usize,
+    budget: usize,
+    dict: Vec<i64>,
+    dictionary_bytes: usize,
+}
+
+fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Field, chunk: &mut Chunk) -> Outcome<usize> {
     let begin = r.pos;
+    let codec = chunk.codec;
     let width = desc.width;
     let kind = r.integer(0, 1, 5)?;
-    if kind != 0 && kind != 3 {
+    if kind == 2 {
+        if begin != 0 || chunk.dictionary_bytes == 0 {
+            return Err("unexpected dictionary page");
+        }
+    } else if kind != 0 && kind != 3 {
         return Err("expected DATA_PAGE v1 or v2");
     }
     let size = r.integer(1, 2, 5)?;
     let stored = r.integer(2, 3, 5)?;
     let mut compressed = codec != 0;
-    let field = if kind == 0 { 5 } else { 8 };
+    let field = 5 + kind;
     let (id, ty) = r.field(3)?;
     let mut expected_crc = None;
     if id == 4 && ty == 5 {
@@ -36,11 +49,17 @@ fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Fiel
     let n = r.integer(0, 1, 5)?;
     let mut nulls = 0;
     let mut levels = 0;
-    if n > remaining {
+    if (kind != 2 && n > remaining) || n > 67108864 {
         return Err("inconsistent page size");
     }
     let encoding;
-    if kind == 0 {
+    if kind == 2 {
+        encoding = r.integer(1, 2, 5)?;
+        if (encoding != 0 && encoding != 2) || size != n * width {
+            return Err("invalid PLAIN dictionary");
+        }
+        r.end(2, 0)?;
+    } else if kind == 0 {
         encoding = r.integer(1, 2, 5)?;
         if r.integer(2, 3, 5)? != 3 && desc.optional {
             return Err("expected hybrid definition levels");
@@ -70,10 +89,10 @@ fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Fiel
     }
     r.end(field, 0)?;
     let page_size = r.pos - begin + size;
-    if page_size > *budget || (encoding == 0 && size > n * (width + 6) + 16) || size > 536870912 {
+    if page_size > chunk.budget || (encoding == 0 && size > n * (width + 6) + 16) || size > 536870912 {
         return Err("invalid uncompressed size");
     }
-    *budget -= page_size;
+    chunk.budget -= page_size;
     let body = r.take(stored)?;
     if let Some(crc) = expected_crc {
         if crate::crc::checksum(body) != crc {
@@ -93,6 +112,18 @@ fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Fiel
         }
         Reader::new(&body[levels..])
     };
+    if kind == 2 {
+        if r.pos != chunk.dictionary_bytes {
+            return Err("dictionary size differs from data offset");
+        }
+        for _ in 0..n {
+            chunk.dict.push(plain_value(&mut payload, width)?);
+        }
+        return Ok(0);
+    }
+    if begin < chunk.dictionary_bytes {
+        return Err("missing dictionary page");
+    }
     let start = desc.valid.len();
     let mut present = n;
     if desc.optional {
@@ -111,7 +142,12 @@ fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Fiel
     }
     let bytes = &payload.data[payload.pos..];
     if encoding != 0 {
-        let decoded = crate::encoding::decode(encoding, bytes, present, width)?;
+        let decoded = if encoding == 2 || encoding == 8 {
+            if chunk.dictionary_bytes == 0 { return Err("missing dictionary"); }
+            crate::encoding::dictionary(bytes, present, &chunk.dict)?
+        } else {
+            crate::encoding::decode(encoding, bytes, present, width)?
+        };
         if desc.optional {
             let mut i = 0;
             for &valid in &desc.valid[start..] {
@@ -125,13 +161,7 @@ fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Fiel
         return Err("inconsistent PLAIN page size");
     } else if desc.optional {
         for &valid in &desc.valid[start..] {
-            let value = if !valid {
-                0
-            } else if width == 8 {
-                i64::from_le_bytes(payload.take(8)?.try_into().unwrap())
-            } else {
-                i32::from_le_bytes(payload.take(4)?.try_into().unwrap()) as i64
-            };
+            let value = if valid { plain_value(&mut payload, width)? } else { 0 };
             values.push(value);
         }
     } else if width == 8 {
@@ -144,6 +174,14 @@ fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Fiel
         }
     }
     Ok(n)
+}
+
+fn plain_value(payload: &mut Reader, width: usize) -> Outcome<i64> {
+    if width == 8 {
+        Ok(i64::from_le_bytes(payload.take(8)?.try_into().unwrap()))
+    } else {
+        Ok(i32::from_le_bytes(payload.take(4)?.try_into().unwrap()) as i64)
+    }
 }
 
 fn chunk(meta: &mut Reader, data: &[u8], col: &mut Column, next: &mut usize, left: usize, desc: &mut Field) -> Outcome<usize> {
@@ -169,13 +207,33 @@ fn chunk(meta: &mut Reader, data: &[u8], col: &mut Column, next: &mut usize, lef
         return Err("unsupported compression");
     }
     let n = meta.integer(4, 5, 6)?;
-    let mut unpacked = meta.integer(5, 6, 6)?;
+    let unpacked = meta.integer(5, 6, 6)?;
     let size = meta.integer(6, 7, 6)?;
     if n > left || (codec == 0 && size != unpacked) {
         return Err("bad chunk length");
     }
-    let offset = meta.integer(7, 9, 6)?;
-    meta.end(9, 0)?;
+    let data_offset = meta.integer(7, 9, 6)?;
+    let mut dict_offset = 0;
+    let mut prev = 9;
+    loop {
+        let (id, ty) = meta.field(prev)?;
+        if id == 0 { break; }
+        if id == 11 {
+            if ty != 6 { return Err("invalid dictionary offset"); }
+            dict_offset = meta.number()?;
+        } else {
+            meta.skip(ty, 0)?;
+        }
+        prev = id;
+    }
+    // A zero dictionary offset is a legacy sentinel. Empty chunks may have
+    // just a dictionary and a zero data offset.
+    let offset = if dict_offset == 0 { data_offset } else { dict_offset };
+    let dictionary_bytes = if data_offset == 0 && n == 0 { size } else {
+        if data_offset < offset { return Err("backwards data offset"); }
+        data_offset - offset
+    };
+    let mut state = Chunk { codec, budget: unpacked, dict: Vec::new(), dictionary_bytes };
     meta.end(3, 0)?;
     if offset < *next || !crate::bounds::contains(data.len(), offset, size) {
         return Err("overlapping or truncated column chunk");
@@ -185,9 +243,9 @@ fn chunk(meta: &mut Reader, data: &[u8], col: &mut Column, next: &mut usize, lef
     let mut count = 0;
     // Empty pages can occur anywhere. The header still consumes bytes.
     while pages.pos < size {
-        count += page(&mut pages, &mut col.values, n - count, desc, codec, &mut unpacked)?;
+        count += page(&mut pages, &mut col.values, n - count, desc, &mut state)?;
     }
-    if count != n || unpacked != 0 {
+    if count != n || state.budget != 0 {
         return Err("incomplete column chunk");
     }
     Ok(n)

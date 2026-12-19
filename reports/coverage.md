@@ -1,7 +1,7 @@
 # Feature evidence
 
 Reference [parquet-format 2.14.0](https://github.com/apache/parquet-format/blob/04d56f291ff963e98bc37ab8100e2fc133ff583c/src/main/thrift/parquet.thrift).
-17 read and 7 write entries have passing examples
+20 read and 7 write entries have passing examples
 among 87 tracked items. Each link covers the **tested subset** only.
 A dash means no positive claim. Counts include legacy features and do not
 measure a percentage of the full standard. See [scope](../README.md).
@@ -65,13 +65,13 @@ signed legacy representation. No claim is made for all combinations.
 | `ConvertedType.BSON` | — | — |
 | `ConvertedType.INTERVAL` | — | — |
 | `Encoding.PLAIN` | [test_five_engines](../conformance/test_matrix.py) | [test_five_engines](../conformance/test_matrix.py) |
-| `Encoding.PLAIN_DICTIONARY` | — | — |
+| `Encoding.PLAIN_DICTIONARY` | [test_legacy_dictionary](../conformance/test_encodings.py) | — |
 | `Encoding.RLE` | [test_nullable_round_trips](../conformance/test_pages.py) | — |
 | `Encoding.BIT_PACKED` | — | — |
 | `Encoding.DELTA_BINARY_PACKED` | [test_delta_binary_packed](../conformance/test_encodings.py) | — |
 | `Encoding.DELTA_LENGTH_BYTE_ARRAY` | — | — |
 | `Encoding.DELTA_BYTE_ARRAY` | — | — |
-| `Encoding.RLE_DICTIONARY` | — | — |
+| `Encoding.RLE_DICTIONARY` | [test_dictionary](../conformance/test_encodings.py) | — |
 | `Encoding.BYTE_STREAM_SPLIT` | [test_byte_stream_split](../conformance/test_encodings.py) | — |
 | `Encoding.ALP` | — | — |
 | `CompressionCodec.UNCOMPRESSED` | [test_five_engines](../conformance/test_matrix.py) | [test_five_engines](../conformance/test_matrix.py) |
@@ -84,7 +84,7 @@ signed legacy representation. No claim is made for all combinations.
 | `CompressionCodec.LZ4_RAW` | [test_block_codecs](../conformance/test_encodings.py) | — |
 | `PageType.DATA_PAGE` | [test_empty_pages](../conformance/test_pages.py) | [test_five_engines](../conformance/test_matrix.py) |
 | `PageType.INDEX_PAGE` | — | — |
-| `PageType.DICTIONARY_PAGE` | — | — |
+| `PageType.DICTIONARY_PAGE` | [test_dictionary](../conformance/test_encodings.py) | — |
 | `PageType.DATA_PAGE_V2` | [test_empty_pages](../conformance/test_pages.py) | — |
 | `ColumnOrder.TYPE_ORDER` | — | — |
 | `ColumnOrder.IEEE_754_TOTAL_ORDER` | — | — |

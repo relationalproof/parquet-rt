@@ -8,6 +8,9 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
             "RowGroup.sorting_columns", "SchemaElement.field_id"]
 
 [read]
+"PageType.DICTIONARY_PAGE" = "test_dictionary"
+"Encoding.RLE_DICTIONARY" = "test_dictionary"
+"Encoding.PLAIN_DICTIONARY" = "test_legacy_dictionary"
 "Encoding.DELTA_BINARY_PACKED" = "test_delta_binary_packed"
 "Encoding.BYTE_STREAM_SPLIT" = "test_byte_stream_split"
 "CompressionCodec.SNAPPY" = "test_apache_snappy"

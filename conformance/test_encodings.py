@@ -57,3 +57,29 @@ class Encodings(unittest.TestCase):
 
     def test_byte_stream_split(self):
         self.check_stream("lz4", "BYTE_STREAM_SPLIT")
+
+    def test_dictionary(self):
+        table = integers()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "dictionary.parquet"
+            for version in ("1.0", "2.0"):
+                for codec in (None, "lz4", "snappy"):
+                    with self.subTest(codec=codec, version=version):
+                        pq.write_table(table, path, use_dictionary=True,
+                                       dictionary_pagesize_limit=64, write_batch_size=128,
+                                       compression=codec, write_page_checksum=True,
+                                       data_page_version=version, row_group_size=2049)
+                        col = pq.ParquetFile(path).metadata.row_group(0).column(0)
+                        self.assertIn("RLE_DICTIONARY", col.encodings)
+                        self.assertEqual(inspect(path), expected(table))
+
+    def test_legacy_dictionary(self):
+        path = CORPUS / "data/column_chunk_key_value_metadata.parquet"
+        self.assertEqual(inspect(path), expected(pq.read_table(path)))
+        table = integers()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "legacy.parquet"
+            pq.write_table(table, path, version="1.0", use_dictionary=True)
+            col = pq.ParquetFile(path).metadata.row_group(0).column(0)
+            self.assertIn("PLAIN_DICTIONARY", col.encodings)
+            self.assertEqual(inspect(path), expected(table))
