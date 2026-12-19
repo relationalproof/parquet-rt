@@ -19,12 +19,12 @@ An experimental, in-memory Apache Parquet library written in [Rattle](https://gi
 | Compact `ListI64` | Required, optional and legacy lists of signed INT64 | Three-level optional LIST and elements, V1 or V2, PLAIN, dictionary, delta or byte stream split |
 | Nullable integer API | Flat INT32 and INT64 | INT32 and INT64, V2 with page CRCs, statistics and page indexes |
 | Variant | Reassemble V1 scalars, arrays and partially shredded objects under repeated or non-repeated parents | One optional VARIANT(1) column, optionally nested inside LISTs |
-| Physical API | All eight physical types, including nested columns | V1 with selectable encoding or uncompressed PLAIN V2 |
+| Physical API | All eight physical types, including nested columns | V1 or V2 with selectable encoding. V2 adds compression and optional CRCs |
 | File metadata version | 1 and 2 | 1 |
 | Data pages | V1 and V2, empty pages, optional CRC32, skip opaque INDEX_PAGE | V1 and V2, opaque INDEX_PAGE with CRC32 |
 | Modular encryption | Provider-backed AES_GCM_V1 and AES_GCM_CTR_V1, encrypted or signed footer | Same modes, uniform or per-column keys |
 | Encoding | PLAIN, hybrid and legacy BIT_PACKED levels, dictionary, delta integers and byte arrays, byte stream split, ALP | PLAIN, hybrid and legacy BIT_PACKED levels, dictionary, delta integers and byte arrays, byte stream split, ALP |
-| Compression | Uncompressed, Snappy, LZ4_RAW, legacy LZ4, raw LZO1X, Brotli, GZIP and dictionary-free ZSTD | Uncompressed, Snappy, raw LZO1X, Brotli, GZIP, ZSTD, LZ4_RAW and legacy Hadoop LZ4 on V2 integers |
+| Compression | Uncompressed, Snappy, LZ4_RAW, legacy LZ4, raw LZO1X, Brotli, GZIP and dictionary-free ZSTD | Uncompressed, Snappy, raw LZO1X, Brotli, GZIP, ZSTD, LZ4_RAW and legacy Hadoop LZ4 on V2 physical and integer columns |
 
 Use trusted test data. The reader expects increasing Thrift field IDs and non-overlapping in-file chunks in schema order. Limits include 67,108,864 table cells, 512 MiB per decoded page by default and 32 levels of schema nesting. The typed API accepts unannotated integers and matching legacy signed annotations. The physical API parses common logical annotations, checks physical-type compatibility and preserves the serialized schema. Each leaf exposes annotations along its path. Physical rewrites retain known column order tags and single-group sorting keys. Merging groups drops their local sorting keys. FILE groups are checked for field names, types and optionality. The reader does not fetch referenced files or validate their contents. Use the separate Variant API below to reassemble shredded data. General logical type conversion remains open. Encrypted auxiliary structures, general predicate evaluation and full format validation remain open.
 
@@ -110,13 +110,29 @@ Use this API with trusted metadata. Wrong bounds or Bloom bits can hide matches.
 
 ### Physical rewrites
 
-All three file-to-file APIs below take trusted, unencrypted input. They preserve group boundaries, keys, sorting hints and supported chunk statistics. They rebuild physical offsets, emit one data page per leaf per group and omit Bloom filters and unknown footer fields. Statistics are trusted and may be absent.
+The file-to-file APIs below take trusted, unencrypted input. They preserve group boundaries, keys, sorting hints and supported chunk statistics. They rebuild physical offsets, emit one data page per leaf per group and omit Bloom filters and unknown footer fields. Statistics are trusted and may be absent.
 
 | API | Data pages | Page statistics and indexes |
 |---|---|---|
 | `rewrite_with_properties(file, encoding)` | V1 with preferred encoding | Inline statistics, no indexes |
 | `rewrite_v2(file)` | Uncompressed PLAIN V2 | Inline statistics, recomputed floating-point NaN counts |
 | `rewrite_v2_indexed(file)` | Uncompressed PLAIN V2 | Fresh offset indexes for nonempty groups, including BYTE_ARRAY lengths. Column indexes use eligible TYPE_ORDER bounds and omit all-NaN pages. |
+| `rewrite_v2_as(file, options, indexed)` | Configurable V2 with optional page CRCs | Rebuild indexes when `indexed` is true, otherwise use inline page statistics. |
+
+`PhysicalV2::default()` selects uncompressed PLAIN with CRC32 on dictionary and data pages. The original `rewrite_v2` and `rewrite_v2_indexed` omit CRCs. Select `Plain`, `Dictionary`, `Delta`, `DeltaLength`, `ByteStreamSplit` or `Alp`. Incompatible types fall back to PLAIN. Legacy encodings require V1. A dictionary page always uses the chunk codec. V2 levels stay raw and the data page only uses compression when values shrink. Snappy can skip a match search after sampling fixed-width PLAIN or split bytes, which can miss compression opportunities.
+
+```rust
+use parquet::{Compression, Encoding, PhysicalV2, rewrite_v2_as};
+
+let options = PhysicalV2 {
+    encoding: Encoding::Dictionary,
+    codec: Compression::Snappy,
+    crc: true,
+};
+let indexed = rewrite_v2_as(&file, options, true)?;
+```
+
+For CLI use, run `bazel-bin/cli/pqrt physical-indexed input.parquet output.parquet dict snappy`. Replace `physical-indexed` with `physical-v2` for inline statistics. Both commands with encoding and codec arguments enable CRCs. [Wire tests](conformance/test_physical_v2.py) span all eight physical types. The tests check ALP with an independent decoder. LZO and legacy LZ4 value round trips use parquet-rt only.
 
 ### Other APIs
 
@@ -130,6 +146,7 @@ All three file-to-file APIs below take trusted, unencrypted input. They preserve
 - `encode_table_with_bloom` accepts an additional bitset size in bytes per column chunk. Zero disables filters. Use a multiple of 32, up to 128 MiB. Read filters with `ColumnInfo::bloom_filter` and query physical bytes without a length prefix using `might_contain`.
 - `decode_physical_compatible(&bytes)` opts into physical recovery and returns a table plus a `Repairs` record. It can discard a terminal incompatible logical annotation on a primitive leaf without a legacy label or decimal metadata, and recover a zero file row count by summing row groups. It validates page counts and values against the resulting counts. Dropped labels also discard order hints. The FLBA12 timestamp fixture is checked as 12 raw bytes per value. No date conversion is implied.
 - `decode_physical(&bytes)` returns a table with `rows()` and `columns()`. Each leaf records its path, physical type number, width, level maxima, definition and repetition levels, and dense non-null values. A zero maximum has an empty level vector. BOOLEAN uses one byte per value in memory. Other values use PLAIN bytes, including BYTE_ARRAY length prefixes.
+- `read_physical_into(&file, &mut slot)` takes an `Option<PhysicalTable>` initialized to `None`. It reparses the schema, reuses value and level buffers by position, and clears the slot on failure. `table.write_v2(&mut out, options)` reuses the output buffer and writes one group for a nonempty table without statistics, indexes or custom key-value metadata.
 - `encode_physical(&table)` rewrites an existing table with its original schema, one row group and one page per column for nonempty tables. It drops file metadata such as key-value pairs, statistics and indexes. It is intended for small test files. `encode_physical_as(&table, encoding)` selects `Encoding::Plain`, `Dictionary`, `Delta`, `DeltaLength`, `ByteStreamSplit` or `Alp` with PLAIN fallback for incompatible types.
 - `encode_table(&columns, &fields, group_rows, page_rows)` writes nullable integer tables with checksums. Out-of-range INT32 values are rejected. `encode_table_compressed` takes a final `Compression::Snappy`, `Compression::Gzip`, `Compression::Lzo`, `Compression::Brotli`, `Compression::Zstd` or `Compression::Lz4Raw` argument and keeps individual pages uncompressed when that is smaller.
 - `DenseMatrix::read(file)` appends required INT32 and INT64 values to a single column-major `Vec<i64>`. It validates chunk ranges in file order, then decodes each column across all row groups. Use `matrix.column(i)` to borrow a slice. Reading again reuses the values buffer. Discard partial output on error. Use `decode_table` for nullable fields.

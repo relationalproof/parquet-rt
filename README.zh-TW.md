@@ -30,6 +30,7 @@
 - `metadata(&bytes)` 只讀 footer，提供 schema、row group、排序鍵、原始統計、自訂鍵值、編碼計數、層級直方圖、地理座標範圍及索引位置。缺少的計數保持空缺，未核對統計和排序宣告是否符合實際資料。
 - `decode_physical_compatible(&bytes)` 明確選用相容模式，回傳表格與 `Repairs`。若葉節點沒有舊版標籤或 decimal 資訊，可移除末尾不相容的邏輯註記，並捨棄排序提示。檔案列數為零時，可改用各 row group 的列數總和，仍會核對頁面。FLBA12 時間測資逐值比對完整的 12 個位元組，沒有做日期轉換。
 - `decode_physical(&bytes)` 支援八種實體型別和巢狀欄位。用 `rows()` 取得列數，`columns()` 取得各葉節點的路徑、型別、定義和重複層級、非空值。層級上限為零時對應向量為空。BOOLEAN 在記憶體內每值一個 byte，其餘用 PLAIN，BYTE_ARRAY 保留長度前綴。
+- `read_physical_into(&file, &mut slot)` 的 `slot` 是初值為 `None` 的 `Option<PhysicalTable>`。每次讀取都重新解析 schema，依欄位位置重用值與層級的 buffer，失敗時清空 slot。`table.write_v2(&mut out, options)` 重用輸出，非空表寫一個群組，略去統計、索引及自訂鍵值。
 - `encode_physical(&table)` 重寫已解碼的資料和原始 schema。非空表只寫一個 row group、每欄一個 V1 頁面，略去自訂 key-value metadata、統計和索引。`encode_physical_as(&table, encoding)` 可指定 PLAIN、字典、Delta、BYTE_STREAM_SPLIT 或 ALP，不適用的欄位會使用 PLAIN。葉節點的 `annotations` 提供沿途各欄的 logical type 註記和 field ID，會檢查常見註記和實體型別的相容性。實體重寫保留已知 column order 和單一 row group 的排序鍵。合併多個 row group 時會移除局部排序鍵。FILE 群組會檢查欄名、型別和可空性，不會開啟外部檔案。尚未轉換邏輯值或重建 shredded Variant 物件。
 - 讀取支援 metadata version 1 / 2、V1 / V2、CRC32、PLAIN、字典、hybrid levels、Delta 整數與位元組陣列、byte stream split、ALP、Snappy、LZ4_RAW、舊版 LZ4、原始 LZO1X、Brotli、GZIP 和無外部字典的 ZSTD。讀取器要求遞增的 Thrift field id、檔內按 schema 順序排列且不重疊的 chunks。解壓後每頁預設上限 512 MiB，schema 深度上限 32。尚缺加密索引與加密 Bloom filter、通用查詢與完整格式驗證。僅用於可信測試資料。
 - [plain.rt](parquet/src/plain.rt) 用原生 Rattle 處理 PLAIN 整數，`page_size` 有 AnTT 合約，驗證正值與 signed i32 大小上限。[bounds.rt](parquet/src/bounds.rt) 驗證版本判斷與範圍檢查。其餘模組使用 Rattle 的 `dialect(Rust)`，保留執行期邊界與溢位檢查。Bazel 啟用 Rattle 證明檢查，測試涵蓋所列子集，尚無完整 Parquet 語意的端到端形式化證明。
@@ -60,6 +61,11 @@
 | `rewrite_with_properties(file, encoding)` | V1，可選編碼 | 頁首統計，無索引 |
 | `rewrite_v2(file)` | 未壓縮 PLAIN V2 | 頁首統計，重算浮點 NaN 數量 |
 | `rewrite_v2_indexed(file)` | 未壓縮 PLAIN V2 | 非空群組重建 OffsetIndex，包含 BYTE_ARRAY 資料長度。符合 TYPE_ORDER 且具備有效界限時重建 ColumnIndex，全 NaN 時省略。 |
+| `rewrite_v2_as(file, options, indexed)` | V2，可選編碼、壓縮及 CRC32 | `indexed` 為真時重建頁面索引，否則寫入頁首統計。 |
+
+`PhysicalV2::default()` 使用未壓縮 PLAIN，字典頁和資料頁都有 CRC32。原本的 `rewrite_v2` 和 `rewrite_v2_indexed` 保持省略 CRC。可選 `Plain`、`Dictionary`、`Delta`、`DeltaLength`、`ByteStreamSplit` 或 `Alp`，不適用時回退為 PLAIN，舊編碼僅供 V1。字典頁一律套用欄塊指定的壓縮格式。V2 保留未壓縮層級，資料頁只在值縮小時使用壓縮。固定寬度的 PLAIN 或分流位元組可能因取樣而錯過 Snappy 壓縮機會。
+
+執行 `bazel-bin/cli/pqrt physical-indexed input.parquet output.parquet dict snappy` 可寫出有索引的 V2，改用 `physical-v2` 則保留頁首統計。兩者指定編碼與壓縮格式時都會啟用 CRC。[測試](conformance/test_physical_v2.py) 涵蓋八種實體型別。ALP 另用獨立解碼器檢查，LZO 和舊式 LZ4 的值僅驗證自家讀寫。
 
 ## 模組化加密
 
