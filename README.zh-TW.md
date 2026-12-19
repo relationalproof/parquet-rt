@@ -8,6 +8,8 @@
 
 ## 範圍
 
+[規格追蹤](reports/coverage.md) 列出固定版 Thrift 的 239 個欄位、列舉值及 union 分支，每個方向各有 87 項連到直接測試。空白標記表示缺少直接對應，可能已有間接測試。規格文字中的行為要求仍需另外驗證。
+
 - 整數 API 支援平面 INT32、INT64。原有的 `encode` 寫入必填 INT64、Data Page V1。新增的 `encode_table(&cols, &fields, group_rows, page_rows)` 寫入可含空值的混合整數欄位、V2、頁面 CRC32、欄位統計與頁面索引。兩者預設使用未壓縮 PLAIN。`encode_table_compressed` 最後一個參數可指定 `Compression::Snappy`、`Compression::Gzip`、`Compression::Lzo`、`Compression::Brotli`、`Compression::Zstd` 或 `Compression::Lz4Raw`，只壓縮能縮小的 V2 頁面。
 - `validate_variant_parts(metadata, value)` 驗證未拆欄的 Variant 結構和字典索引，`validate_variant(record)` 接受串接的位元組。這是獨立的檢查，巢狀深度上限為 128。
 - `encode_with_index_pages` 按 row group 和欄位順序接收每個 chunk 的原始位元組，寫入未壓縮的 INDEX_PAGE、CRC 和 `ColumnInfo::index_page_offset`。Thrift 未定義這種頁面的內容。ColumnIndex 與 OffsetIndex 是另外兩種結構。

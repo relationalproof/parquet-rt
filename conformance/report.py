@@ -8,6 +8,7 @@ import tomllib
 import unittest
 
 from conformance.performance import performance
+from conformance.thrift import inventory
 from conformance.test_compatible import COMPATIBLE
 from conformance.test_crypto import FILES as ENCRYPTED_FILES
 from conformance.test_corpus import BAD_CRC, GOLDEN, PHYSICAL_CRC, REJECTIONS, scan
@@ -34,31 +35,21 @@ class Results(unittest.TextTestResult):
         self.passed[name] = module.replace(".", "/") + ".py"
 
 
-def catalog():
-    text = (SPEC / THRIFT).read_text()
-    text = re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
-    blocks = {name: body for name, body in re.findall(
-        r"(?:struct|union|enum)\s+(\w+)\s*\{([^}]*)\}", text)}
-    for group in FEATURES["groups"]:
-        names = re.findall(r"^\s*(?:\d+:\s*\w+\s+)?([A-Z][A-Z_0-9]+)\b", blocks[group], re.M)
-        if not names:
-            raise ValueError(f"empty group {group}")
-        for name in names:
-            yield f"{group}.{name}"
-    for key in FEATURES["metadata"]:
-        group, field = key.split(".")
-        if not re.search(rf"\b{field}\b", blocks[group]):
-            raise ValueError(f"unknown Thrift field {key}")
-        yield key
-
-
 def features(passed):
-    items = list(catalog())
+    groups = inventory((SPEC / THRIFT).read_text())
+    selected = [f"{group}.{name}" for group in FEATURES["groups"] for name in groups[group][1]]
+    selected += FEATURES["metadata"]
+    all_members = {f"{group}.{name}": kind for group, (kind, names) in groups.items() for name in names}
+    unknown = set(selected) - all_members.keys()
+    if unknown:
+        raise ValueError(f"unknown Thrift fields: {unknown}")
+    # Keep the original catalog order, then include every unselected member.
+    items = selected + [key for key in all_members if key not in selected]
     rows = []
     if len(items) != len(set(items)):
         raise ValueError("duplicate feature")
     for direction in ("read", "write"):
-        missing = FEATURES[direction].keys() - set(items)
+        missing = FEATURES[direction].keys() - set(selected)
         if missing:
             raise ValueError(f"unknown features: {missing}")
     for key in items:
@@ -67,18 +58,21 @@ def features(passed):
             test = FEATURES[direction].get(key)
             scope = "schema only · " if key.startswith(("LogicalType.", "ConvertedType.")) else ""
             cols.append(f"[{scope}{test}](../{passed[test]})" if test else "—")
-        rows.append(f"| `{key}` | {cols[0]} | {cols[1]} |")
+        rows.append(f"| `{key}` | {all_members[key]} | {cols[0]} | {cols[1]} |")
     rev = revision(SPEC)
     return f"""# Feature evidence
 
 Reference [parquet-format 2.14.0](https://github.com/apache/parquet-format/blob/{rev}/{THRIFT}).
-{len(FEATURES['read'])} read and {len(FEATURES['write'])} write entries have passing examples
-among {len(items)} tracked items. Each link covers the **tested subset** only.
-A dash means no positive claim. Counts include legacy features and do not
-measure a percentage of the full standard. See [scope](../README.md).
+The inventory includes every member of {len(groups)} Thrift declarations.
+Of {len(items)} enum values, union arms and struct fields, {len(FEATURES['read'])} have linked read tests
+and {len(FEATURES['write'])} have linked write tests. Each link covers the **tested subset** only.
+An empty marker struct contributes no fields. Counts include legacy features and
+do not measure a percentage of the full standard. See [scope](../README.md).
 
-The catalog expands the Thrift enums and unions selected in
-[features.toml](../conformance/features.toml) plus explicit metadata fields.
+The first {len(selected)} rows come from the groups and fields selected in
+[features.toml](../conformance/features.toml). Remaining members follow in
+declaration order. A dash means no direct test mapping. Tests may exercise
+those fields indirectly. The inventory includes no behavioral rules from prose.
 RLE examples include hybrid repetition and definition levels. Deprecated V1
 BIT_PACKED writes are checked against parquet-java. PyArrow 23 returns different
 values for the nested legacy fixture. Annotation links
@@ -96,8 +90,8 @@ locations and bounds. The V2 integer writer test verifies page bounds, counts an
 offsets with arrow-rs. Split-block Bloom filters are checked against Apache bytes
 and arrow-rs membership queries. Neither direction tests pruning or ordering comparisons.
 
-| Item | Reader evidence | Writer evidence |
-|---|---|---|
+| Member | Declaration | Reader evidence | Writer evidence |
+|---|---|---|---|
 """ + "\n".join(rows) + "\n"
 
 
