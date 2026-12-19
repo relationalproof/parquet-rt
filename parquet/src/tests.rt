@@ -641,3 +641,12 @@ fn snappy_long_matches() {
         assert_eq!(codec::decompress(1, &bytes, n).unwrap(), input);
     }
 }
+
+#[test]
+fn snappy_short_copy() {
+    // Four literals, a seven-byte match, then nonmatching bytes.
+    let data = b"abcdabcdabc12345";
+    let packed = compress::block(Compression::Snappy, data);
+    assert_eq!(&packed[6..8], &[13, 4]);
+    assert_eq!(codec::decompress(1, &packed, data.len()).unwrap(), data);
+}

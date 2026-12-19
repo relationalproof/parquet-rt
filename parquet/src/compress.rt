@@ -99,6 +99,12 @@ fn sequence(out: &mut Vec<u8>, codec: Compression, literals: &[u8], offset: u16,
         lzo(out, literals, offset, len);
     } else if codec == Compression::Snappy {
         literal(out, literals);
+        if (4..=11).contains(&len) && offset < 2048 {
+            // COPY_1 carries the high three distance bits in its tag.
+            let tag = 1 | (((len - 4) as u8) << 2) | ((offset >> 8) as u8) << 5;
+            out.extend_from_slice(&[tag, offset as u8]);
+            return;
+        }
         // Emit a repeated 64-byte copy tag in logarithmically many appends.
         if len >= 128 {
             let start = out.len();
@@ -229,7 +235,8 @@ pub fn block(codec: Compression, input: &[u8]) -> Vec<u8> {
         }
         let mut len = 4;
         let end = if snappy { input.len() } else { input.len() - 5 };
-        if snappy {
+        if snappy && pos + 12 <= end && input[prev+4..prev+12] == input[pos+4..pos+12] {
+            len = 12;
             while pos + len + 128 <= end &&
                 input[prev+len..prev+len+128] == input[pos+len..pos+len+128] {
                 len += 128;
