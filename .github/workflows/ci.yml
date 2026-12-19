@@ -1,0 +1,33 @@
+name: Portable conformance
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install test dependencies
+        run: |
+          rustup toolchain install stable --profile minimal --component llvm-tools-preview
+          rustup default stable
+          python3 -m venv .venv
+          .venv/bin/pip install --only-binary=:all: -r conformance/requirements.txt
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+      - name: Fetch pinned corpus and build Java and Rust drivers
+        run: |
+          ./conformance/fetch.sh
+          ./conformance/java.sh
+          cargo build --locked --release --manifest-path arrow/Cargo.toml --target-dir arrow/target
+      - name: Check compatibility and portable library line coverage
+        run: ./conformance/coverage.sh
