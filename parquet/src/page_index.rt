@@ -219,9 +219,66 @@ pub fn single(out: &mut Vec<u8>, meta: &crate::write::ChunkMeta, leaf: &Leaf,
     Ok(locations)
 }
 
+/// Bounds borrow dense, unencoded values. An empty BYTE_ARRAY is a value.
+pub(crate) struct Bounds<'a> {
+    pair: Option<(&'a [u8], &'a [u8])>,
+    nulls: usize,
+}
+
+pub(crate) fn bounds_for_page<'a>(leaf: &Leaf, data: &'a [u8], nulls: usize) -> Outcome<Option<Bounds<'a>>> {
+    use crate::LogicalType::{String, Enum, Json, Bson, Uuid};
+    let Some(annotation) = leaf.annotations.last() else { return Ok(None); };
+    let bytewise = match leaf.typ {
+        0 => annotation.logical.is_none() && annotation.converted.is_none(),
+        6 | 7 => matches!(annotation.logical, None | Some(String | Enum | Json | Bson | Uuid)) &&
+                 matches!(annotation.converted, None | Some(0 | 4 | 19 | 20)),
+        _ => false,
+    };
+    if !bytewise { return Ok(None); }
+    let mut r = Reader::new(data);
+    let mut pair: Option<(&[u8], &[u8])> = None;
+    while r.pos < data.len() {
+        let width = if leaf.typ == 6 {
+            u32::from_le_bytes(r.take(4)?.try_into().unwrap()) as usize
+        } else { leaf.width.max(1) };
+        let value = r.take(width)?;
+        pair = Some(match pair {
+            Some((lo, hi)) => (lo.min(value), hi.max(value)),
+            None => (value, value),
+        });
+    }
+    Ok(Some(Bounds { pair, nulls }))
+}
+
+fn write_bounds(out: &mut Vec<u8>, pages: &[Bounds]) -> Outcome<(usize, usize)> {
+    use crate::{properties::list, write::{int, varint}};
+    let start = out.len();
+    out.push(0x19);
+    list(out, pages.len(), 1);
+    for p in pages { out.push(if p.pair.is_none() { 1 } else { 2 }); }
+    for low in [true, false] {
+        out.push(0x19);
+        list(out, pages.len(), 8);
+        for p in pages {
+            let (min, max) = p.pair.unwrap_or((&[], &[]));
+            let value = if low { min } else { max };
+            varint(out, value.len());
+            out.extend_from_slice(value);
+        }
+    }
+    int(out, 0x15, 0); // UNORDERED
+    out.push(0x19);
+    list(out, pages.len(), 6);
+    for p in pages { varint(out, 2 * p.nulls); }
+    out.push(0);
+    let len = out.len() - start;
+    if len > 0x7fffffff { return Err("column index too large"); }
+    Ok((start, len))
+}
+
 /// Emit one location per data page. BYTE_ARRAY counts exclude length prefixes.
-pub fn multiple(out: &mut Vec<u8>, pages: &[(PageLocation, usize)], leaf: &Leaf,
-                rows: usize, ordered: bool) -> Outcome<Locations> {
+pub(crate) fn multiple(out: &mut Vec<u8>, pages: &[(PageLocation, usize)], leaf: &Leaf,
+                rows: usize, ordered: bool, bounds: &[Bounds]) -> Outcome<Locations> {
     use crate::write::{int, structs, varint};
     if ordered && leaf.path.len() == 1 && leaf.max_rep == 0 && matches!(leaf.typ, 1 | 2) &&
        crate::scan::signed(&leaf.annotations[0]) {
@@ -245,5 +302,8 @@ pub fn multiple(out: &mut Vec<u8>, pages: &[(PageLocation, usize)], leaf: &Leaf,
     out.push(0);
     let len = out.len()-pos;
     if len > 0x7fffffff { return Err("offset index too large"); }
-    Ok(Locations { offset: (pos, len), column: None })
+    let column = if ordered && bounds.len() == pages.len() {
+        Some(write_bounds(out, bounds)?)
+    } else { None };
+    Ok(Locations { offset: (pos, len), column })
 }

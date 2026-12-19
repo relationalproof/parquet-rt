@@ -233,7 +233,7 @@ class PhysicalV2(unittest.TestCase):
                 self.assertEqual((col.num_values, col.total_uncompressed_size, col.total_compressed_size),
                                  (count, raw, pos-start))
                 group_raw += raw
-                if indexed and i in (1, 2, 9):
+                if indexed and i in (0, 1, 2, 6, 7, 9):
                     self.assertIsNotNone(chunk.column_index_offset)
                 else:
                     self.assertIsNone(chunk.column_index_offset)
@@ -298,12 +298,18 @@ class PhysicalV2(unittest.TestCase):
                     self.assertEqual(offsets.unencoded_byte_array_data_bytes, [
                         sum(len(v) for r in rows[i:i+2] if r for v in r if v is not None)
                         for i in range(0, len(rows), 2)])
-                    for location in offsets.page_locations:
+                    bounds = exact(spec.ColumnIndex, region(data, binary, "column_index"))
+                    for j, location in enumerate(offsets.page_locations):
                         h, _ = parse(spec.PageHeader, data[location.offset:])
                         page = h.data_page_header_v2
                         part = rows[location.first_row_index:location.first_row_index+2]
                         self.assertEqual(page.num_rows, len(part))
                         self.assertEqual(page.num_values, sum(len(r) if r else 1 for r in part))
+                        dense = [v for r in part if r for v in r if v is not None]
+                        self.assertEqual(bounds.null_counts[j], page.num_values-len(dense))
+                        self.assertEqual(bounds.null_pages[j], not dense)
+                        self.assertEqual(bounds.min_values[j], min(dense, default=b""))
+                        self.assertEqual(bounds.max_values[j], max(dense, default=b""))
                     fixed = exact(spec.OffsetIndex, region(data, lengths, "offset_index"))
                     self.assertIsNone(fixed.unencoded_byte_array_data_bytes)
                     self.assertEqual([p.first_row_index for p in fixed.page_locations], list(range(0, len(rows), 2)))
@@ -362,3 +368,31 @@ class PhysicalV2(unittest.TestCase):
                 self.assertIsNone(c.column_index_offset)
                 self.assertIsNotNone(c.offset_index_offset)
             self.assertEqual(scan(dst, 0, 7, 7), (5, 0, [(33, 7)]))
+
+    def test_physical_v2_byte_bounds(self):
+        raw = [None, None, b"", None, b"\xff", b"\x7f", b"a\0", b"a", b"\0"]
+        fixed = [None if v is None else v.ljust(3, b"\xff") for v in raw]
+        flags = [None if v is None else bool(i % 3) for i, v in enumerate(raw)]
+        table = pa.table({"b": flags, "raw": raw, "fixed": pa.array(fixed, pa.binary(3)),
+                          "decimal": pa.array(range(-4, 5), pa.decimal128(9))})
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp)/"input", Path(tmp)/"file"
+            pq.write_table(table, src, write_statistics=False)
+            for enc in ("plain", "dict", "split", "delta", "length"):
+                with self.subTest(enc=enc):
+                    run(PQR, "physical-indexed", src, dst, enc, "snappy", "2")
+                    data = dst.read_bytes()
+                    group, = footer(data).row_groups
+                    self.assertIsNone(group.columns[3].column_index_offset)
+                    for c, items in zip(group.columns, (flags, raw, fixed)):
+                        idx = exact(spec.ColumnIndex, region(data, c, "column_index"))
+                        self.assertEqual(idx.boundary_order, 0)
+                        self.assertIsNone(idx.nan_counts)
+                        for j, start in enumerate(range(0, len(raw), 2)):
+                            part = items[start:start+2]
+                            dense = [bytes([v]) if isinstance(v, bool) else v for v in part if v is not None]
+                            self.assertEqual(idx.null_counts[j], part.count(None))
+                            self.assertEqual(idx.null_pages[j], not dense)
+                            self.assertEqual(idx.min_values[j], min(dense, default=b""))
+                            self.assertEqual(idx.max_values[j], max(dense, default=b""))
+                    self.assertTrue(pq.read_table(dst, page_checksum_verification=True).equals(table))
