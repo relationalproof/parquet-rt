@@ -142,6 +142,8 @@ cmp input.raw decoded.raw
 
 固定 8 MiB、2 至 128 欄的必填 INT64 測試中，[每欄獨立配置](reports/widths.md) 有 28/32 組領先。調整 glibc 後，32 及 128 欄的新配置讀取仍落後。兩邊都用[單一連續向量](reports/matrix.md) 讀取時，三輪均為 32/32 組領先。兩次使用同一套寫入 API。這些本機測量未涵蓋巢狀欄位和 Variant。
 
+[FLOAT 與 DOUBLE 實體欄位比較](reports/floats.md) 測試單一必填欄位、一個 V2 資料頁、PLAIN 與 BYTE_STREAM_SPLIT，搭配無壓縮及 Snappy。雙方均關閉 CRC。高負載共用主機上，四種配置共 128 組比較，三輪均領先 arrow-rs 低階 API。讀取、寫入各 64 組的倍率中位數為 1.56 倍和 3.28 倍。[測量方法與初版數據](perf/README.md#physical-float-and-double) 說明位元比對、實際壓縮狀態與配置方式。
+
 [單欄 INT64 比較](reports/flat.md) 另測可空值、字典及 Snappy。四種條件都對照 arrow-rs 低階 API，報告列出各組讀寫倍率、三輪皆領先的組數及壓縮檔案大小。
 
 [平面 INT64 V2 比較](reports/flat-v2.md) 測試必填與可空欄位、四種編碼、無壓縮與 Snappy，合計 32 種輸入。雙方寫入均關閉 CRC。在高負載共用主機上，三輪合併後 256 組都領先 arrow-rs 低階 API，254 組每輪都領先。讀寫各 128 組的合併中位數比值再取中位數，讀取為 2.08 倍，寫入為 2.90 倍。必填隨機值的 Delta 加 Snappy 讀取及未壓縮 Byte Stream Split 寫入各落後一輪。[各配置結果](perf/README.md#compact-int64-with-v2-data-pages) 列出壓縮取捨與前次量測。

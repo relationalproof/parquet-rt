@@ -82,6 +82,47 @@ reuse commands remain unchanged. The reader rejects samples from a different
 reservation policy. Use `--growth` when checking the archived CSV as well.
 The two policies have independent strict results.
 
+## Physical FLOAT and DOUBLE
+
+```sh
+python3 -m perf.floats --measure --strict --cpu 6 .cache/floats.csv "$(git rev-parse HEAD)"
+```
+
+The [floating-point comparison](../reports/floats.md) uses the four allocation
+profiles above. Each file holds one required FLOAT or DOUBLE leaf with 262,144
+rows, one row group and one V2 page. PLAIN and BYTE_STREAM_SPLIT each run
+with and without Snappy. Both writers omit CRCs, dictionaries, statistics
+and page indexes. Each writer reserves the same initial output capacity.
+
+The random fixture uses `Random(381).randbytes` and preserves all bits through
+PyArrow buffers. Periodic values cycle from −64 through 63.5 in steps of 0.5.
+The harness parses both files through the Apache IDL, checks sizes and page
+counts, decompresses the values independently and verifies each byte lane.
+It requires actual compression on every periodic Snappy page. PyArrow and
+both low-level readers must preserve all original bytes from both writers.
+
+Before timing a write, both engines decode the same PyArrow seed. parquet-rt
+uses `PhysicalTable::write_v2` with physical bytes. The reference uses
+`SerializedFileWriter` and typed columns with native float vectors. Schema
+and writer property setup are outside the timer. Both readers time the
+same arrow-rs file, including footer parsing and result construction.
+The reuse profile retains read buffers or the output file vector. Transport
+conversion and disk I/O are excluded. Every timed process returns its last
+output for a byte comparison against the untimed result. Omit `--measure`
+and supply the archived CSV and driver revision to regenerate the report.
+
+The [baseline](https://github.com/relationalproof/parquet-rt/blob/0b1ec37d6561c144a948199038450cba3cafea5d/reports/floats.md)
+led in 97 of 128 pooled comparisons. The 31 losses were all on split data.
+The next build gathers bytes from fixed-width words and reconstructs a
+tile of 128 words before appending its bytes. Measurements ran on a busy
+shared host. Per-round results are included for any pooled or individual loss.
+
+The rerun led in all 128 pooled comparisons and every individual round.
+Output lengths and compression flags matched the baseline for each engine.
+All 16 parquet-rt files were smaller than the arrow-rs files. Twelve had
+only a 33-byte difference. Both writers compressed the four periodic Snappy
+pages and stored the four random Snappy pages raw.
+
 ## Compact INT64
 
 Build the same two binaries as for the dense matrix. From the repository root
