@@ -108,22 +108,22 @@ impl FlatI64 {
 
 use crate::{Compression, Encoding, write::{binary, chunk_meta, int, structs, varint, ChunkMeta}};
 
-// A bounded low-cardinality table. Excessive collisions or more than 65,536
-// distinct keys fall back to PLAIN before any bytes of the chunk are written.
-pub(crate) fn dictionary(values: &[i64]) -> Option<(Vec<i64>, Vec<u16>)> {
+// Only locate page boundaries if the dictionary overflows. The caller
+// rounds the number of encoded values down to the last complete page.
+pub(crate) fn dictionary(values: &[i64], complete: impl FnOnce(usize) -> usize) -> Option<(Vec<i64>, Vec<u16>)> {
     if values.is_empty() { return None; }
     let mut shift = 54;
     let mut slots = vec![0u32; 1024];
     let mut keys = Vec::new();
     let mut ids = Vec::with_capacity(values.len());
-    for &value in values {
+    'values: for &value in values {
         let hash = (value as u64).wrapping_mul(11400714819323198485);
         let mut pos = (hash >> shift) as usize;
         let mut probes = 0;
         loop {
             let entry = slots[pos];
             if entry == 0 {
-                if keys.len() >= 65536 { return None; }
+                if keys.len() >= 65536 { break 'values; }
                 ids.push(keys.len() as u16);
                 keys.push(value);
                 slots[pos] = keys.len() as u32;
@@ -143,9 +143,15 @@ pub(crate) fn dictionary(values: &[i64]) -> Option<(Vec<i64>, Vec<u16>)> {
                 break;
             }
             probes += 1;
-            if probes >= 64 { return None; }
+            if probes >= 64 { break 'values; }
             pos = (pos + 1) & (slots.len() - 1);
         }
+    }
+    if ids.len() < values.len() {
+        ids.truncate(complete(ids.len()));
+        // IDs are assigned in encounter order. Discard any keys first
+        // seen on the page that will be written in PLAIN.
+        keys.truncate(*ids.iter().max()? as usize + 1);
     }
     Some((keys, ids))
 }
@@ -258,7 +264,16 @@ impl FlatI64 {
             let n = self.definitions.as_ref().map_or(end - first, |d| {
                 d[first..end].iter().filter(|&&v| v == 1).count()
             });
-            dictionary(self.values.get(pos..pos+n).ok_or("missing INT64 values")?)
+            dictionary(self.values.get(pos..pos+n).ok_or("missing INT64 values")?, |limit| {
+                let Some(defs) = &self.definitions else { return limit / page_rows * page_rows; };
+                let mut covered = 0;
+                for page in defs[first..end].chunks(page_rows) {
+                    let present = page.iter().filter(|&&d| d == 1).count();
+                    if covered + present > limit { break; }
+                    covered += present;
+                }
+                covered
+            })
         } else { None };
         let mut size = 0;
         if let Some((keys, _)) = &dict {
@@ -275,7 +290,8 @@ impl FlatI64 {
             let n = if let Some(d) = &self.definitions { definitions(body, &d[start..next])? }
                     else { next - start };
             let values = self.values.get(pos..pos+n).ok_or("missing INT64 values")?;
-            if dict.is_none() && body.is_empty() &&
+            let active = dict.as_ref().filter(|(_, ids)| pos-base+n <= ids.len());
+            if active.is_none() && body.is_empty() &&
                 (codec == Compression::Uncompressed || diverse(values)) {
                 if codec == Compression::Snappy {
                     varint(body, n * 8);
@@ -285,12 +301,13 @@ impl FlatI64 {
                 out.extend_from_slice(body);
                 crate::plain::put_values(out, values);
             } else {
-                if let Some((keys, ids)) = &dict {
+                if let Some((keys, ids)) = active {
                     pack_ids(body, &ids[pos-base..pos-base+n], keys.len());
                 } else {
                     crate::plain::put_values(body, values);
                 }
-                size += page(out, body, next-start, false, code, codec, false)?;
+                let encoding = if active.is_some() { 8 } else { 0 };
+                size += page(out, body, next-start, false, encoding, codec, false)?;
             }
             pos += n;
             start = next;

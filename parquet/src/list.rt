@@ -365,7 +365,7 @@ impl ListI64 {
             let base = pos;
             let total = self.definitions[first..limit].iter().filter(|&&d| d == 3).count();
             let dict = if encoding == Encoding::Dictionary {
-                crate::flat::dictionary(&self.values[pos..pos+total])
+                crate::flat::dictionary(&self.values[pos..pos+total], |_| 0)
             } else { None };
             if let Some((keys, _)) = &dict {
                 body.clear();

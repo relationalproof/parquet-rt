@@ -27,7 +27,7 @@ def batch_transport(columns, optional):
     return b"".join(chunks)
 
 
-def layout(data, rows, optional, group, page, encoding, codec):
+def layout(data, rows, optional, group, page, encoding, codec, *, prefix=None):
     """Check the actual V1 wire layout before timing either implementation."""
     meta = footer(data)
     flags = [optional] if isinstance(optional, (bool, int)) else optional
@@ -53,12 +53,18 @@ def layout(data, rows, optional, group, page, encoding, codec):
                 raise ValueError("unexpected statistics or page indexes")
             start = pos
             raw = 0
-            if (col.dictionary_page_offset is not None) != (encoding == "dict"):
+            pages = (count+page-1)//page
+            encoded, keys = prefix(g, i) if prefix else (pages if encoding == "dict" else 0, None)
+            if not 0 <= encoded <= pages or (col.dictionary_page_offset is not None) != bool(encoded):
                 raise ValueError("unexpected dictionary fallback")
-            if encoding == "dict":
+            if encoded:
                 h, n = parse(spec.PageHeader, data[pos:pos+256])
-                if h.type != 2 or h.dictionary_page_header.encoding != 0 or col.dictionary_page_offset != pos:
+                if (h.type != 2 or h.crc is not None or h.dictionary_page_header.encoding != 0
+                        or col.dictionary_page_offset != pos):
                     raise ValueError("unexpected dictionary header")
+                if keys is not None and (h.dictionary_page_header.num_values != keys
+                                         or h.uncompressed_page_size != 8*keys):
+                    raise ValueError("unexpected dictionary size")
                 pos += n + h.compressed_page_size
                 raw += n + h.uncompressed_page_size
             if col.data_page_offset != pos:
@@ -68,7 +74,7 @@ def layout(data, rows, optional, group, page, encoding, codec):
                 if h.type != 0 or h.crc is not None:
                     raise ValueError("expected data page V1 without checksum")
                 header = h.data_page_header
-                if (header.num_values, header.encoding) != (min(page, count-first), 8 if encoding == "dict" else 0):
+                if (header.num_values, header.encoding) != (min(page, count-first), 8 if first < encoded*page else 0):
                     raise ValueError("unexpected page rows or encoding")
                 pos += n + h.compressed_page_size
                 raw += n + h.uncompressed_page_size
@@ -115,7 +121,7 @@ class Flat(unittest.TestCase):
                 if values:
                     col = footer(dst.read_bytes()).row_groups[0].columns[0].meta_data
                     self.assertEqual(col.dictionary_page_offset is None,
-                                     len(values) > 65536 or all(v is None for v in values))
+                                     all(v is None for v in values))
             pq.write_table(pa.table({"n": [1, None, -3]*50}), dst, data_page_version="2.0",
                            compression="snappy", write_page_checksum=True)
             run(PQR, "flat-read", dst, back, "1")
@@ -123,6 +129,33 @@ class Flat(unittest.TestCase):
             for typ in (pa.int32(), pa.uint64(), pa.timestamp("us")):
                 pq.write_table(pa.table({"v": pa.array([1, 2], typ)}), dst)
                 self.assertEqual(subprocess.run([PQR, "flat-read", dst, back, "1"], capture_output=True).returncode, 1)
+
+    def test_flat_dictionary_prefix(self):
+        # One column hits 65,536 keys on a page boundary. Another must roll
+        # back the first key on its last page and has a null-only page.
+        page = 32768
+        group = page*4
+        required = list(range(group)) + [8, 8, 9]
+        optional = (list(range(page)) + [None]*page + list(range(page, 65535)) + [None]
+                    + [65535, 65536] + [None]*(page-2) + [None, 9, 9])
+        columns = [required, optional, [None]*len(required)]
+        flags = [False, True, True]
+        expected = [[(2, 65536), (3, 65535), (0, 0)], [(1, 2), (1, 1), (0, 0)]]
+        with tempfile.TemporaryDirectory() as d:
+            src, dst, back = [Path(d) / name for name in ("input", "parquet", "back")]
+            src.write_bytes(batch_transport(columns, flags))
+            for codec in ("none", "snappy"):
+                run(PQR, "flat-reuse-batch-write", src, dst, "2", str(group), str(page), "dict", codec)
+                data = dst.read_bytes()
+                layout(data, len(required), flags, group, page, "dict", codec,
+                       prefix=lambda g, i: expected[g][i])
+                for rg in footer(data).row_groups:
+                    for col, encs in zip(rg.columns, ({0, 3, 8}, {0, 3, 8}, {0, 3})):
+                        self.assertEqual(set(col.meta_data.encodings), encs)
+                self.assertEqual(pq.read_table(dst).to_pydict(), {f"c{i}": c for i, c in enumerate(columns)})
+                for reader in (PQR, RS):
+                    run(reader, "flat-reuse-batch-read", dst, back, "2")
+                    self.assertEqual(back.read_bytes(), src.read_bytes())
 
     def test_flat_snappy_pages(self):
         rng = random.Random(33)
