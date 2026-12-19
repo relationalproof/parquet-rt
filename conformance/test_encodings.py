@@ -113,3 +113,27 @@ class Encodings(unittest.TestCase):
                     pq.write_table(table, path, compression="brotli", compression_level=quality,
                                    use_dictionary=quality % 2 == 0, write_page_checksum=True)
                     self.assertTrue(rewrite(path, Path(d) / "out").equals(table))
+
+    def test_brotli_reference_blocks(self):
+        from conformance.test_pages import decode
+        from conformance.test_wire import single_page
+        rng = random.Random(101)
+        text = (b"The quick brown fox jumps over the lazy dog. " * 5000)[:120000]
+        low = bytes(rng.randrange(8 if i % 64 else 256) for i in range(160000))
+        samples = [text, bytes(range(256)) * 23, rng.randbytes(8000), rng.randbytes(1024) * 64,
+                   low, text[:40000] + low + text, bytes(131072)]
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "in"
+            for quality in (0, 1, 3, 5, 7, 10, 11):
+                codec = pa.Codec("brotli", compression_level=quality)
+                for i, data in enumerate(samples):
+                    with self.subTest(quality=quality, case=i):
+                        packed = codec.compress(data, asbytes=True)
+                        path.write_bytes(single_page(data, packed, 4))
+                        self.assertEqual(decode(path), data)
+            data = bytes(131072)
+            packed = pa.Codec("brotli").compress(data, asbytes=True)
+            for bad in (packed[:-1], packed + b"\0", bytes([17])):
+                path.write_bytes(single_page(data, bad, 4))
+                with self.assertRaises(ValueError):
+                    decode(path)
