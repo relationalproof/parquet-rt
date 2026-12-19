@@ -112,3 +112,29 @@ class Shredding(unittest.TestCase):
             meta.schema[2].logicalType.VARIANT.specification_version = 2
             src.write_bytes(replace_footer(data, meta))
             self.check(src, "expected non-repeated Variant v1", path=("outer", "事件"))
+
+    def test_shredded_large_arrays(self):
+        # Large element counts and offsets are independently sized fields.
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "input"
+            element = pa.struct([("typed_value", pa.int32())])
+            array = pa.list_(pa.field("element", element, nullable=False))
+            typ = pa.struct([pa.field("metadata", pa.binary(), nullable=False),
+                             ("value", pa.binary()), ("typed_value", array)])
+            names = b"\x01\0\0"
+            rows, expected = [], []
+            for n in (0, 51, 52, 255, 256, 13108):
+                rows.append({"metadata": names, "typed_value": [{"typed_value": i} for i in range(n)]})
+                width = max(1, ((5*n).bit_length() + 7)//8)
+                tag = 3 + (width-1)*4 + (16 if n > 255 else 0)
+                offsets = b"".join((i*5).to_bytes(width, "little") for i in range(n+1))
+                body = b"".join(struct.pack("<Bi", 20, i) for i in range(n))
+                expected.append(names + bytes([tag]) + n.to_bytes(4 if n > 255 else 1, "little")
+                                + offsets + body)
+            pq.write_table(pa.table({"var": pa.array(rows, typ)}), src, store_schema=False,
+                           data_page_version="2.0", data_page_size=1024, row_group_size=2)
+            data = src.read_bytes()
+            meta = footer(data)
+            meta.schema[1].logicalType = spec.LogicalType(VARIANT=spec.VariantType())
+            src.write_bytes(replace_footer(data, meta))
+            self.check(src, expected)
