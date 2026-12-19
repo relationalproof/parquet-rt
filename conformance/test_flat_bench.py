@@ -75,3 +75,23 @@ class FlatBench(unittest.TestCase):
                 csv.writer(f).writerows(rows)
             with self.assertRaisesRegex(ValueError, "invalid sample"):
                 flat.load(changed, batch=True)
+
+    def test_published_list_samples(self):
+        root = Path(__file__).resolve().parents[1]
+        revision = "42257b63289547fb78ada2eb17941d52e240c1c6"
+        path = root / "results/lists.csv"
+        expected, losses = flat.report(path, revision, lists=True)
+        self.assertEqual((root / "reports/lists.md").read_text(), expected)
+        self.assertEqual(losses, 0)
+        with self.assertRaisesRegex(ValueError, "invalid sample"):
+            flat.load(path)
+        with tempfile.TemporaryDirectory() as d:
+            rows = list(csv.reader(path.read_text().splitlines()))
+            changed = Path(d) / "raw.csv"
+            for field, value in [("page_rows", "8192"), ("command", "flat-read"), ("sample_0_ns", "0")]:
+                row = rows[1].copy()
+                row[rows[0].index(field)] = value
+                with changed.open("w", newline="") as f:
+                    csv.writer(f).writerows([rows[0], row, *rows[2:]])
+                with self.assertRaises(ValueError):
+                    flat.load(changed, lists=True)
