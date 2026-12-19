@@ -16,8 +16,9 @@ These cells reflect this fixture only.
 ## Apache corpus
 
 [Pinned corpus](https://github.com/apache/parquet-testing/tree/dd09f3582a7aa86ad6cc6d8445972c845b7b9698). Scanned 261 .parquet and .parquet.encrypted files.
-53 distinct files have passing value checks across the two APIs.
-The integer API scans every file. The physical API rewrites 48 selected files for independent value checks.
+190 distinct files have passing value checks across the two APIs.
+The integer API scans every file. The physical API rewrites 185 selected files for independent value checks.
+The 137 shredded Variant cases check stored fields and values, without reconstructing Variant objects.
 Both APIs have explicit corrupt-page CRC rejection checks.
 All other rejections are observations, including unsupported features and malformed fixtures.
 Rejection alone does not establish correct error handling for a format feature.
@@ -148,140 +149,140 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/sort_columns.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/uniform_encryption.parquet.encrypted` | rejected — invalid Parquet magic | — |
 | `data/unknown-logical-type.parquet` | rejected — expected flat INT32 or INT64 | values checked |
-| `shredded_variant/case-001.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-002.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-004.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-005.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-006.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-007.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-008.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-009.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-010.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-011.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-012.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-013.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-014.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-015.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-016.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-017.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-018.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-019.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-020.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-021.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-022.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-023.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-024.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-025.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-026.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-027.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-028.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-029.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-030.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-031.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-032.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-033.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-034.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-035.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-036.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-037.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-038.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-039.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-040.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-041-INVALID.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-042.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-043-INVALID.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-044.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-045.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-046.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-047.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-048.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-049.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-050.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-051.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-052.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-053.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-054.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-055.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-056.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-057.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-058.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-059.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-060.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-061.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-062.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-063.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-064.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-065.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-066.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-067.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-068.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-069.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-070.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-071.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-072.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-073.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-074.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-075.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-076.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-077.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-078.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-079.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-080.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-081.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-082.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-083.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-084-INVALID.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-085.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-086.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-087.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-088.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-089.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-090.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-091.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-092.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-093.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-094.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-095.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-096.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-097.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-098.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-099.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-100.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-101.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-102.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-103.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-104.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-105.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-106.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-107.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-108.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-109.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-110.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-111.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-112.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-113.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-114.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-115.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-116.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-117.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-118.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-119.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-120.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-121.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-122.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-123.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-124.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-125-INVALID.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-126.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-127.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-128.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-129.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-130.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-131-INVALID.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-132-INVALID.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-133.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-134.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-135.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-136.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-137.parquet` | rejected — nested schema | — |
-| `shredded_variant/case-138-INVALID.parquet` | rejected — nested schema | — |
+| `shredded_variant/case-001.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-002.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-004.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-005.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-006.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-007.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-008.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-009.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-010.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-011.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-012.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-013.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-014.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-015.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-016.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-017.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-018.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-019.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-020.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-021.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-022.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-023.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-024.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-025.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-026.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-027.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-028.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-029.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-030.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-031.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-032.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-033.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-034.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-035.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-036.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-037.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-038.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-039.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-040.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-041-INVALID.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-042.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-043-INVALID.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-044.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-045.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-046.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-047.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-048.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-049.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-050.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-051.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-052.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-053.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-054.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-055.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-056.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-057.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-058.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-059.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-060.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-061.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-062.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-063.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-064.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-065.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-066.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-067.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-068.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-069.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-070.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-071.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-072.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-073.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-074.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-075.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-076.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-077.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-078.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-079.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-080.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-081.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-082.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-083.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-084-INVALID.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-085.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-086.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-087.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-088.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-089.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-090.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-091.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-092.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-093.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-094.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-095.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-096.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-097.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-098.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-099.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-100.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-101.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-102.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-103.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-104.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-105.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-106.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-107.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-108.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-109.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-110.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-111.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-112.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-113.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-114.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-115.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-116.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-117.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-118.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-119.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-120.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-121.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-122.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-123.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-124.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-125-INVALID.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-126.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-127.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-128.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-129.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-130.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-131-INVALID.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-132-INVALID.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-133.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-134.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-135.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-136.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-137.parquet` | rejected — nested schema | values checked |
+| `shredded_variant/case-138-INVALID.parquet` | rejected — nested schema | values checked |

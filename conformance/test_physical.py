@@ -9,7 +9,8 @@ import pyarrow.parquet as pq
 
 from conformance.test_pages import PQR, CORPUS
 
-PHYSICAL = {f"data/{name}.parquet" for name in (
+SHREDDED = {f"shredded_variant/{p.name}" for p in (CORPUS / "shredded_variant").glob("case-*.parquet")}
+PHYSICAL = SHREDDED | {f"data/{name}.parquet" for name in (
     "delta_byte_array", "delta_encoding_optional_column", "delta_encoding_required_column",
     "alltypes_tiny_pages", "datapage_v2.snappy", "list_columns", "map_no_value",
     "nested_lists.snappy", "nested_maps.snappy", "nonnullable.impala", "null_list",
@@ -34,6 +35,7 @@ def rewrite(src, dst):
 
 class Physical(unittest.TestCase):
     def test_physical_fixtures(self):
+        self.assertEqual(len(SHREDDED), 137)
         with tempfile.TemporaryDirectory() as d:
             for name in sorted(PHYSICAL):
                 with self.subTest(file=name):
