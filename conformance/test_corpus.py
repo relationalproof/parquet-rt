@@ -29,7 +29,7 @@ BAD_CRC = "data/datapage_v1-corrupt-checksum.parquet"
 
 # An ordinary binary column may contain an invalid logical payload. Retain
 # this distinction in the report, including upstream negative test inputs.
-STRUCTURAL = BAD_VARIANTS | {
+STRUCTURAL = {
     "bad_data/ARROW-GH-43605.parquet",
     "data/incorrect_map_schema.parquet",
 }
@@ -38,7 +38,7 @@ PHYSICAL_CRC = "data/rle-dict-uncompressed-corrupt-checksum.parquet"
 
 @cache
 def scan(physical=False):
-    allowed = (PHYSICAL | STRUCTURAL) if physical else GOLDEN
+    allowed = (PHYSICAL | STRUCTURAL | BAD_VARIANTS) if physical else GOLDEN
     command = "physical" if physical else "inspect"
     files = sorted(p for p in CORPUS.rglob("*") if p.name.endswith((".parquet", ".parquet.encrypted")))
     if len(files) != 261:
@@ -71,5 +71,6 @@ class Corpus(unittest.TestCase):
 
     def test_all_physical_files(self):
         decoded = {k for k, v in scan(True).items() if v == "decoded"}
-        self.assertEqual(decoded, PHYSICAL | STRUCTURAL)
-        self.assertFalse(PHYSICAL & STRUCTURAL)
+        self.assertEqual(decoded, PHYSICAL | STRUCTURAL | BAD_VARIANTS)
+        self.assertFalse(PHYSICAL & (STRUCTURAL | BAD_VARIANTS))
+        self.assertFalse(STRUCTURAL & BAD_VARIANTS)

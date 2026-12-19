@@ -26,7 +26,12 @@ class Variant(unittest.TestCase):
             for name in sorted(BAD_VARIANTS):
                 # The fixtures contain two ordinary binary columns without a
                 # Variant annotation. Extract each independently before validation.
-                row = pq.read_table(CORPUS / name).to_pylist()[0]
+                src, dst = CORPUS / name, Path(d) / "out"
+                original = pq.read_table(src)
+                subprocess.run([PQR, "physical", src, dst], check=True, timeout=5)
+                rewritten = pq.read_table(dst)
+                self.assertTrue(rewritten.equals(original), name)
+                row = rewritten.to_pylist()[0]
                 m.write_bytes(row["metadata"])
                 v.write_bytes(row["value"])
                 p = subprocess.run([PQR, "variant-parts", m, v], capture_output=True, timeout=5)

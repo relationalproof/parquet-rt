@@ -105,14 +105,15 @@ def compatibility():
     matrix += ["", "## Apache corpus", "",
                f"[Pinned corpus](https://github.com/apache/parquet-testing/tree/{revision(CORPUS)}). "
                f"Scanned {len(results)} .parquet and .parquet.encrypted files.",
-               f"{len(GOLDEN | PHYSICAL)} distinct files have passing value checks across the two APIs.",
-               f"Both APIs scan all files. The physical path has {len(PHYSICAL)} independent value checks.",
+               f"{len(GOLDEN | PHYSICAL)} distinct files have passing value checks across the two APIs, excluding invalid binary Variant payloads.",
+               f"Both APIs scan all files. The physical path has {len(PHYSICAL)} of those independent value checks.",
                f"{len(STRUCTURAL)} additional physical rewrites completed without a value oracle. These include",
                "negative fixtures. A structural rewrite is not evidence of correct logical interpretation.",
                "For FILE and FINITE_VECTOR, the [annotation tests](../conformance/test_annotations.py) check",
                "the tags and compare values as structs or lists in copies with the new logical tags removed.",
                "The 137 shredded Variant cases check stored fields and values, without reconstructing Variant objects.",
-               "Separately, the [Variant validator](../conformance/test_variant.py) accepts 137 binary reference",
+               "Another 14 negative fixtures have byte-for-byte checks of both binary columns after rewrite.",
+               "The [Variant validator](../conformance/test_variant.py) accepts 137 binary reference",
                "records and rejects all 14 invalid metadata/value pairs extracted from unannotated binary columns.",
                "Both APIs have explicit corrupt-page CRC rejection checks.",
                "All other rejections are observations, including unsupported features and malformed fixtures.",
@@ -124,7 +125,7 @@ def compatibility():
         if name in PHYSICAL:
             physical = "values checked"
         elif name in BAD_VARIANTS:
-            physical = "rewritten as binary, separate Variant validator rejected payload"
+            physical = "binary values checked, Variant validator rejected payload"
         elif name in STRUCTURAL:
             physical = "rewritten, values unchecked"
         elif name in (BAD_CRC, PHYSICAL_CRC):
