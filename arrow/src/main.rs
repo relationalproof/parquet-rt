@@ -1,4 +1,5 @@
 //! Independent reference implementation and benchmark driver.
+mod flat;
 use std::{env, fs, hint::black_box, sync::Arc, time::Instant};
 
 use arrow_array::{Array, Int64Array, RecordBatch};
@@ -327,6 +328,7 @@ fn main() {
     }
     let n = args[4].parse().unwrap();
     let out = match args[1].as_str() {
+        "flat-read" | "flat-write" | "flat-reuse-read" | "flat-reuse-write" => flat::run(&args, input, n),
         op @ ("read" | "reuse-read") => {
             let cols = timed_output(n, op == "reuse-read", |out| decode(input.clone(), out));
             raw(&cols)
