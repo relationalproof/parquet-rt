@@ -1,6 +1,6 @@
 # Native allocator comparison
 
-[Driver revision](https://github.com/relationalproof/parquet-rt/tree/f7b0c33) · [Procedure and heap tradeoffs](../perf/README.md)
+[Driver revision](https://github.com/relationalproof/parquet-rt/tree/52664a0) · [Procedure and heap tradeoffs](../perf/README.md)
 
 Ratios are Rattle throughput divided by low-level arrow-rs throughput.
 Above 1 is faster. Shared Ryzen AI MAX+ 395, CPU 6, uncompressed required
@@ -18,22 +18,22 @@ Rattle leads in 36 of 40 comparisons. [Raw samples](../results/allocator-matrix.
 
 | Case | Op | Default | Reuse | Both tuned | glibc only |
 |---|---|---:|---:|---:|---:|
-| 64KiB | read | 2.569× | 2.588× | 2.496× | 2.253× |
-| 64KiB | write | 2.459× | 2.820× | 2.541× | 2.813× |
-| 8MiB | read | 1.798× | 1.655× | 1.975× | 1.733× |
-| 8MiB | write | 2.340× | 11.226× | 2.502× | 2.910× |
-| 8MiB-small-pages | read | 3.809× | 4.473× | 3.929× | 2.915× |
-| 8MiB-small-pages | write | 4.271× | 3.988× | 6.647× | 3.395× |
-| 64MiB-single | read | 1.090× | 1.315× | 1.266× | 0.376× |
-| 64MiB-single | write | 1.586× | 3.724× | 1.594× | 0.425× |
-| 64MiB | read | 2.195× | 1.248× | 1.449× | 0.610× |
-| 64MiB | write | 1.342× | 2.822× | 1.983× | 0.411× |
+| 64KiB | read | 2.441× | 2.318× | 2.767× | 2.663× |
+| 64KiB | write | 2.596× | 2.088× | 2.666× | 2.769× |
+| 8MiB | read | 2.400× | 1.826× | 2.453× | 2.248× |
+| 8MiB | write | 2.981× | 9.082× | 2.667× | 3.449× |
+| 8MiB-small-pages | read | 3.908× | 5.193× | 3.371× | 1.914× |
+| 8MiB-small-pages | write | 6.187× | 4.634× | 7.118× | 2.940× |
+| 64MiB-single | read | 1.102× | 1.582× | 1.463× | 0.410× |
+| 64MiB-single | write | 1.507× | 3.443× | 1.522× | 0.428× |
+| 64MiB | read | 1.677× | 1.398× | 1.499× | 0.670× |
+| 64MiB | write | 1.721× | 2.898× | 1.426× | 0.429× |
 
 | Profile | Pooled | Round 1 | Round 2 | Round 3 | Every round |
 |---|---:|---:|---:|---:|---:|
 | default | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | reuse | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
-| both-tuned | 10/10 | 10/10 | 10/10 | 9/10 | 9/10 |
+| both-tuned | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | glibc-only | 6/10 | 6/10 | 6/10 | 6/10 | 6/10 |
 
 **Strict check failed**
@@ -51,16 +51,16 @@ Both drivers retain all owned segments. Joining is outside the timer. The segmen
 
 | Case | Op | Default | Both tuned | glibc only |
 |---|---|---:|---:|---:|
-| 64KiB | read | 2.593× | 2.307× | 2.294× |
-| 64KiB | write | 2.774× | 2.724× | 3.143× |
-| 8MiB | read | 7.943× | 1.572× | 1.786× |
-| 8MiB | write | 8.691× | 2.150× | 2.739× |
-| 8MiB-small-pages | read | 9.235× | 2.390× | 2.475× |
-| 8MiB-small-pages | write | 3.980× | 2.981× | 3.842× |
-| 64MiB-single | read | 3.563× | 1.377× | 1.393× |
-| 64MiB-single | write | 3.764× | 1.539× | 1.519× |
-| 64MiB | read | 3.682× | 1.294× | 1.474× |
-| 64MiB | write | 3.731× | 1.748× | 1.577× |
+| 64KiB | read | 2.451× | 2.927× | 2.942× |
+| 64KiB | write | 2.883× | 3.096× | 2.777× |
+| 8MiB | read | 8.885× | 2.248× | 2.668× |
+| 8MiB | write | 8.913× | 3.284× | 3.774× |
+| 8MiB-small-pages | read | 8.840× | 3.729× | 4.371× |
+| 8MiB-small-pages | write | 7.672× | 4.415× | 4.150× |
+| 64MiB-single | read | 4.461× | 1.474× | 1.707× |
+| 64MiB-single | write | 3.119× | 1.577× | 1.664× |
+| 64MiB | read | 3.726× | 1.552× | 1.081× |
+| 64MiB | write | 3.376× | 1.541× | 1.591× |
 
 | Profile | Pooled | Round 1 | Round 2 | Round 3 | Every round |
 |---|---:|---:|---:|---:|---:|
