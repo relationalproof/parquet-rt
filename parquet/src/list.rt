@@ -175,7 +175,7 @@ impl ListI64 {
     }
 }
 
-use crate::{Compression, write::{binary, chunk_meta, int, structs, varint, ChunkMeta}};
+use crate::{Compression, Encoding, write::{binary, chunk_meta, int, structs, varint, ChunkMeta}};
 
 // One packed run per stream, with zero padding confined to the final group.
 fn pack(body: &mut Vec<u8>, levels: &[i16], bits: usize) {
@@ -221,10 +221,26 @@ fn schema(out: &mut Vec<u8>, name: &str) {
     out.push(0);
 }
 
+fn boundary(reps: &[i16], start: usize, rows: usize) -> Outcome<usize> {
+    let i = reps[start..].iter().enumerate().filter(|(_, r)| **r == 0)
+        .nth(rows).ok_or("missing LIST row")?.0;
+    Ok(start + i)
+}
+
 impl ListI64 {
     /// Write PLAIN V1 pages with whole rows. Both limits count lists,
     /// including null and empty lists. Discard partial output on error.
     pub fn write(&self, out: &mut Vec<u8>, group: usize, page_rows: usize, codec: Compression) -> Outcome<()> {
+        self.write_encoded(out, group, page_rows, Encoding::Plain, codec)
+    }
+
+    /// Dictionary selection is local to each row group. Empty dictionaries
+    /// and groups exceeding the bounded hash table fall back to PLAIN.
+    pub fn write_encoded(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
+                         encoding: Encoding, codec: Compression) -> Outcome<()> {
+        if !matches!(encoding, Encoding::Plain | Encoding::Dictionary) {
+            return Err("invalid LIST encoding");
+        }
         let n = self.repetitions.len();
         if n != self.definitions.len() || n > 67108864 || self.name.is_empty() ||
             self.name.len() > 0x7fffffff || group == 0 || page_rows == 0 ||
@@ -250,21 +266,36 @@ impl ListI64 {
             let offset = out.len();
             let mut size = 0;
             let count = left.min(group);
+            let limit = if count == left { n } else { boundary(&self.repetitions, first, count)? };
+            let base = pos;
+            let total = self.definitions[first..limit].iter().filter(|&&d| d == 3).count();
+            let dict = if encoding == Encoding::Dictionary {
+                crate::flat::dictionary(&self.values[pos..pos+total])
+            } else { None };
+            if let Some((keys, _)) = &dict {
+                body.clear();
+                crate::plain::put_values(&mut body, keys);
+                size += crate::flat::page(out, &body, keys.len(), true, 0, codec)?;
+            }
+            let dict_size = out.len()-offset;
+            let code = if dict.is_some() { 8 } else { 0 };
             let mut remaining = count;
             while remaining > 0 {
                 let take = remaining.min(page_rows);
-                let end = if take == left { n } else {
-                    first + self.repetitions[first..].iter().enumerate().filter(|(_, r)| **r == 0)
-                        .nth(take).ok_or("missing LIST row")?.0
-                };
+                let end = if take == remaining { limit } else { boundary(&self.repetitions, first, take)? };
                 let defs = &self.definitions[first..end];
-                let present = defs.iter().filter(|&&d| d == 3).count();
+                let present = if end == limit { base+total-pos }
+                              else { defs.iter().filter(|&&d| d == 3).count() };
                 body.clear();
                 body.reserve(present*8 + defs.len()/2 + 32);
                 pack(&mut body, &self.repetitions[first..end], 1);
                 pack(&mut body, defs, 2);
-                crate::plain::put_values(&mut body, &self.values[pos..pos+present]);
-                size += crate::flat::page(out, &body, end-first, false, 0, codec)?;
+                if let Some((keys, ids)) = &dict {
+                    crate::flat::pack_ids(&mut body, &ids[pos-base..pos-base+present], keys.len());
+                } else {
+                    crate::plain::put_values(&mut body, &self.values[pos..pos+present]);
+                }
+                size += crate::flat::page(out, &body, end-first, false, code, codec)?;
                 pos += present;
                 first = end;
                 remaining -= take;
@@ -272,8 +303,8 @@ impl ListI64 {
             }
             structs(&mut footer, 1);
             let meta = ChunkMeta {
-                offset, size: out.len()-offset, uncompressed: size, codec, encoding: 0,
-                dict_size: 0, root_index: None, level_encoding: 3,
+                offset, size: out.len()-offset, uncompressed: size, codec, encoding: code,
+                dict_size, root_index: None, level_encoding: 3,
             };
             chunk_meta(&mut footer, &path, 2, first-start, &meta, None, None);
             int(&mut footer, 0x16, size);

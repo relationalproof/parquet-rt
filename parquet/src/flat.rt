@@ -113,7 +113,7 @@ use crate::{Compression, Encoding, write::{binary, chunk_meta, int, structs, var
 
 // A bounded low-cardinality table. Excessive collisions or more than 65,536
 // distinct keys fall back to PLAIN before any bytes of the chunk are written.
-fn dictionary(values: &[i64]) -> Option<(Vec<i64>, Vec<u16>)> {
+pub(crate) fn dictionary(values: &[i64]) -> Option<(Vec<i64>, Vec<u16>)> {
     if values.is_empty() { return None; }
     let mut shift = 54;
     let mut slots = vec![0u32; 1024];
@@ -153,7 +153,7 @@ fn dictionary(values: &[i64]) -> Option<(Vec<i64>, Vec<u16>)> {
     Some((keys, ids))
 }
 
-fn pack_ids(body: &mut Vec<u8>, ids: &[u16], count: usize) {
+pub(crate) fn pack_ids(body: &mut Vec<u8>, ids: &[u16], count: usize) {
     let bits = (usize::BITS - (count - 1).leading_zeros()).max(1) as usize;
     body.push(bits as u8);
     if ids.is_empty() { return; }

@@ -118,7 +118,7 @@ pub fn run(args: &[String], input: Bytes, n: usize) -> Vec<u8> {
     let group = args[5].parse().unwrap();
     assert!(group > 0);
     assert_eq!(args[5], args[6]); // Benchmark a single data page per group.
-    assert_eq!(args[7], "plain");
+    assert!(matches!(args[7].as_str(), "plain" | "dict"));
     let schema = Arc::new(parse_message_type("message schema { optional group c0 (LIST) { repeated group list { optional int64 element; } } }").unwrap());
     let codec = match args[8].as_str() {
         "none" => Compression::UNCOMPRESSED,
@@ -129,7 +129,7 @@ pub fn run(args: &[String], input: Bytes, n: usize) -> Vec<u8> {
         WriterProperties::builder()
             .set_writer_version(WriterVersion::PARQUET_1_0)
             .set_compression(codec)
-            .set_dictionary_enabled(false)
+            .set_dictionary_enabled(args[7] == "dict")
             .set_encoding(Encoding::PLAIN)
             .set_statistics_enabled(EnabledStatistics::None)
             .set_offset_index_disabled(true)

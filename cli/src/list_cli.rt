@@ -1,5 +1,5 @@
 //! u64 position count, i16 repetitions, i16 definitions, then dense i64 values.
-use parquet::{Compression, ListI64, Outcome};
+use parquet::{Compression, Encoding, ListI64, Outcome};
 use super::{flat_cli::output, number, put};
 
 pub fn run(args: &[String], data: &[u8]) -> Outcome<Vec<u8>> {
@@ -14,7 +14,7 @@ pub fn run(args: &[String], data: &[u8]) -> Outcome<Vec<u8>> {
             for v in col.values { bytes.extend_from_slice(&v.to_le_bytes()); }
             Ok(bytes)
         }
-        "list-write" | "list-reuse-write" if args.len() == 9 && args[7] == "plain" => {
+        "list-write" | "list-reuse-write" if args.len() == 9 => {
             if data.len() < 8 { return Err("short LIST header"); }
             let len = u64::from_le_bytes(data[..8].try_into().unwrap()) as usize;
             if len > 67108864 || 8 + 4*len > data.len() || (data.len()-8-4*len) % 8 != 0 {
@@ -28,11 +28,15 @@ pub fn run(args: &[String], data: &[u8]) -> Outcome<Vec<u8>> {
             };
             let group = number(&args[5])?;
             let page = number(&args[6])?;
+            let enc = match args[7].as_str() {
+                "plain" => Encoding::Plain, "dict" => Encoding::Dictionary,
+                _ => return Err("unknown LIST encoding"),
+            };
             let codec = match args[8].as_str() {
                 "none" => Compression::Uncompressed, "snappy" => Compression::Snappy,
                 _ => return Err("unknown LIST codec"),
             };
-            output(n, reuse, |out| col.write(out, group, page, codec))
+            output(n, reuse, |out| col.write_encoded(out, group, page, enc, codec))
         }
         _ => Err("unknown LIST command"),
     }

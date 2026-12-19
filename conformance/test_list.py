@@ -30,7 +30,7 @@ def transport(rows):
 
 def layout(data, rows, group, page, enc, codec):
     meta = footer(data)
-    if (meta.num_rows, len(meta.row_groups), enc) != (len(rows), (len(rows)+group-1)//group, "plain"):
+    if (meta.num_rows, len(meta.row_groups)) != (len(rows), (len(rows)+group-1)//group) or enc not in ("plain", "dict"):
         raise ValueError("unexpected LIST dimensions or encoding")
     if ([(s.name, s.repetition_type) for s in meta.schema[1:]] != [("c0", 1), ("list", 2), ("element", 1)]
             or meta.schema[1].logicalType.LIST is None or meta.schema[-1].type != spec.Type.INT64):
@@ -40,17 +40,30 @@ def layout(data, rows, group, page, enc, codec):
         part = rows[i*group:(i+1)*group]
         chunk, = rg.columns
         col = chunk.meta_data
-        if ((rg.num_rows, col.codec, col.data_page_offset) != (len(part), int(codec == "snappy"), pos)
-                or col.path_in_schema != ["c0", "list", "element"] or col.dictionary_page_offset is not None
+        if ((rg.num_rows, col.codec) != (len(part), int(codec == "snappy"))
+                or col.path_in_schema != ["c0", "list", "element"]
                 or col.statistics is not None or chunk.offset_index_offset is not None or chunk.column_index_offset is not None):
             raise ValueError("unexpected LIST column")
         start, raw, levels = pos, 0, 0
+        if enc == "dict":
+            h, n = parse(spec.PageHeader, data[pos:pos+256])
+            keys = {v for row in part if row for v in row if v is not None}
+            if (col.dictionary_page_offset != pos or h.type != 2 or h.crc is not None
+                    or h.dictionary_page_header.encoding != 0 or h.dictionary_page_header.num_values != len(keys)
+                    or h.uncompressed_page_size != 8*len(keys)):
+                raise ValueError("unexpected LIST dictionary")
+            pos += n + h.compressed_page_size
+            raw += n + h.uncompressed_page_size
+        elif col.dictionary_page_offset is not None:
+            raise ValueError("unexpected dictionary in PLAIN LIST")
+        if col.data_page_offset != pos:
+            raise ValueError("unexpected LIST data offset")
         for j in range(0, len(part), page):
             count = sum(len(r) if r else 1 for r in part[j:j+page])
             h, n = parse(spec.PageHeader, data[pos:pos+256])
             p = h.data_page_header
             if (h.type, h.crc, p.num_values, p.encoding, p.definition_level_encoding,
-                    p.repetition_level_encoding, p.statistics) != (0, None, count, 0, 3, 3, None):
+                    p.repetition_level_encoding, p.statistics) != (0, None, count, 8 if enc == "dict" else 0, 3, 3, None):
                 raise ValueError("unexpected LIST page")
             pos += n + h.compressed_page_size
             raw += n + h.uncompressed_page_size
@@ -81,6 +94,32 @@ class Lists(unittest.TestCase):
                     for reader in (PQR, RS):
                         run(reader, "list-reuse-read", self.dst, self.out, "2")
                         self.assertEqual(self.src.read_bytes(), self.out.read_bytes())
+
+    def test_list_dictionary(self):
+        rows = [[-2**63, 7, None], [7], [], None, [None], [1, 1, 1],
+                [2**63-1], [None], [3, 5]*301, [i for i in range(257)]]
+        self.src.write_bytes(transport(rows))
+        for codec in ("none", "snappy"):
+            for writer, page in [(PQR, 2), (PQR, 5), (RS, 5)]:
+                args = 5, page, "dict", codec
+                run(writer, "list-reuse-write", self.src, self.dst, "2", *map(str, args))
+                layout(self.dst.read_bytes(), rows, *args)
+                self.assertEqual(pq.read_table(self.dst).column(0).to_pylist(), rows)
+                for reader in (PQR, RS):
+                    run(reader, "list-reuse-read", self.dst, self.out, "2")
+                    self.assertEqual(self.src.read_bytes(), self.out.read_bytes())
+
+    def test_list_dictionary_fallback(self):
+        rows = [None, [], [None], list(range(65537)), [42], [42]]
+        self.src.write_bytes(transport(rows))
+        run(PQR, "list-write", self.src, self.dst, "1", "2", "1", "dict", "snappy")
+        groups = footer(self.dst.read_bytes()).row_groups
+        self.assertEqual([g.columns[0].meta_data.dictionary_page_offset is not None for g in groups],
+                         [False, False, True])
+        self.assertEqual(pq.read_table(self.dst).column(0).to_pylist(), rows)
+        for reader in (PQR, RS):
+            run(reader, "list-read", self.dst, self.out, "1")
+            self.assertEqual(self.src.read_bytes(), self.out.read_bytes())
 
     def test_list_encoded_reads(self):
         rows = [None, [], [None], [1, None, 4], [-3]*510, [None, -4]]*27
