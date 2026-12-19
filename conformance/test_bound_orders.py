@@ -216,3 +216,29 @@ class BoundOrders(unittest.TestCase):
 
         self.assertEqual(min(idx.min_values, key=key), source.min_value)
         self.assertEqual(max(idx.max_values, key=key), source.max_value)
+
+    def test_apache_floating_orders(self):
+        src = CORPUS / "data/floating_orders_nan_count.parquet"
+        original = footer(src.read_bytes())
+        for page in (2, 10):
+            with self.subTest(page=page):
+                run(PQR, "physical-indexed", src, self.dst, "plain", "none", str(page))
+                data = self.dst.read_bytes()
+                result = footer(data)
+                self.assertEqual(original.column_orders, result.column_orders)
+                run(PQR, "page-index", self.dst, self.back)
+                self.assertEqual(self.back.read_bytes(), expected(data))
+                for before, after in zip(original.row_groups, result.row_groups, strict=True):
+                    for i, (a, b) in enumerate(zip(before.columns, after.columns, strict=True)):
+                        orig = a.meta_data.statistics
+                        actual = b.meta_data.statistics
+                        self.assertEqual(actual.nan_count, orig.nan_count)
+                        if i % 2 == 0:
+                            self.assertEqual((actual.min_value, actual.max_value), (orig.min_value, orig.max_value))
+                            idx = exact(spec.ColumnIndex, region(data, b, "column_index"))
+                            self.assertEqual(sum(idx.nan_counts), orig.nan_count)
+                            if page == 10:
+                                self.assertEqual(idx.min_values, [orig.min_value])
+                                self.assertEqual(idx.max_values, [orig.max_value])
+                        elif orig.nan_count == before.num_rows:
+                            self.assertIsNone(b.column_index_offset)
