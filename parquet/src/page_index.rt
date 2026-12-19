@@ -263,19 +263,35 @@ enum ValueOrder {
     Bytes,
     // Flip the high bit of signed values before comparing unsigned words.
     Integer(u64),
+    Decimal,
+}
+
+// Compare unscaled big-endian two's complement integers without a precision
+// limit. Strip redundant sign extension only for comparisons. The bounds
+// retain the actual bytes, including the full fixed width of a decimal.
+fn decimal_less(mut a: &[u8], mut b: &[u8]) -> bool {
+    let negative = a[0] >= 128;
+    if negative != (b[0] >= 128) { return negative; }
+    let fill = if negative { 255 } else { 0 };
+    while a.len() > 1 && a[0] == fill && (a[1] >= 128) == negative { a = &a[1..]; }
+    while b.len() > 1 && b[0] == fill && (b[1] >= 128) == negative { b = &b[1..]; }
+    if a.len() == b.len() { a < b }
+    else if negative { a.len() > b.len() }
+    else { a.len() < b.len() }
 }
 
 impl ValueOrder {
     fn less(&self, a: &[u8], b: &[u8]) -> bool {
         match self {
             Self::Bytes => a < b,
+            Self::Decimal => decimal_less(a, b),
             Self::Integer(sign) => (word(a) ^ *sign) < (word(b) ^ *sign),
         }
     }
 }
 
 pub(crate) fn bounds_for_page<'a>(leaf: &Leaf, data: &'a [u8], nulls: usize) -> Outcome<Option<Bounds<'a>>> {
-    use crate::LogicalType::{String, Enum, Json, Bson, Uuid, Integer, Date, Time, Timestamp};
+    use crate::LogicalType::{String, Enum, Json, Bson, Uuid, Integer, Decimal, Date, Time, Timestamp};
     let Some(annotation) = leaf.annotations.last() else { return Ok(None); };
     if let Some((width, infinity)) = float_format(leaf) {
         return Ok(float_bounds(data, nulls, width, infinity));
@@ -284,6 +300,9 @@ pub(crate) fn bounds_for_page<'a>(leaf: &Leaf, data: &'a [u8], nulls: usize) -> 
         (0, None) if annotation.converted.is_none() => ValueOrder::Bytes,
         (6 | 7, None | Some(String | Enum | Json | Bson | Uuid))
             if matches!(annotation.converted, None | Some(0 | 4 | 19 | 20)) => ValueOrder::Bytes,
+        (6 | 7, Some(Decimal { .. })) if matches!(annotation.converted, None | Some(5)) => ValueOrder::Decimal,
+        (1 | 2, Some(Decimal { .. })) if matches!(annotation.converted, None | Some(5)) =>
+            ValueOrder::Integer(1 << (8*leaf.width-1)),
         (1 | 2, Some(Integer { signed: false, .. }))
             if matches!(annotation.converted, None | Some(11..=14)) => ValueOrder::Integer(0),
         (1 | 2, Some(Date | Time { .. } | Timestamp { .. }))

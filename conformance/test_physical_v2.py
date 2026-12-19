@@ -386,7 +386,7 @@ class PhysicalV2(unittest.TestCase):
                     run(PQR, "physical-indexed", src, dst, enc, "snappy", "2")
                     data = dst.read_bytes()
                     group, = footer(data).row_groups
-                    self.assertIsNone(group.columns[3].column_index_offset)
+                    self.assertIsNotNone(group.columns[3].column_index_offset)
                     for c, items in zip(group.columns, (flags, raw, fixed)):
                         idx = exact(spec.ColumnIndex, region(data, c, "column_index"))
                         self.assertEqual(idx.boundary_order, 0)
