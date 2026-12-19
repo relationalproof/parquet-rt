@@ -2,6 +2,7 @@
 mod flat;
 mod list;
 mod physical;
+mod scan;
 use std::{env, fs, hint::black_box, sync::Arc, time::Instant};
 
 use arrow_array::{Array, Int64Array, RecordBatch};
@@ -352,6 +353,7 @@ fn main() {
     }
     let n = args[4].parse().unwrap();
     let out = match args[1].as_str() {
+        "uint-scan" | "uint-reuse-scan" => scan::run(&args, input, n),
         "fp-read"
         | "fp-reuse-read"
         | "fp-write"

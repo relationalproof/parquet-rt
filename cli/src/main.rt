@@ -405,6 +405,25 @@ fn run() -> Outcome<()> {
         };
         return fs::write(args[3].as_str(), &output[..]).map_err(|_| "cannot write output");
     }
+    if args.len() == 7 && matches!(args[1].as_str(), "uint-scan" | "uint-reuse-scan") {
+        let file = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
+        let n = number(&args[4])?;
+        let low = args[5].parse::<u64>().map_err(|_| "invalid lower bound")?;
+        let high = args[6].parse::<u64>().map_err(|_| "invalid upper bound")?;
+        let hits = if args[1] == "uint-reuse-scan" {
+            let mut hits = parquet::Matches::default();
+            timed(n, || {
+                parquet::scan_unsigned_range_into(&file, 0, low, high, &mut hits)?;
+                black_box(&hits);
+                Ok(())
+            })?;
+            hits
+        } else {
+            timed(n, || parquet::scan_unsigned_range(&file, 0, low, high))?
+        };
+        let out = scan_output(hits, u64::to_le_bytes);
+        return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write scan");
+    }
     if args.len() == 7 && matches!(args[1].as_str(), "scan" | "scan-unsigned" | "scan-temporal" | "scan-unscaled") {
         let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
         let column = number(&args[4])?;
