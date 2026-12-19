@@ -16,10 +16,16 @@ from perf import binary, floats
 
 class BinaryBench(unittest.TestCase):
     def test_binary_v2_interop(self):
+        self.interop(binary.CASES)
+
+    def test_mixed_binary_interop(self):
+        self.interop(binary.MIXED)
+
+    def interop(self, cases):
         with tempfile.TemporaryDirectory() as tmp:
             src, dst, back = (Path(tmp)/name for name in ("seed", "file", "back"))
             rows, page = 16507, 8192
-            for case in binary.CASES:
+            for case in cases:
                 kind, shape, enc, codec = case
                 raw = binary.seed(src, kind, shape, rows)
                 for writer in (PQR, RS):

@@ -77,7 +77,7 @@ def layout(path, case, rows, expected, page_rows=None):
     col = chunk.meta_data
     blob = kind in binary.TYPES
     typ, fmt, tag = (binary.TYPES if blob else TYPES)[kind]
-    if (tag == 7 and field.type_length != 16) or (blob and case not in binary.CASES):
+    if (tag == 7 and field.type_length != 16) or (blob and case not in binary.CASES + binary.MIXED):
         raise ValueError("wrong binary layout")
     if (meta.num_rows, group.num_rows, col.num_values) != (rows,)*3 or (
             root.num_children, field.name, field.type, field.repetition_type, col.path_in_schema,
@@ -154,14 +154,18 @@ def configure(profile):
             os.environ.pop(k, None)
 
 
-def matrix(nullable, blobs):
+def matrix(nullable, blobs, mixed=False):
     if blobs and not nullable:
         raise ValueError("binary matrix requires nullable pages")
+    if mixed:
+        if not blobs:
+            raise ValueError("mixed distributions require binary columns")
+        return binary.MIXED, binary.ROWS
     return (binary.CASES, binary.ROWS) if blobs else (CASES, ROWS)
 
 
-def measure(path, cpu, nullable=False, blobs=False):
-    cases, rows = matrix(nullable, blobs)
+def measure(path, cpu, nullable=False, blobs=False, mixed=False):
+    cases, rows = matrix(nullable, blobs, mixed)
     extra = [PAGE] if nullable else []
     os.sched_setaffinity(0, {cpu})
     model = next(s.split(":", 1)[1].strip() for s in Path("/proc/cpuinfo").read_text().splitlines()
@@ -203,8 +207,8 @@ def measure(path, cpu, nullable=False, blobs=False):
             f.flush()
 
 
-def load(path, nullable=False, blobs=False):
-    cases, total_rows = matrix(nullable, blobs)
+def load(path, nullable=False, blobs=False, mixed=False):
+    cases, total_rows = matrix(nullable, blobs, mixed)
     pages = total_rows // PAGE if nullable else 1
     samples, sizes, cpus = {}, {}, set()
     with path.open(newline="") as f:
@@ -235,9 +239,9 @@ def load(path, nullable=False, blobs=False):
     return samples, sizes, cpus.pop()
 
 
-def report(path, revision, nullable=False, blobs=False):
-    cases, rows = matrix(nullable, blobs)
-    samples, sizes, (cpu, model) = load(path, nullable, blobs)
+def report(path, revision, nullable=False, blobs=False, mixed=False):
+    cases, rows = matrix(nullable, blobs, mixed)
+    samples, sizes, (cpu, model) = load(path, nullable, blobs, mixed)
     archive = path.stem if blobs else "nullable-floats" if nullable else "floats"
     shape = (f"One optional column of {rows:,} rows, {PAGE:,} per V2 page and 20% null probability."
              if nullable else f"One required column of {rows:,} values in one V2 data page.")
@@ -251,6 +255,12 @@ def report(path, revision, nullable=False, blobs=False):
         "Both readers use the same arrow-rs file. Random inputs preserve arbitrary bit patterns.",
         "Periodic values cycle from −64 to 63.5 in steps of 0.5. The harness checks bitwise equality.",
     ]
+    if mixed:
+        inputs[:2] = [
+            "Both readers use the same arrow-rs file. Prefix inputs share eight initial bytes.",
+            "Skewed BYTE_ARRAY values mix short random strings and occasional 512 to 4,096 byte strings.",
+            "Skewed 16-byte fixed values draw 90% from a pool of 32 and 10% from fresh random bytes.",
+        ]
     lines = [
         ("# Nullable" if nullable else "# Physical") + f" V2 {title} I/O versus typed arrow-rs", "",
         f"[Driver](https://github.com/relationalproof/parquet-rt/tree/{revision}) · "
@@ -317,11 +327,14 @@ if __name__ == "__main__":
     parser.add_argument("--cpu", type=int, default=6)
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--nullable", action="store_true")
-    parser.add_argument("--binary", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--binary", action="store_true")
+    group.add_argument("--binary-mixed", action="store_true")
     args = parser.parse_args()
-    nullable = args.nullable or args.binary
+    blobs = args.binary or args.binary_mixed
+    nullable = args.nullable or blobs
     if args.measure:
-        measure(args.path, args.cpu, nullable, args.binary)
-    text, losses = report(args.path, args.revision, nullable, args.binary)
+        measure(args.path, args.cpu, nullable, blobs, args.binary_mixed)
+    text, losses = report(args.path, args.revision, nullable, blobs, args.binary_mixed)
     print(text, end="")
     sys.exit(int(args.strict and losses > 0))
