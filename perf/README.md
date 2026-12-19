@@ -134,3 +134,10 @@ python3 -m perf.report --widths .cache/widths.csv "$(git rev-parse HEAD)" "$(lsc
 
 Omit `--measure` to validate an existing CSV. The width check requires its
 own complete matrix and leaves the dense, segmented and growth checks intact.
+
+Run the [column-major comparison](../reports/matrix.md) separately with
+`--matrix` in place of `--widths` in both commands and a different CSV.
+Both readers append columns to one vector, with the data already in
+column-major order before the timer stops. The arrow-rs reader retains the
+row group readers during a call. The Rattle reader records validated chunk
+ranges before decoding. The write API is unchanged and timed again.

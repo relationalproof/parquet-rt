@@ -33,7 +33,7 @@ def policies(segmented):
     return [p for p in PROFILES if not (segmented and p == "reuse")]
 
 
-def measure(cpu, path, segmented=False, growth=False, cases=bench.CASES):
+def measure(cpu, path, segmented=False, growth=False, cases=bench.CASES, matrix=False):
     # Always call the same validation and timed paths as bench.py. Use distinct
     # processes so glibc receives its thresholds before the Rust runtime starts.
     os.sched_setaffinity(0, {cpu})
@@ -57,11 +57,11 @@ def measure(cpu, path, segmented=False, growth=False, cases=bench.CASES):
                 bench.ENGINES["rattle"] = (binary, prefix)
                 print(profile, flush=True)
                 bench.bench(folder, name, shape, Samples(writer, profile, prefix), cpu,
-                            profile == "reuse", typed_only=True, segmented=segmented)
+                            profile == "reuse", typed_only=True, segmented=segmented, matrix=matrix)
                 dst.flush()
 
 
-def summary(path, segmented=False, round_id=None, growth=False, cases=bench.CASES):
+def summary(path, segmented=False, round_id=None, growth=False, cases=bench.CASES, matrix=False):
     if round_id is not None and round_id not in range(bench.ROUNDS):
         raise ValueError("unknown measurement round")
     samples = {}
@@ -94,7 +94,7 @@ def summary(path, segmented=False, round_id=None, growth=False, cases=bench.CASE
             ratios = []
             for profile in policies(segmented):
                 medians = {}
-                command = "seg-" + op if segmented else ("reuse-" + op if profile == "reuse" else op)
+                command = bench.operation(op, profile == "reuse", segmented, matrix)
                 for engine in ("rattle", "typed"):
                     op_name = "grow-" + op if growth and profile != "reuse" and engine == "rattle" else command
                     measured = []
@@ -130,11 +130,13 @@ if __name__ == "__main__":
                         help="compare fresh owned segments in both drivers, without the reuse profile")
     layout.add_argument("--widths", action="store_true",
                         help="compare 2 to 128 columns at a fixed payload and page count")
+    layout.add_argument("--matrix", action="store_true",
+                        help="use one column-major output vector for both width readers")
     args = parser.parse_args()
-    cases = WIDTHS if args.widths else bench.CASES
+    cases = WIDTHS if args.widths or args.matrix else bench.CASES
     if args.measure:
-        measure(args.cpu, args.csv, args.segmented, args.growth, cases)
-    report, misses = summary(args.csv, args.segmented, growth=args.growth, cases=cases)
+        measure(args.cpu, args.csv, args.segmented, args.growth, cases, args.matrix)
+    report, misses = summary(args.csv, args.segmented, growth=args.growth, cases=cases, matrix=args.matrix)
     print(report, end="")
     if args.strict and misses:
         raise SystemExit(f"Rattle did not beat the typed baseline: {misses}")

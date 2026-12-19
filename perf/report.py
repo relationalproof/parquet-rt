@@ -36,8 +36,8 @@ def latency(path):
     return "\n".join(rows)
 
 
-def section(path, title, segmented, growth=False, cases=CASES):
-    table, misses = summary(path, segmented, growth=growth, cases=cases)
+def section(path, title, segmented, growth=False, cases=CASES, matrix=False):
+    table, misses = summary(path, segmented, growth=growth, cases=cases, matrix=matrix)
     groups = policies(segmented)
     per_profile = len(cases) * 2
     total = per_profile * len(groups)
@@ -53,7 +53,7 @@ def section(path, title, segmented, growth=False, cases=CASES):
         parts.append("Both drivers retain all owned segments. Joining is outside the timer. "
                      "The segmented API has no reuse mode and has a separate acceptance check.")
     parts.append(table.rstrip())
-    rounds = [summary(path, segmented, run, growth, cases)[1] for run in range(ROUNDS)]
+    rounds = [summary(path, segmented, run, growth, cases, matrix)[1] for run in range(ROUNDS)]
     labels = ["Profile", "Pooled"] + [f"Round {i + 1}" for i in range(ROUNDS)] + ["Every round"]
     rows = ["| " + " | ".join(labels) + " |", "|---|" + "---:|" * (len(labels) - 1)]
     any_loss = set().union(*rounds)
@@ -72,10 +72,17 @@ def section(path, title, segmented, growth=False, cases=CASES):
     return "\n\n".join(parts)
 
 
-def widths(path, revision, cpu_model):
+def widths(path, revision, cpu_model, matrix=False):
     with path.open() as f:
         cpus = {int(row["cpu"]) for row in csv.DictReader(f)}
-    table = section(path, "Fixed payload and page count", False, cases=WIDTHS)
+    title = "Fixed payload and page count"
+    if matrix:
+        title = "One column-major read buffer"
+    table = section(path, title, False, cases=WIDTHS, matrix=matrix)
+    if matrix:
+        table = ("Both readers append complete columns into one owned vector. Reuse retains "
+                 "that vector. Writes use the same drivers as the [separate column comparison]"
+                 "(widths.md) and are timed again.\n\n" + table)
     return f"""# Multi-column INT64 versus typed arrow-rs
 
 [Driver revision](https://github.com/relationalproof/parquet-rt/tree/{revision}) · [Procedure](../perf/README.md)
@@ -125,9 +132,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("revision")
     parser.add_argument("cpu_model")
-    parser.add_argument("--widths", type=Path)
+    layout = parser.add_mutually_exclusive_group()
+    layout.add_argument("--widths", type=Path)
+    layout.add_argument("--matrix", type=Path)
     args = parser.parse_args()
-    if args.widths:
+    if args.matrix:
+        print(widths(args.matrix, args.revision, args.cpu_model, matrix=True), end="")
+    elif args.widths:
         print(widths(args.widths, args.revision, args.cpu_model), end="")
     else:
         print(render(args.revision, args.cpu_model), end="")

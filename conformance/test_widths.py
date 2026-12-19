@@ -17,6 +17,8 @@ class Widths(unittest.TestCase):
             self.assertEqual(rows//page*columns, 1024)
         with self.assertRaisesRegex(ValueError, "invalid sample"):
             summary(ROOT / "results/allocator-matrix.csv", cases=WIDTHS)
+        with self.assertRaisesRegex(ValueError, "missing sample"):
+            summary(ROOT / "results/widths.csv", cases=WIDTHS, matrix=True)
 
     def test_published_widths(self):
         from perf.report import widths
