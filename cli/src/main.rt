@@ -403,13 +403,15 @@ fn run() -> Outcome<()> {
         "lz4" => Some(parquet::Compression::Lz4Raw),
         _ => None,
     };
-    if matches!(command, "variants" | "variants-compatible" | "unshred") && args.len() >= 5 {
+    if matches!(command, "variants" | "variants-compatible" | "unshred" | "shred") && args.len() >= 5 {
         let file = fs::read(args[2].as_str()).map_err(|_| "cannot read file")?;
         let table = parquet::decode_physical(&file)?;
         let path: Vec<_> = args[4..].iter().map(|s| s.as_str()).collect();
         let rows = if command != "variants-compatible" { table.variants(&path)? } else { table.variants_compatible(&path)? };
-        if command == "unshred" {
-            let output = parquet::encode_variants(path[path.len() - 1], &rows)?;
+        if command == "unshred" || command == "shred" {
+            let name = path[path.len() - 1];
+            let output = if command == "shred" { parquet::encode_shredded_variants(name, &rows)? }
+                         else { parquet::encode_variants(name, &rows)? };
             return fs::write(args[3].as_str(), output).map_err(|_| "cannot write Variant file");
         }
         let mut out = Vec::new();

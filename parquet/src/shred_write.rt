@@ -88,3 +88,148 @@ pub fn encode_variants(name: &str, records: &[Option<VariantRecord<'_>>]) -> Out
     }
     w.finish(records.len())
 }
+
+#[derive(Clone, Copy)]
+struct Slot<'a> {
+    value: Option<&'a [u8]>,
+    def: u8,
+    rep: u8,
+}
+
+// Only validated Variant values reach this point. A type that cannot be
+// represented losslessly in its corresponding column stays in binary value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Raw,
+    Scalar(u8, u8),
+}
+
+fn precision(tag: u8) -> usize {
+    match tag { 8 => 9, 9 => 18, _ => 38 }
+}
+
+fn kind(value: Option<&[u8]>) -> Kind {
+    let Some(v) = value else { return Kind::Raw; };
+    match v[0] & 3 {
+        1 => return Kind::Scalar(16, 0),
+        0 => {}
+        _ => return Kind::Raw,
+    }
+    let tag = v[0] >> 2;
+    match tag {
+        0 => Kind::Raw,
+        2 => Kind::Scalar(1, 0),
+        8..=10 => {
+            let p = precision(tag);
+            let mut digits = [if v[v.len()-1] >= 128 { 255 } else { 0 }; 16];
+            digits[..v.len()-2].copy_from_slice(&v[2..]);
+            if v[1] as usize > p || i128::from_le_bytes(digits).unsigned_abs() >= 10u128.pow(p as u32) {
+                return Kind::Raw;
+            }
+            Kind::Scalar(tag, v[1])
+        }
+        17 if u64::from_le_bytes(v[1..].try_into().unwrap()) >= 86400000000 => Kind::Raw,
+        _ => Kind::Scalar(tag, 0),
+    }
+}
+
+fn infer(slots: &[Slot]) -> Kind {
+    slots.iter().map(|s| kind(s.value)).find(|&k| k != Kind::Raw).unwrap_or(Kind::Raw)
+}
+
+fn scalar_schema(out: &mut Vec<u8>, tag: u8, scale: u8) {
+    let typ = match tag {
+        1 => 0,
+        3..=5 | 8 | 11 => 1,
+        6 | 9 | 12 | 13 | 17..=19 => 2,
+        14 => 4,
+        7 => 5,
+        10 | 20 => 7,
+        _ => 6,
+    };
+    int(out, 0x15, typ);
+    if typ == 7 { int(out, 0x15, 16); }
+    int(out, if typ == 7 { 0x15 } else { 0x25 }, 1);
+    out.push(0x18);
+    binary(out, "typed_value");
+    match tag {
+        3 | 4 => {
+            int(out, 0x25, 15 + (tag-3) as usize);
+            out.extend_from_slice(&[0x4c, 0xac, 0x13, if tag == 3 { 8 } else { 16 }, 0x11, 0, 0]);
+        }
+        8..=10 => {
+            int(out, 0x25, 5);
+            int(out, 0x15, scale as usize);
+            int(out, 0x15, precision(tag));
+            out.extend_from_slice(&[0x2c, 0x5c]);
+            int(out, 0x15, scale as usize);
+            int(out, 0x15, precision(tag));
+            out.extend_from_slice(&[0, 0]);
+        }
+        11 => out.extend_from_slice(&[0x25, 12, 0x4c, 0x6c, 0, 0]),
+        12 | 13 | 17..=19 => {
+            let adjusted = matches!(tag, 12 | 18);
+            out.extend_from_slice(&[0x6c, if tag == 17 { 0x7c } else { 0x8c },
+                if adjusted { 0x11 } else { 0x12 }, 0x1c, if tag >= 18 { 0x3c } else { 0x2c }, 0, 0, 0, 0]);
+        }
+        16 => out.extend_from_slice(&[0x25, 0, 0x4c, 0x1c, 0, 0]),
+        20 => out.extend_from_slice(&[0x6c, 0xec, 0, 0]),
+        _ => {}
+    }
+    out.push(0);
+}
+
+fn scalar_bytes(out: &mut Vec<u8>, tag: u8, v: &[u8]) {
+    match tag {
+        1 => out.push((v[0] == 4) as u8),
+        3 => out.extend_from_slice(&(v[1] as i8 as i32).to_le_bytes()),
+        4 => out.extend_from_slice(&(i16::from_le_bytes([v[1], v[2]]) as i32).to_le_bytes()),
+        8 | 9 => out.extend_from_slice(&v[2..]),
+        10 => out.extend(v[2..].iter().rev().copied()),
+        16 if v[0] & 3 == 1 => {
+            out.extend_from_slice(&((v.len()-1) as u32).to_le_bytes());
+            out.extend_from_slice(&v[1..]);
+        }
+        _ => out.extend_from_slice(&v[1..]),
+    }
+}
+
+impl Writer {
+    fn pair(&mut self, slots: &[Slot], selected: Kind, root: bool) -> Outcome<()> {
+        let optional = !root || selected != Kind::Raw;
+        let raw = self.binary_column("value", optional);
+        let mut typed = Data::default();
+        for slot in slots {
+            let matched = selected != Kind::Raw && kind(slot.value) == selected;
+            let residual = if matched { None } else { slot.value };
+            self.columns[raw].push(slot.def + (optional && residual.is_some()) as u8, slot.rep, residual)?;
+            if let Kind::Scalar(tag, _) = selected {
+                typed.push(slot.def + matched as u8, slot.rep, None)?;
+                if matched {
+                    scalar_bytes(&mut typed.bytes, tag, slot.value.unwrap());
+                    if typed.bytes.len() > 536870912 { return Err("Variant page too large"); }
+                }
+            }
+        }
+        if let Kind::Scalar(tag, scale) = selected {
+            self.count += 1;
+            scalar_schema(&mut self.schema, tag, scale);
+            self.columns.push(typed);
+        }
+        Ok(())
+    }
+}
+
+/// Infer a typed column from the first representable non-null value.
+/// Incompatible values retain their original Variant bytes.
+pub fn encode_shredded_variants(name: &str, records: &[Option<VariantRecord<'_>>]) -> Outcome<Vec<u8>> {
+    let mut slots = Vec::new();
+    for row in records {
+        if let Some(r) = row { crate::validate_variant_parts(r.metadata, &r.value)?; }
+        slots.push(Slot { value: row.as_ref().map(|r| r.value.as_slice()), def: row.is_some() as u8, rep: 0 });
+    }
+    let selected = infer(&slots);
+    let mut w = Writer::start(name, records, selected != Kind::Raw)?;
+    w.pair(&slots, selected, true)?;
+    w.finish(records.len())
+}
