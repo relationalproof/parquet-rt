@@ -36,6 +36,28 @@ fn halves(block: &[u8], bits: usize) -> (u64, u64) {
     (lo, hi)
 }
 
+// Pairs of 20, 24, 28 or 32 bit residuals occupy whole bytes. Select the
+// width once per miniblock so all offsets and shifts are constants. Read
+// the last pair from the end of the group to stay within its payload.
+fn paired_deltas<const BITS: usize>(bytes: &[u8], width: usize, min: i64, mut prev: i64,
+                                    out: &mut Vec<i64>) -> i64 {
+    let pair = BITS / 4;
+    let mask = (1u64 << BITS) - 1;
+    for group in bytes.as_chunks::<BITS>().0 {
+        let word = |pos: usize| u64::from_le_bytes(group[pos..pos+8].try_into().unwrap());
+        let pairs = [word(0), word(pair), word(2*pair), word(BITS-8) >> (64-2*BITS)];
+        let mut batch = [0i64; 8];
+        for (j, packed) in pairs.into_iter().enumerate() {
+            prev = narrow(prev.wrapping_add(min).wrapping_add((packed & mask) as i64), width);
+            batch[2*j] = prev;
+            prev = narrow(prev.wrapping_add(min).wrapping_add(((packed >> BITS) & mask) as i64), width);
+            batch[2*j+1] = prev;
+        }
+        out.extend_from_slice(&batch);
+    }
+    prev
+}
+
 fn delta(r: &mut Reader, n: usize, width: usize, out: &mut Vec<i64>) -> Outcome<()> {
     let block = r.varint()?;
     let minis = r.varint()?;
@@ -128,27 +150,15 @@ fn delta(r: &mut Reader, n: usize, width: usize, out: &mut Vec<i64>) -> Outcome<
                         out.extend_from_slice(&batch);
                         i += 8;
                     }
-                } else if bits <= 32 && bits % 4 == 0 {
-                    // Pairs of 20, 24, 28 or 32 bit residuals occupy whole
-                    // bytes. Read the final pair from the end of each group
-                    // so even the last load stays within the miniblock.
-                    let pair = bits / 4;
-                    let mask = (1u64 << bits) - 1;
-                    while i + 8 <= count {
-                        let start = i/8 * bits;
-                        let group = &bytes[start..start+bits];
-                        let word = |pos: usize| u64::from_le_bytes(group[pos..pos+8].try_into().unwrap());
-                        let pairs = [word(0), word(pair), word(2*pair), word(bits-8) >> (64-2*bits)];
-                        let mut batch = [0i64; 8];
-                        for (j, packed) in pairs.into_iter().enumerate() {
-                            prev = narrow(prev.wrapping_add(min).wrapping_add((packed & mask) as i64), width);
-                            batch[2*j] = prev;
-                            prev = narrow(prev.wrapping_add(min).wrapping_add(((packed >> bits) & mask) as i64), width);
-                            batch[2*j+1] = prev;
-                        }
-                        out.extend_from_slice(&batch);
-                        i += 8;
-                    }
+                } else if matches!(bits, 20 | 24 | 28 | 32) {
+                    i = count / 8 * 8;
+                    let groups = &bytes[..i/8 * bits];
+                    prev = match bits {
+                        20 => paired_deltas::<20>(groups, width, min, prev, out),
+                        24 => paired_deltas::<24>(groups, width, min, prev, out),
+                        28 => paired_deltas::<28>(groups, width, min, prev, out),
+                        _ => paired_deltas::<32>(groups, width, min, prev, out),
+                    };
                 }
                 for j in i..count {
                     let d = min.wrapping_add(unpack(bytes, j, bits) as i64);
