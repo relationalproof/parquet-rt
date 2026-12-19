@@ -111,3 +111,25 @@ class FlatBench(unittest.TestCase):
         expected = [[None if v is None else (v & 63) - 32 for v in r] if r else r for r in plain]
         self.assertEqual(expected, encoded)
         self.assertEqual({v for r in encoded if r for v in r if v is not None}, set(range(-32, 32)))
+
+    def test_published_list_codec_samples(self):
+        root = Path(__file__).resolve().parents[1]
+        revision = "c64a53ab89ef6fb32bdf22848ffa56fb173d206d"
+        path = root / "results/list-codecs.csv"
+        expected, _ = flat.report(path, revision, lists="codecs")
+        self.assertEqual((root / "reports/list-codecs.md").read_text(), expected)
+        with self.assertRaisesRegex(ValueError, "invalid sample"):
+            flat.load(path, lists=True)
+        with self.assertRaisesRegex(ValueError, "invalid sample"):
+            flat.load(root / "results/lists.csv", lists="codecs")
+        with tempfile.TemporaryDirectory() as d:
+            rows = list(csv.reader(path.read_text().splitlines()))
+            changed = Path(d) / "raw.csv"
+            self.assertEqual(len(rows), 1 + 96 * 2 * bench.ROUNDS)
+            for field, value in [("codec", "snappy"), ("encoding", "dict"), ("command", "list-reuse-read")]:
+                row = rows[1].copy()
+                row[rows[0].index(field)] = value
+                with changed.open("w", newline="") as f:
+                    csv.writer(f).writerows([rows[0], row, *rows[2:]])
+                with self.assertRaises(ValueError):
+                    flat.load(changed, lists="codecs")
