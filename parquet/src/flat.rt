@@ -22,10 +22,7 @@ pub(crate) fn append_i64(encoding: usize, data: &[u8], present: usize, chunk: &w
             if chunk.dictionary_bytes == 0 { return Err("missing dictionary"); }
             crate::encoding::dictionary_into(data, present, &chunk.dict, values)?;
         }
-        _ => {
-            let decoded = crate::encoding::decode(encoding, data, present, 8)?;
-            values.extend_from_slice(&decoded);
-        }
+        _ => crate::encoding::decode_into(encoding, data, present, 8, values)?,
     }
     Ok(())
 }

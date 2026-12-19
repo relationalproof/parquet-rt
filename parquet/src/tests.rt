@@ -821,3 +821,28 @@ fn snappy_borrowed_literals() {
         assert!(codec::literals(data, 3).is_none());
     }
 }
+
+#[test]
+fn delta_append_pages_and_widths() {
+    for width in [4, 8] {
+        for bits in 0..=width*8 {
+            let max = if bits == 64 { u64::MAX } else { (1u64 << bits) - 1 };
+            let mut input = vec![0i64];
+            let mut v = 0i64;
+            for i in 0..141 {
+                // The first two differences span exactly the requested width.
+                let d = if i % 32 == 0 { 0 } else { max };
+                v = v.wrapping_add(if bits == width*8 { i64::MIN >> (64-bits) } else { 0 }).wrapping_add(d as i64);
+                if width == 4 { v = v as i32 as i64; }
+                input.push(v);
+            }
+            let mut page = Vec::new();
+            pack::delta(&input, width, &mut page);
+            let mut out = vec![-42];
+            for _ in 0..2 { encoding::decode_into(5, &page, input.len(), width, &mut out).unwrap(); }
+            assert_eq!(out[0], -42);
+            assert_eq!(&out[1..1+input.len()], input.as_slice());
+            assert_eq!(&out[1+input.len()..], input.as_slice());
+        }
+    }
+}

@@ -72,7 +72,22 @@ pub(crate) fn delta(values: &[i64], width: usize, out: &mut Vec<u8>) {
             for &v in mini { union |= v; }
             let bits = 64 - union.leading_zeros() as usize;
             out[base + i] = bits as u8;
-            pack(out, mini, bits);
+            // All 32 values, including zero padding, occupy 4 * bits bytes.
+            if bits == 64 {
+                let mut tile = [0u8; 256];
+                for (dst, &value) in tile.as_chunks_mut::<8>().0.iter_mut().zip(mini) {
+                    *dst = value.to_le_bytes();
+                }
+                out.extend_from_slice(&tile);
+            } else if bits > 0 && bits <= 8 {
+                for group in mini.as_chunks::<8>().0 {
+                    let mut word = 0u64;
+                    for j in 0..8 { word |= group[j] << (j*bits); }
+                    out.extend_from_slice(&word.to_le_bytes()[..bits]);
+                }
+            } else if bits > 0 {
+                pack(out, mini, bits);
+            }
         }
     }
 }

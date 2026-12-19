@@ -35,23 +35,56 @@ fn delta(r: &mut Reader, n: usize, width: usize, out: &mut Vec<i64>) -> Outcome<
         || block % minis != 0 || (block / minis) % 32 != 0 || r.varint()? != n {
         return Err("invalid delta header");
     }
+    let end = out.len().checked_add(n).ok_or("delta output too large")?;
     let per = block / minis;
     let mut prev = signed(r, width)?;
     if n > 0 { out.push(prev); }
-    while out.len() < n {
+    while out.len() < end {
         let min = signed(r, width)?;
         for &w in r.take(minis)? {
             // Unused widths have no payload and may have arbitrary values.
-            if out.len() == n { break; }
+            if out.len() == end { break; }
             let bits = w as usize;
             if bits > width * 8 {
                 return Err("delta bit width exceeds physical type");
             }
             let bytes = r.take(per / 8 * bits)?;
-            for i in 0..per.min(n - out.len()) {
-                let d = min.wrapping_add(unpack(bytes, i, bits) as i64);
-                prev = narrow(prev.wrapping_add(d), width);
-                out.push(prev);
+            let count = per.min(end - out.len());
+            if bits == 64 {
+                for &word in bytes[..count*8].as_chunks::<8>().0 {
+                    prev = prev.wrapping_add(min).wrapping_add(i64::from_le_bytes(word));
+                    out.push(prev);
+                }
+            } else if bits == 0 {
+                for _ in 0..count {
+                    prev = narrow(prev.wrapping_add(min), width);
+                    out.push(prev);
+                }
+            } else {
+                let mut i = 0;
+                if bits <= 8 {
+                    // Each group of eight differences starts on a byte boundary.
+                    let mask = (1u64 << bits) - 1;
+                    while i + 8 <= count {
+                        let start = i/8 * bits;
+                        let mut word = [0; 8];
+                        word[..bits].copy_from_slice(&bytes[start..start+bits]);
+                        let mut packed = u64::from_le_bytes(word);
+                        let mut batch = [0i64; 8];
+                        for slot in &mut batch {
+                            prev = narrow(prev.wrapping_add(min).wrapping_add((packed & mask) as i64), width);
+                            *slot = prev;
+                            packed >>= bits;
+                        }
+                        out.extend_from_slice(&batch);
+                        i += 8;
+                    }
+                }
+                for j in i..count {
+                    let d = min.wrapping_add(unpack(bytes, j, bits) as i64);
+                    prev = narrow(prev.wrapping_add(d), width);
+                    out.push(prev);
+                }
             }
         }
     }
@@ -59,12 +92,17 @@ fn delta(r: &mut Reader, n: usize, width: usize, out: &mut Vec<i64>) -> Outcome<
 }
 
 pub fn decode(encoding: usize, bytes: &[u8], n: usize, width: usize) -> Outcome<Vec<i64>> {
-    let mut r = Reader::new(bytes);
     let mut out = Vec::with_capacity(n.min(16384));
+    decode_into(encoding, bytes, n, width, &mut out)?;
+    Ok(out)
+}
+
+pub(crate) fn decode_into(encoding: usize, bytes: &[u8], n: usize, width: usize, out: &mut Vec<i64>) -> Outcome<()> {
+    let mut r = Reader::new(bytes);
     match encoding {
         5 => {
             if n != 0 || !bytes.is_empty() {
-                delta(&mut r, n, width, &mut out)?;
+                delta(&mut r, n, width, out)?;
             }
         }
         9 => {
@@ -82,7 +120,7 @@ pub fn decode(encoding: usize, bytes: &[u8], n: usize, width: usize) -> Outcome<
     if r.pos != bytes.len() {
         return Err("trailing encoded values");
     }
-    Ok(out)
+    Ok(())
 }
 
 fn lookup(count: usize, id: usize) -> Outcome<usize> {
