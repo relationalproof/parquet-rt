@@ -239,6 +239,7 @@ fn values(leaf: &mut Leaf, encoding: usize, bytes: &[u8], n: usize) -> Outcome<(
 }
 
 // The byte range of each dictionary value includes any PLAIN length prefix.
+#[derive(Default)]
 struct Dictionary {
     bytes: Vec<u8>,
     offsets: Vec<usize>,
@@ -358,28 +359,31 @@ fn write_levels(body: &mut Vec<u8>, max: usize, levels: &[u8], legacy: bool, v2:
     body[begin..begin + 4].copy_from_slice(&length.to_le_bytes());
 }
 
-fn chunk(meta: &mut Reader, data: &[u8], leaf: &mut Leaf, next: &mut usize, left: usize, limits: PhysicalLimits) -> Outcome<usize> {
-    let limit = if leaf.max_rep > 0 { 67108864 - leaf.repetitions.len() } else { left };
-    let (mut pages, mut state, n) = wire::chunk(meta, data, &leaf.path, leaf.typ, next, limit, None)?;
-    state.max_page_bytes = limits.max_page_bytes.min(0x7fffffff);
-    let mut rows = 0;
-    let mut dict = Dictionary { bytes: Vec::new(), offsets: Vec::new() };
-    let mut count = 0;
-    let mut scratch = Vec::new();
-    while pages.pos < pages.data.len() {
+// One decoder can be reused across pages. A dictionary is visible only
+// in its own chunk and a dictionary page replaces the previous one.
+#[derive(Default)]
+pub(crate) struct PageDecoder {
+    dict: Dictionary,
+    scratch: Vec<u8>,
+}
+
+impl PageDecoder {
+    pub(crate) fn read(&mut self, pages: &mut Reader, remaining: usize, first: bool, state: &mut wire::Chunk,
+                       leaf: &mut Leaf, limits: PhysicalLimits) -> Outcome<(usize, usize)> {
         let unpacked = state.budget;
-        let p = wire::page(&mut pages, n - count, leaf.max_def != 0, leaf.max_rep != 0, leaf.width, &mut state, &mut scratch)?;
-        if p.kind == 1 { continue; }
+        let p = wire::page(pages, remaining, leaf.max_def != 0, leaf.max_rep != 0, leaf.width, state, &mut self.scratch)?;
+        if p.kind == 1 { return Ok((0, 0)); }
         if p.kind == 2 {
             let len = p.n;
-            let payload = if state.codec == 0 { p.payload.to_vec() } else { std::mem::take(&mut scratch) };
-            dict.load(payload, len, leaf)?;
-            continue;
+            let payload = if state.codec == 0 { p.payload.to_vec() } else { std::mem::take(&mut self.scratch) };
+            self.dict = Dictionary::default();
+            self.dict.load(payload, len, leaf)?;
+            return Ok((0, 0));
         }
         // Delta lengths become four-byte PLAIN prefixes. Reserve for the
         // chunk once, bounding speculative allocation from file metadata.
-        if count == 0 && leaf.typ == 6 && matches!(p.encoding, 0 | 6) {
-            let extra = if p.encoding == 6 { n * 4 } else { 0 };
+        if first && leaf.typ == 6 && matches!(p.encoding, 0 | 6) {
+            let extra = if p.encoding == 6 { remaining * 4 } else { 0 };
             let cap = state.max_page_bytes.min(4 * 1024 * 1024);
             leaf.values.reserve(unpacked.saturating_add(extra).min(cap));
         }
@@ -393,19 +397,33 @@ fn chunk(meta: &mut Reader, data: &[u8], leaf: &mut Leaf, next: &mut usize, left
             for &level in &leaf.repetitions[begin..] {
                 if level == 0 { starts += 1; }
             }
-            if (count == 0 || p.kind == 3) && p.n > 0 && leaf.repetitions[begin] != 0 {
+            if (first || p.kind == 3) && p.n > 0 && leaf.repetitions[begin] != 0 {
                 return Err("chunk or V2 page begins inside a record");
             }
         }
         if p.kind == 3 && starts != p.rows { return Err("inconsistent page rows"); }
-        rows += starts;
         if p.kind == 3 && p.n - present != p.nulls { return Err("inconsistent null count"); }
         if p.encoding == 8 || p.encoding == 2 {
-            dict.expand(&p.payload[r.pos..], present, &mut leaf.values, limits.max_dictionary_output)?;
+            if state.dictionary_bytes == 0 { return Err("missing physical dictionary"); }
+            self.dict.expand(&p.payload[r.pos..], present, &mut leaf.values, limits.max_dictionary_output)?;
         } else {
             values(leaf, p.encoding, &p.payload[r.pos..], present)?;
         }
-        count += p.n;
+        Ok((p.n, starts))
+    }
+}
+
+fn chunk(meta: &mut Reader, data: &[u8], leaf: &mut Leaf, next: &mut usize, left: usize, limits: PhysicalLimits) -> Outcome<usize> {
+    let limit = if leaf.max_rep > 0 { 67108864 - leaf.repetitions.len() } else { left };
+    let (mut pages, mut state, n) = wire::chunk(meta, data, &leaf.path, leaf.typ, next, limit, None)?;
+    state.max_page_bytes = limits.max_page_bytes.min(0x7fffffff);
+    let mut rows = 0;
+    let mut decoder = PageDecoder::default();
+    let mut count = 0;
+    while pages.pos < pages.data.len() {
+        let (positions, starts) = decoder.read(&mut pages, n - count, count == 0, &mut state, leaf, limits)?;
+        count += positions;
+        rows += starts;
     }
     if count != n || state.budget != 0 { return Err("incomplete chunk"); }
     Ok(rows)
