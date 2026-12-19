@@ -24,7 +24,7 @@ pub use page_index::{PageLocation, ColumnIndex, PageIndex};
 mod encoding;
 mod levels;
 mod metadata;
-pub use metadata::{metadata, Statistics, ColumnInfo, GroupInfo, SortKey, Metadata};
+pub use metadata::{metadata, KeyValue, SizeStatistics, PageEncoding, Statistics, ColumnInfo, GroupInfo, SortKey, Metadata};
 mod plain;
 mod pack;
 pub use pack::Encoding;

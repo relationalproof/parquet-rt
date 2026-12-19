@@ -153,14 +153,15 @@ pub fn chunk<'a>(meta: &mut Reader, data: &'a [u8], path: &[String], typ: usize,
     if id != 2 || ty != 6 {
         return Err("external or invalid column chunk");
     }
-    meta.number()?; // deprecated file_offset
+    let file_offset = meta.number()?; // deprecated file_offset
     meta.required(2, 3, 12)?;
     if meta.integer(0, 1, 5)? != typ {
         return Err("column type differs from schema");
     }
     meta.required(1, 2, 9)?;
     for _ in 0..meta.list(5)? {
-        meta.number()?;
+        let encoding = meta.number()?;
+        if let Some(ref mut col) = info { col.encodings.push(encoding); }
     }
     meta.required(2, 3, 9)?;
     if meta.list(8)? != path.len() { return Err("invalid path length"); }
@@ -179,7 +180,15 @@ pub fn chunk<'a>(meta: &mut Reader, data: &'a [u8], path: &[String], typ: usize,
     if n > left || (codec == 0 && size != unpacked) {
         return Err("bad chunk length");
     }
-    let data_offset = meta.integer(7, 9, 6)?;
+    let data_offset = if let Some(ref mut col) = info {
+        let (id, ty) = meta.field(7)?;
+        if id == 8 && ty == 9 {
+            col.key_values = Some(crate::metadata::pairs(meta)?);
+            meta.integer(8, 9, 6)?
+        } else if id == 9 && ty == 6 {
+            meta.number()?
+        } else { return Err("missing data page offset"); }
+    } else { meta.integer(7, 9, 6)? };
     let mut dict_offset = 0;
     let mut prev = 9;
     loop {
@@ -192,6 +201,8 @@ pub fn chunk<'a>(meta: &mut Reader, data: &'a [u8], path: &[String], typ: usize,
             match (id, ty) {
                 (10, 6) => col.index_page_offset = Some(meta.number()?),
                 (12, 12) => col.statistics = Some(crate::metadata::stats(meta)?),
+                (13, 9) => col.encoding_stats = Some(crate::metadata::encodings(meta)?),
+                (16, 12) => col.size_stats = Some(crate::metadata::sizes(meta)?),
                 (14, 6) => col.bloom_offset = Some(meta.number()?),
                 (15, 5) => col.bloom_length = Some(meta.number()?),
                 _ => meta.skip(ty, 0)?,
@@ -215,6 +226,7 @@ pub fn chunk<'a>(meta: &mut Reader, data: &'a [u8], path: &[String], typ: usize,
         if let Some(root) = col.index_page_offset {
             if root < offset || root - offset >= size { return Err("invalid root index offset"); }
         }
+        col.file_offset = file_offset;
         col.codec = codec;
         col.uncompressed_size = unpacked;
         col.compressed_size = size;

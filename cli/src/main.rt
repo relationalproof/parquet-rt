@@ -105,6 +105,61 @@ fn page_indexes(file: &[u8]) -> Outcome<Vec<u8>> {
     Ok(out)
 }
 
+fn binary_field(out: &mut Vec<u8>, value: Option<Vec<u8>>) {
+    if let Some(bytes) = value {
+        put(out, bytes.len());
+        out.extend_from_slice(&bytes);
+    } else { put(out, usize::MAX); }
+}
+
+fn pairs(out: &mut Vec<u8>, entries: Option<Vec<parquet::KeyValue>>) {
+    if let Some(items) = entries {
+        put(out, items.len());
+        for p in items {
+            binary_field(out, Some(p.key));
+            binary_field(out, p.value);
+        }
+    } else { put(out, usize::MAX); }
+}
+
+fn details(file: &[u8]) -> Outcome<Vec<u8>> {
+    let m = parquet::metadata(file)?;
+    let mut out = Vec::new();
+    binary_field(&mut out, m.created_by);
+    pairs(&mut out, m.key_values);
+    for g in m.groups {
+        put(&mut out, g.uncompressed_size);
+        for n in [g.file_offset, g.compressed_size, g.ordinal] { put(&mut out, n.unwrap_or(usize::MAX)); }
+        for c in g.columns {
+            for n in [c.file_offset, c.codec, c.uncompressed_size, c.compressed_size, c.index_page_offset.unwrap_or(usize::MAX)] {
+                put(&mut out, n);
+            }
+            counts(&mut out, Some(c.encodings));
+            pairs(&mut out, c.key_values);
+            if let Some(entries) = c.encoding_stats {
+                put(&mut out, entries.len());
+                for e in entries {
+                    for n in [e.page_type, e.encoding, e.count] { put(&mut out, n); }
+                }
+            } else { put(&mut out, usize::MAX); }
+            if let Some(s) = c.size_stats {
+                out.push(1);
+                put(&mut out, s.bytes.unwrap_or(usize::MAX));
+                counts(&mut out, s.repetitions);
+                counts(&mut out, s.definitions);
+            } else { out.push(0); }
+            if let Some(s) = c.statistics {
+                out.push(1);
+                binary_field(&mut out, s.deprecated_min);
+                binary_field(&mut out, s.deprecated_max);
+                for n in [s.distinct, s.nan_count] { put(&mut out, n.unwrap_or(usize::MAX)); }
+                for v in [s.min_exact, s.max_exact] { out.push(v.map(|x| x as u8).unwrap_or(2)); }
+            } else { out.push(0); }
+        }
+    }
+    Ok(out)
+}
+
 fn metadata(file: &[u8]) -> Outcome<Vec<u8>> {
     let m = parquet::metadata(file)?;
     let mut out = Vec::new();
@@ -300,10 +355,12 @@ fn run() -> Outcome<()> {
         "lz4" => Some(parquet::Compression::Lz4Raw),
         _ => None,
     };
-    if (args.len() == 4 && (matches!(command, "page-index" | "metadata" | "inspect" | "rewrite" | "with-bloom")
+    if (args.len() == 4 && (matches!(command, "details" | "page-index" | "metadata" | "inspect" | "rewrite" | "with-bloom")
         || command.starts_with("physical"))) || (codec.is_some() && matches!(args.len(), 4 | 6)) {
         let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
-        let bytes = if command == "page-index" {
+        let bytes = if command == "details" {
+            details(&data)?
+        } else if command == "page-index" {
             page_indexes(&data)?
         } else if args[1] == "metadata" {
             metadata(&data)?

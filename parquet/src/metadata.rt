@@ -2,6 +2,77 @@
 //! metadata supplied by the writer. Never assume they are exact.
 use crate::{Leaf, Outcome, compact::Reader, wire};
 
+/// Preserve arbitrary bytes, duplicate keys and absent vs empty values.
+pub struct KeyValue {
+    pub key: Vec<u8>,
+    pub value: Option<Vec<u8>>,
+}
+
+pub struct PageEncoding {
+    pub page_type: usize,
+    pub encoding: usize,
+    pub count: usize,
+}
+
+#[derive(Default)]
+pub struct SizeStatistics {
+    pub bytes: Option<usize>,
+    pub repetitions: Option<Vec<usize>>,
+    pub definitions: Option<Vec<usize>>,
+}
+
+pub fn pairs(r: &mut Reader) -> Outcome<Vec<KeyValue>> {
+    let mut pairs = Vec::new();
+    for _ in 0..r.list(12)? {
+        r.required(0, 1, 8)?;
+        let key = r.binary()?.to_vec();
+        let (id, ty) = r.field(1)?;
+        let value = if id == 2 {
+            if ty != 8 { return Err("invalid metadata value"); }
+            let v = r.binary()?.to_vec();
+            r.end(2, 0)?;
+            Some(v)
+        } else {
+            if id != 0 { r.skip(ty, 0)?; r.end(id, 0)?; }
+            None
+        };
+        pairs.push(KeyValue { key, value });
+    }
+    Ok(pairs)
+}
+
+pub fn encodings(r: &mut Reader) -> Outcome<Vec<PageEncoding>> {
+    let mut entries = Vec::new();
+    for _ in 0..r.list(12)? {
+        let page_type = r.integer(0, 1, 5)?;
+        let encoding = r.integer(1, 2, 5)?;
+        let count = r.integer(2, 3, 5)?;
+        r.end(3, 0)?;
+        entries.push(PageEncoding { page_type, encoding, count });
+    }
+    Ok(entries)
+}
+
+pub fn sizes(r: &mut Reader) -> Outcome<SizeStatistics> {
+    let mut sizes = SizeStatistics::default();
+    let mut prev = 0;
+    loop {
+        let (id, ty) = r.field(prev)?;
+        match (id, ty) {
+            (0, _) => return Ok(sizes),
+            (1, 6) => sizes.bytes = Some(r.number()?),
+            (2 | 3, 9) => {
+                let mut counts = Vec::new();
+                for _ in 0..r.list(6)? { counts.push(r.number()?); }
+                if id == 2 { sizes.repetitions = Some(counts); } else { sizes.definitions = Some(counts); }
+            }
+            _ if id <= 3 => return Err("invalid size statistics"),
+            _ => r.skip(ty, 0)?,
+        }
+        prev = id;
+    }
+}
+
 #[derive(Default)]
 pub struct Statistics {
     pub deprecated_max: Option<Vec<u8>>,
@@ -12,10 +83,16 @@ pub struct Statistics {
     pub min: Option<Vec<u8>>,
     pub max_exact: Option<bool>,
     pub min_exact: Option<bool>,
+    pub nan_count: Option<usize>,
 }
 
 #[derive(Default)]
 pub struct ColumnInfo {
+    pub file_offset: usize,
+    pub encodings: Vec<usize>,
+    pub key_values: Option<Vec<KeyValue>>,
+    pub encoding_stats: Option<Vec<PageEncoding>>,
+    pub size_stats: Option<SizeStatistics>,
     pub codec: usize,
     pub uncompressed_size: usize,
     pub compressed_size: usize,
@@ -37,13 +114,20 @@ pub struct SortKey {
     pub nulls_first: bool,
 }
 
+#[derive(Default)]
 pub struct GroupInfo {
+    pub uncompressed_size: usize,
+    pub file_offset: Option<usize>,
+    pub compressed_size: Option<usize>,
+    pub ordinal: Option<usize>,
     pub rows: usize,
     pub columns: Vec<ColumnInfo>,
     pub sorting: Vec<SortKey>,
 }
 
 pub struct Metadata {
+    pub created_by: Option<Vec<u8>>,
+    pub key_values: Option<Vec<KeyValue>>,
     pub rows: usize,
     pub schema: Vec<Leaf>,
     pub groups: Vec<GroupInfo>,
@@ -74,7 +158,8 @@ pub fn stats(r: &mut Reader) -> Outcome<Statistics> {
             (6, 8) => stats.min = Some(r.binary()?.to_vec()),
             (7, _) => stats.max_exact = Some(boolean(ty)?),
             (8, _) => stats.min_exact = Some(boolean(ty)?),
-            _ if id <= 8 => return Err("wrong statistics type"),
+            (9, 6) => stats.nan_count = Some(r.number()?),
+            _ if id <= 9 => return Err("wrong statistics type"),
             _ => r.skip(ty, 0)?,
         }
         prev = id;
@@ -112,21 +197,42 @@ pub fn indexes(r: &mut Reader, limit: usize, col: &mut ColumnInfo) -> Outcome<()
 }
 
 pub fn sorting(r: &mut Reader, count: usize) -> Outcome<Vec<SortKey>> {
-    let mut sorting = Vec::new();
-    let (id, ty) = r.field(3)?;
-    if id == 0 { return Ok(sorting); }
-    if id == 4 {
-        if ty != 9 { return Err("invalid sorting columns"); }
-        for _ in 0..r.list(12)? {
-            let column = r.integer(0, 1, 5)?;
-            let (a, x) = r.field(1)?;
-            let (b, y) = r.field(2)?;
-            if column >= count || a != 2 || b != 3 { return Err("invalid sort key"); }
-            sorting.push(SortKey { column, descending: boolean(x)?, nulls_first: boolean(y)? });
-            r.end(3, 0)?;
+    let mut info = GroupInfo::default();
+    group_tail(r, count, &mut info)?;
+    Ok(info.sorting)
+}
+
+fn group_tail(r: &mut Reader, count: usize, info: &mut GroupInfo) -> Outcome<()> {
+    let mut prev = 3;
+    loop {
+        let (id, ty) = r.field(prev)?;
+        match (id, ty) {
+            (0, _) => return Ok(()),
+            (4, 9) => info.sorting = sort_keys(r, count)?,
+            (5, 6) => info.file_offset = Some(r.number()?),
+            (6, 6) => info.compressed_size = Some(r.number()?),
+            (7, 4) => {
+                let n = r.number()?;
+                if n > 32767 { return Err("invalid row group ordinal"); }
+                info.ordinal = Some(n);
+            }
+            _ if id <= 7 => return Err("invalid row group field"),
+            _ => r.skip(ty, 0)?,
         }
-    } else { r.skip(ty, 0)?; }
-    r.end(id, 0)?;
+        prev = id;
+    }
+}
+
+fn sort_keys(r: &mut Reader, count: usize) -> Outcome<Vec<SortKey>> {
+    let mut sorting = Vec::new();
+    for _ in 0..r.list(12)? {
+        let column = r.integer(0, 1, 5)?;
+        let (a, x) = r.field(1)?;
+        let (b, y) = r.field(2)?;
+        if column >= count || a != 2 || b != 3 { return Err("invalid sort key"); }
+        sorting.push(SortKey { column, descending: boolean(x)?, nulls_first: boolean(y)? });
+        r.end(3, 0)?;
+    }
     Ok(sorting)
 }
 
@@ -147,19 +253,25 @@ pub fn metadata(file: &[u8]) -> Outcome<Metadata> {
             wire::chunk(&mut r, data, &leaf.path, leaf.typ, &mut next, usize::MAX, Some(&mut info))?;
             columns.push(info);
         }
-        r.integer(1, 2, 6)?;
+        let uncompressed_size = r.integer(1, 2, 6)?;
         let n = r.integer(2, 3, 6)?;
         if n > left { return Err("too many metadata rows"); }
         left -= n;
-        let sorting = sorting(&mut r, columns.len())?;
-        groups.push(GroupInfo { rows: n, columns, sorting });
+        let mut info = GroupInfo { rows: n, columns, uncompressed_size, ..GroupInfo::default() };
+        group_tail(&mut r, schema.len(), &mut info)?;
+        groups.push(info);
     }
-    let orders = orders(&mut r, schema.len())?;
+    let mut info = Metadata { rows, schema, groups, orders: Vec::new(), key_values: None, created_by: None };
+    info.orders = file_tail(&mut r, info.schema.len(), Some(&mut info))?;
     if left != 0 || r.pos != r.data.len() { return Err("incomplete metadata"); }
-    Ok(Metadata { rows, schema, groups, orders })
+    Ok(info)
 }
 
 pub fn orders(r: &mut Reader, columns: usize) -> Outcome<Vec<usize>> {
+    file_tail(r, columns, None)
+}
+
+fn file_tail(r: &mut Reader, columns: usize, mut info: Option<&mut Metadata>) -> Outcome<Vec<usize>> {
     let mut orders = Vec::new();
     let mut prev = 4;
     loop {
@@ -174,6 +286,13 @@ pub fn orders(r: &mut Reader, columns: usize) -> Outcome<Vec<usize>> {
                 r.end(0, 0)?;
                 if r.field(order)?.0 != 0 { return Err("multiple column orders"); }
                 orders.push(order);
+            }
+        } else if let Some(ref mut m) = info {
+            match (id, ty) {
+                (5, 9) => m.key_values = Some(pairs(r)?),
+                (6, 8) => m.created_by = Some(r.binary()?.to_vec()),
+                (5 | 6, _) => return Err("invalid file properties"),
+                _ => r.skip(ty, 0)?,
             }
         } else { r.skip(ty, 0)?; }
         prev = id;
