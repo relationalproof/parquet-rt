@@ -123,6 +123,58 @@ All 16 parquet-rt files were smaller than the arrow-rs files. Twelve had
 only a 33-byte difference. Both writers compressed the four periodic Snappy
 pages and stored the four random Snappy pages raw.
 
+## Nullable binary columns
+
+```sh
+./run.sh --check-only
+./perf/build-retained.sh
+python3 -m perf.floats --binary --measure --strict --cpu 6 .cache/binary.csv "$(git rev-parse HEAD)"
+```
+
+The [binary matrix](../reports/binary.md) shares the physical I/O runner
+and allocation policies with the floating-point tests. Each file has 65,536
+rows, one optional leaf, one row group and eight V2 pages. Seed 958 selects
+nulls with probability 0.2. Present values use random bytes from seed 381.
+The periodic cases repeat a 256-value sequence. BYTE_ARRAY lengths cycle
+through 0 to 31 in both cases. FIXED_LEN_BYTE_ARRAY has width 16. The
+matrix pairs PLAIN and DELTA_LENGTH_BYTE_ARRAY for variable values, PLAIN
+and BYTE_STREAM_SPLIT for fixed values, each with and without Snappy.
+
+Both writers decode a shared seed before timing. They reserve the dense
+PLAIN byte count plus 1/128 of that size and 4,096 bytes. Variable-length
+values count four prefix bytes each. The readers use the same arrow-rs
+file and time metadata parsing and native result construction. parquet-rt
+owns compact bytes and u8 definition levels. Typed arrow-rs returns
+`ByteArray` or `FixedLenByteArray` values with i16 levels. Reuse retains
+the destination vectors. Payload ownership and per-value overhead differ
+between APIs. Timing excludes transport conversion and disk I/O.
+
+Before measuring, the runner checks the Apache Thrift headers, definition
+levels and dense bytes, unpacks delta lengths, verifies split lanes and
+reads each file with both engines and PyArrow. Full periodic Snappy pages
+must be compressed. Every timed process also returns its last output for
+byte comparison. Drop `--measure` and pass the archived CSV and driver
+revision to replay the strict check.
+
+On the shared host, all 128 comparisons favored parquet-rt in all three
+rounds. Each table entry below is the median of 16 pooled throughput
+ratios against the typed API. The narrowest lead was 1.031× for random
+fixed-width split writes with Snappy and both allocators tuned.
+
+| Policy | Read | Write |
+|---|---:|---:|
+| Default | 4.859× | 3.613× |
+| Reuse | 6.017× | 4.155× |
+| Both tuned | 4.194× | 3.374× |
+| glibc only | 3.979× | 3.572× |
+
+Both writers compressed all 32 periodic Snappy pages and all 16 random
+variable-length Snappy pages. On random fixed binary values, parquet-rt
+stored all 16 Snappy pages raw while arrow-rs compressed them. The 16
+parquet-rt files were 0.16–54.73% smaller than the corresponding arrow-rs
+files. The largest difference came from periodic fixed-length PLAIN with
+Snappy.
+
 ## Nullable FLOAT and DOUBLE
 
 ```sh
