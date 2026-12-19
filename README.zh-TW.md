@@ -60,21 +60,24 @@
 |---|---|---|
 | `rewrite_with_properties(file, encoding)` | V1，可選編碼 | 頁首統計，無索引 |
 | `rewrite_v2(file)` | 未壓縮 PLAIN V2 | 頁首統計，重算浮點 NaN 數量 |
-| `rewrite_v2_indexed(file)` | 未壓縮 PLAIN V2 | 非空群組重建 OffsetIndex，包含 BYTE_ARRAY 資料長度。符合 TYPE_ORDER 且具備有效界限時重建 ColumnIndex，全 NaN 時省略。 |
+| `rewrite_v2_indexed(file)` | 未壓縮 PLAIN V2 | 非空群組重建 OffsetIndex，包含 BYTE_ARRAY 資料長度。依欄位宣告的排序規則重建符合條件的 ColumnIndex。 |
 | `rewrite_v2_as(file, options, indexed)` | V2，可選編碼、壓縮及 CRC32 | `indexed` 為真時重建頁面索引，否則寫入頁首統計。 |
-| `rewrite_v2_pages(file, options, page_rows, indexed)` | V2，每頁最多 `page_rows` 個頂層列 | 啟用索引時，重建位置及符合 TYPE_ORDER 條件的上下界。 |
+| `rewrite_v2_pages(file, options, page_rows, indexed)` | V2，每頁最多 `page_rows` 個頂層列 | 啟用索引時，依欄位排序規則重建位置和上下界。 |
 
 每頁列數必須大於零。長清單仍保留在同一頁。每個欄塊最多共用一個字典，Delta 前綴、字典索引的位元封裝及位元組分流從每頁重新開始。多頁欄塊保留欄塊統計，略去頁首統計。啟用索引時，每頁記錄起始列、位置及含頁首的儲存長度。BYTE_ARRAY 另記錄不含長度前綴的原始資料大小。
 
 若多頁欄塊採用 TYPE_ORDER，寫入器會依每頁實際值與空值重算下列型別的 ColumnIndex。
 
-- 平面帶符號 INT32 和 INT64 可用於範圍掃描。
+- 整數依宣告的帶符號或無符號順序比較，支援重複欄位。DATE、TIME 與 TIMESTAMP 採帶符號比較。範圍掃描仍限平面帶符號 INT32 和 INT64。
+- DECIMAL 以未縮放的帶符號整數比較。INT32 和 INT64 採小端序，定長與變長二進位採大端序二補數，可直接比較帶符號延伸的高精度值。
 - BOOLEAN 和按無符號位元組排序的二進位資料（含字串與 UUID）也支援重複欄位。空字串和整頁空值有不同標記。
 - FLOAT16、FLOAT 和 DOUBLE 逐頁計算 NaN 數量。上下界排除 NaN，下界為零時寫入 −0，上界為零時寫入 +0。只要有一頁的非空值全是 NaN，整個欄塊就省略 ColumnIndex。
 
-其他多頁欄塊（含二進位 DECIMAL 和採用 IEEE_754_TOTAL_ORDER 的欄位）只寫 OffsetIndex，單頁欄塊沿用上表的索引規則。
+採用 IEEE_754_TOTAL_ORDER 時，V2 重寫會依原始位元重算浮點欄塊與頁面上下界。保留正負零，只有非空值全是 NaN 時才使用按全序排列的 NaN 上下界。INT96_TIMESTAMP_ORDER 先比較帶符號的儒略日，再比較帶符號的奈秒數。INT96 採用 TYPE_ORDER 時省略 ColumnIndex。
 
-`PhysicalV2::default()` 使用未壓縮 PLAIN，字典頁和資料頁都有 CRC32。原本的 `rewrite_v2` 和 `rewrite_v2_indexed` 保持省略 CRC。可選 `Plain`、`Dictionary`、`Delta`、`DeltaLength`、`ByteStreamSplit` 或 `Alp`，不適用時回退為 PLAIN，舊編碼僅供 V1。字典頁一律套用欄塊指定的壓縮格式。V2 保留未壓縮層級，資料頁只在值縮小時使用壓縮。Snappy 對固定寬度數值的 PLAIN 或分流資料取樣。固定長度二進位的 PLAIN 或分流資料若達 64 KiB，會在開頭、中間與結尾各試壓 8 KiB。任一處變小就完整搜尋。大型 PLAIN BYTE_ARRAY 頁面若前 16 KiB 壓縮效果有限，短值會嘗試複製重複的長度前綴。取樣可能錯過壓縮機會。
+重寫保留來源的欄位排序規則。缺少排序或尚未支援時，只寫 OffsetIndex。單頁 TYPE_ORDER 欄塊若有非空值，仍依賴可信的來源上下界。
+
+`PhysicalV2::default()` 使用未壓縮 PLAIN，字典頁和資料頁都有 CRC32。原本的 `rewrite_v2` 和 `rewrite_v2_indexed` 保持省略 CRC。可選 `Plain`、`Dictionary`、`Delta`、`DeltaLength`、`ByteStreamSplit` 或 `Alp`，不適用時回退為 PLAIN，舊編碼僅供 V1。字典頁一律套用欄塊指定的壓縮格式。V2 保留未壓縮層級，資料頁只在值縮小時使用壓縮。Snappy 對固定寬度數值的 PLAIN 或分流資料取樣。寫入 PLAIN 或 DELTA_LENGTH_BYTE_ARRAY 時會嘗試匹配共用前綴，16 位元組的 PLAIN 資料另會偵測常見的重複值。其餘固定長度二進位的 PLAIN 或分流資料若達 64 KiB，會在開頭、中間與結尾各試壓 8 KiB。任一處變小就完整搜尋。大型 PLAIN BYTE_ARRAY 頁面若前 16 KiB 壓縮效果有限，短值會嘗試複製重複的長度前綴。取樣可能錯過壓縮機會。
 
 執行 `bazel-bin/cli/pqrt physical-indexed input.parquet output.parquet dict snappy` 可寫出有索引的 V2，改用 `physical-v2` 則保留頁首統計。兩者指定編碼與壓縮格式時都會啟用 CRC。可再附上每頁列數上限，例如 `dict snappy 8192`。[測試](conformance/test_physical_v2.py) 涵蓋八種實體型別。ALP 另用獨立解碼器檢查，LZO 和舊式 LZ4 的值僅驗證自家讀寫。
 

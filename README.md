@@ -116,20 +116,24 @@ The file-to-file APIs below take trusted, unencrypted input. They preserve group
 |---|---|---|
 | `rewrite_with_properties(file, encoding)` | V1 with preferred encoding | Inline statistics, no indexes |
 | `rewrite_v2(file)` | Uncompressed PLAIN V2 | Inline statistics, recomputed floating-point NaN counts |
-| `rewrite_v2_indexed(file)` | Uncompressed PLAIN V2 | Fresh offset indexes for nonempty groups, including BYTE_ARRAY lengths. Column indexes use eligible TYPE_ORDER bounds and omit all-NaN pages. |
+| `rewrite_v2_indexed(file)` | Uncompressed PLAIN V2 | Fresh offset indexes for nonempty groups, including BYTE_ARRAY lengths. Column indexes use eligible bounds for the declared column order. |
 | `rewrite_v2_as(file, options, indexed)` | Configurable V2 with optional page CRCs | Rebuild indexes when `indexed` is true, otherwise use inline page statistics. |
-| `rewrite_v2_pages(file, options, page_rows, indexed)` | Configurable V2 with at most `page_rows` top-level rows per page | Indexed multi-page chunks get page offsets and eligible TYPE_ORDER bounds. |
+| `rewrite_v2_pages(file, options, page_rows, indexed)` | Configurable V2 with at most `page_rows` top-level rows per page | Indexed multi-page chunks get page offsets and eligible bounds for the declared column order. |
 
 The positive row limit keeps every nested record together, including long lists. Each chunk has at most one dictionary. Delta prefixes, packed dictionary indices and byte streams restart on each page. Multi-page chunks retain chunk statistics and omit inline page statistics. With indexing enabled, the writer records each data page's starting row, offset and stored length including its header. BYTE_ARRAY lengths exclude length prefixes.
+
 For multi-page chunks with TYPE_ORDER the writer recomputes ColumnIndex bounds from dense values and null levels for these types.
 
-- Flat signed INT32 and INT64 support range scans.
+- Signed and unsigned integer leaves, including repeated leaves, use the declared signedness. DATE, TIME and TIMESTAMP use signed comparisons. Range scans remain limited to flat signed INT32 and INT64.
+- DECIMAL uses signed unscaled values. INT32 and INT64 use little-endian words. Fixed and variable binary decimals use big-endian two’s complement. The comparison handles sign extension without narrowing the value.
 - BOOLEAN and bytewise ordered binary values, including strings and UUIDs, also work in repeated leaves. Empty bytes are distinct from an all-null page.
 - FLOAT16, FLOAT and DOUBLE include per-page NaN counts. Bounds exclude NaNs and use −0 for a zero minimum and +0 for a zero maximum. One page whose present values are all NaNs suppresses the entire chunk's ColumnIndex.
 
-Other multi-page chunks, including binary decimals and IEEE_754_TOTAL_ORDER columns, receive an OffsetIndex only. Single-page chunks follow the policy above.
+With IEEE_754_TOTAL_ORDER the V2 rewriter recomputes floating-point chunk and page extrema from the original bits. It preserves signed zeros and uses ordered NaN bounds only when every present value is a NaN. INT96_TIMESTAMP_ORDER compares signed Julian days and then signed nanoseconds. INT96 never gets a ColumnIndex under TYPE_ORDER.
 
-`PhysicalV2::default()` selects uncompressed PLAIN with CRC32 on dictionary and data pages. The original `rewrite_v2` and `rewrite_v2_indexed` omit CRCs. Select `Plain`, `Dictionary`, `Delta`, `DeltaLength`, `ByteStreamSplit` or `Alp`. Incompatible types fall back to PLAIN. Legacy encodings require V1. A dictionary page always uses the chunk codec. V2 levels stay raw and the data page only uses compression when values shrink. Snappy can skip a match search after sampling fixed-width numeric PLAIN or split bytes. For fixed binary PLAIN and split payloads of at least 64 KiB it probes 8 KiB at the start, middle and end. It runs the full search if any region shrinks. On large PLAIN BYTE_ARRAY pages with little compression in a 16 KiB sample, short values can use Snappy copies of repeated length prefixes. Sampling can miss compression opportunities.
+The writer keeps the source column order. Missing or unsupported orders get offsets only. Single-page TYPE_ORDER chunks still rely on trusted source bounds when non-null values exist.
+
+`PhysicalV2::default()` selects uncompressed PLAIN with CRC32 on dictionary and data pages. The original `rewrite_v2` and `rewrite_v2_indexed` omit CRCs. Select `Plain`, `Dictionary`, `Delta`, `DeltaLength`, `ByteStreamSplit` or `Alp`. Incompatible types fall back to PLAIN. Legacy encodings require V1. A dictionary page always uses the chunk codec. V2 levels stay raw and the data page only uses compression when values shrink. Snappy can skip a match search after sampling fixed-width numeric PLAIN or split bytes. Snappy first tries matching shared prefixes in PLAIN and delta-length binary data and frequent duplicates in 16-byte PLAIN values. For remaining fixed binary PLAIN and split payloads of at least 64 KiB it probes 8 KiB at the start, middle and end. It runs the full search if any region shrinks. On large PLAIN BYTE_ARRAY pages with little compression in a 16 KiB sample, short values can use Snappy copies of repeated length prefixes. Sampling can miss compression opportunities.
 
 ```rust
 use parquet::{Compression, Encoding, PhysicalV2, rewrite_v2_as};
