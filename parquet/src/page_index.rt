@@ -171,11 +171,12 @@ pub fn nan_count(leaf: &Leaf) -> Option<usize> {
 pub fn single(out: &mut Vec<u8>, meta: &crate::write::ChunkMeta, leaf: &Leaf,
               info: &ColumnInfo, nulls: usize, count: usize, ordered: bool) -> Outcome<Locations> {
     use crate::write::{int, structs, varint};
-    if meta.size > 0x7fffffff { return Err("page location too large"); }
+    let data_size = meta.size - meta.dict_size;
+    if data_size > 0x7fffffff { return Err("page location too large"); }
     let pos = out.len();
     structs(out, 1);
-    int(out, 0x16, meta.offset);
-    int(out, 0x15, meta.size);
+    int(out, 0x16, meta.offset + meta.dict_size);
+    int(out, 0x15, data_size);
     int(out, 0x16, 0);
     out.push(0);
     let present = count - nulls;

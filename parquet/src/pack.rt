@@ -184,7 +184,10 @@ pub fn values(leaf: &Leaf, encoding: Encoding, body: &mut Vec<u8>) -> Outcome<us
 
 // A physical dictionary is local to one column chunk. Sort the original
 // PLAIN slices so NaN payloads and signed zero remain distinct keys.
-pub fn dictionary(leaf: &Leaf, legacy: bool, out: &mut Vec<u8>, body: &mut Vec<u8>) -> Outcome<()> {
+// Return the header plus uncompressed dictionary length. Unlike V2 data
+// pages, a dictionary must use the chunk codec even when it grows.
+pub fn dictionary(leaf: &Leaf, legacy: bool, out: &mut Vec<u8>, body: &mut Vec<u8>,
+                  codec: crate::Compression, crc: bool) -> Outcome<usize> {
     use crate::write::int;
     let mut r = Reader::new(&leaf.values);
     let mut values = Vec::new();
@@ -202,10 +205,18 @@ pub fn dictionary(leaf: &Leaf, legacy: bool, out: &mut Vec<u8>, body: &mut Vec<u
     let mut size = 0;
     for value in &dict { size += value.len(); }
     if size > 536870912 || dict.len() > 16777216 { return Err("dictionary too large"); }
+    let mut stored = Vec::with_capacity(size);
+    for value in &dict { stored.extend_from_slice(value); }
+    if codec != crate::Compression::Uncompressed {
+        stored = crate::compress::block(codec, &stored);
+    }
+    if stored.len() > 0x7fffffff { return Err("compressed dictionary too large"); }
+    let start = out.len();
     int(out, 0x15, 2);
     int(out, 0x15, size);
-    int(out, 0x15, size);
-    out.push(0x4c);
+    int(out, 0x15, stored.len());
+    if crc { crate::write::checksum(out, &stored); }
+    out.push(if crc { 0x3c } else { 0x4c });
     int(out, 0x15, dict.len());
     int(out, 0x15, if legacy { 2 } else { 0 });
     // Dictionary IDs follow byte order. This can differ from signed order,
@@ -227,7 +238,8 @@ pub fn dictionary(leaf: &Leaf, legacy: bool, out: &mut Vec<u8>, body: &mut Vec<u
         out.push(if sorted { 0x11 } else { 0x12 });
     }
     out.extend_from_slice(&[0, 0]);
-    for value in &dict { out.extend_from_slice(value); }
+    let raw = out.len()-start + size;
+    out.extend_from_slice(&stored);
     let bits = (usize::BITS - (dict.len() - 1).leading_zeros()).max(1) as usize;
     body.push(bits as u8);
     varint(body, ((values.len() + 7) / 8) * 2 + 1);
@@ -238,5 +250,5 @@ pub fn dictionary(leaf: &Leaf, legacy: bool, out: &mut Vec<u8>, body: &mut Vec<u
         }
         pack(body, &ids, bits);
     }
-    Ok(())
+    Ok(raw)
 }

@@ -103,6 +103,11 @@ pub(crate) fn checksum(out: &mut Vec<u8>, body: &[u8]) {
 // Only compress the value section. The checksum includes both uncompressed
 // level streams and the stored value bytes. Return bytes saved by compression.
 pub(crate) fn data_v2(out: &mut Vec<u8>, body: &mut Vec<u8>, codec: Compression, page: V2) -> Outcome<usize> {
+    data_v2_with_stats(out, body, codec, page, None)
+}
+
+pub(crate) fn data_v2_with_stats(out: &mut Vec<u8>, body: &mut Vec<u8>, codec: Compression,
+                                 page: V2, stats: Option<&crate::Statistics>) -> Outcome<usize> {
     let levels = page.definitions + page.repetitions;
     if body.len() > 0x7fffffff { return Err("V2 page too large"); }
     let size = body.len();
@@ -113,6 +118,13 @@ pub(crate) fn data_v2(out: &mut Vec<u8>, body: &mut Vec<u8>, codec: Compression,
             body.extend_from_slice(&packed);
         }
     }
+    stored_v2(out, body, size, page, stats);
+    Ok(size - body.len())
+}
+
+// The stored body may borrow an existing PLAIN value buffer. The caller
+// checks that the uncompressed length fits the signed page size field.
+pub(crate) fn stored_v2(out: &mut Vec<u8>, body: &[u8], size: usize, page: V2, stats: Option<&crate::Statistics>) {
     int(out, 0x15, 3); // DATA_PAGE_V2
     int(out, 0x15, size);
     int(out, 0x15, body.len());
@@ -124,10 +136,13 @@ pub(crate) fn data_v2(out: &mut Vec<u8>, body: &mut Vec<u8>, codec: Compression,
     int(out, 0x15, page.encoding);
     int(out, 0x15, page.definitions);
     int(out, 0x15, page.repetitions);
-    let saved = size - body.len();
-    out.extend_from_slice(&[if saved == 0 { 0x12 } else { 0x11 }, 0, 0]);
+    out.push(if size == body.len() { 0x12 } else { 0x11 });
+    if let Some(stats) = stats {
+        out.push(0x1c);
+        crate::properties::stats(out, stats);
+    }
+    out.extend_from_slice(&[0, 0]);
     out.extend_from_slice(body);
-    Ok(saved)
 }
 
 #[derive(Clone, Copy)]

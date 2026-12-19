@@ -488,11 +488,34 @@ fn read_table(file: &[u8], limits: PhysicalLimits, mut repairs: Option<&mut Repa
     Ok(PhysicalTable { rows, leaves, schema, orders, sorting })
 }
 
+/// Preferred value encoding for compatible leaves. Other types use PLAIN.
+/// A chunk contains one V2 data page and an optional PLAIN dictionary.
+#[derive(Clone, Copy)]
+pub struct PhysicalV2 {
+    pub encoding: crate::Encoding,
+    pub codec: crate::Compression,
+    pub crc: bool,
+}
+
+impl Default for PhysicalV2 {
+    fn default() -> Self {
+        Self { encoding: crate::Encoding::Plain, codec: crate::Compression::Uncompressed, crc: true }
+    }
+}
+
+impl PhysicalV2 {
+    fn layout(self, indexed: bool) -> Outcome<Layout> {
+        if matches!(self.encoding, crate::Encoding::LegacyLevels | crate::Encoding::LegacyDictionary) {
+            return Err("legacy encoding requires V1");
+        }
+        Ok(Layout::V2(self, indexed))
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Layout {
     V1(crate::Encoding),
-    V2,
-    IndexedV2,
+    V2(PhysicalV2, bool),
 }
 
 /// Re-encode physical values as a single uncompressed PLAIN row group.
@@ -526,13 +549,19 @@ pub fn rewrite_with_properties(file: &[u8], preferred: crate::Encoding) -> Outco
 /// Rewrite trusted unencrypted data as uncompressed V2 PLAIN pages with
 /// separate level sections. Each page inherits the source chunk statistics.
 pub fn rewrite_v2(file: &[u8]) -> Outcome<Vec<u8>> {
-    rewrite(file, Layout::V2)
+    rewrite_v2_as(file, PhysicalV2 { crc: false, ..PhysicalV2::default() }, false)
 }
 
 /// As rewrite_v2, with fresh offset indexes and eligible TYPE_ORDER column
 /// indexes in place of inline page statistics.
 pub fn rewrite_v2_indexed(file: &[u8]) -> Outcome<Vec<u8>> {
-    rewrite(file, Layout::IndexedV2)
+    rewrite_v2_as(file, PhysicalV2 { crc: false, ..PhysicalV2::default() }, true)
+}
+
+/// Preserve row groups and supported properties. With indexing, regenerate
+/// page locations and eligible TYPE_ORDER indexes instead of inline statistics.
+pub fn rewrite_v2_as(file: &[u8], options: PhysicalV2, indexed: bool) -> Outcome<Vec<u8>> {
+    rewrite(file, options.layout(indexed)?)
 }
 
 fn rewrite(file: &[u8], layout: Layout) -> Outcome<Vec<u8>> {
@@ -581,12 +610,12 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
                sorting: &[crate::SortKey], layout: Layout, group: Option<&crate::GroupInfo>,
                orders: &[usize]) -> Outcome<()> {
     use crate::write::{int, structs, chunk_meta, ChunkMeta, ChunkProperties};
-    let preferred = match layout {
-        Layout::V1(encoding) => encoding,
-        _ => crate::Encoding::Plain,
+    let (preferred, codec, crc, indexed) = match layout {
+        Layout::V1(encoding) => (encoding, crate::Compression::Uncompressed, false, false),
+        Layout::V2(options, indexed) => (options.encoding, options.codec, options.crc, indexed),
     };
-    let v2 = !matches!(layout, Layout::V1(_));
-    let indexed = matches!(layout, Layout::IndexedV2);
+    let v2 = matches!(layout, Layout::V2(_, _));
+    let mut uncompressed = 0;
     let group_start = out.len();
     let mut chunks = Vec::new();
     structs(footer, leaves.len());
@@ -603,43 +632,46 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
         write_levels(&mut body, leaf.max_def, &leaf.definitions, legacy, v2);
         let def_bytes = body.len() - rep_bytes;
         let legacy_dict = preferred == crate::Encoding::LegacyDictionary;
+        let mut raw_dict = 0;
         let encoding = if (legacy_dict || preferred == crate::Encoding::Dictionary) && leaf.typ != 0 && !leaf.values.is_empty() {
-            crate::pack::dictionary(leaf, legacy_dict, out, &mut body)?;
+            raw_dict = crate::pack::dictionary(leaf, legacy_dict, out, &mut body, codec, crc)?;
             if legacy_dict { 2 } else { 8 }
         } else {
             crate::pack::values(leaf, preferred, &mut body)?
         };
         let dict_size = out.len() - offset;
         if body.len() > 0x7fffffff { return Err("physical page too large"); }
-        int(out, 0x15, if v2 { 3 } else { 0 });
-        int(out, 0x15, body.len());
-        int(out, 0x15, body.len());
-        out.push(if v2 { 0x5c } else { 0x2c });
-        int(out, 0x15, count);
+        // The sole data page spans the entire chunk.
+        let stats = info.and_then(|c| c.statistics.as_ref()).filter(|_| !indexed);
         let mut nulls = 0;
+        let mut saved = 0;
         if v2 {
             nulls = leaf.definitions.iter().filter(|&&d| (d as usize) < leaf.max_def).count();
-            int(out, 0x15, nulls);
-            int(out, 0x15, rows);
-            int(out, 0x15, encoding);
-            int(out, 0x15, def_bytes);
-            int(out, 0x15, rep_bytes);
-            out.push(0x12); // is_compressed = false
+            let page = crate::write::V2 {
+                positions: count, nulls, rows, encoding, definitions: def_bytes, repetitions: rep_bytes, crc,
+            };
+            saved = crate::write::data_v2_with_stats(out, &mut body, codec, page, stats)?;
         } else {
+            int(out, 0x15, 0);
+            int(out, 0x15, body.len());
+            int(out, 0x15, body.len());
+            out.push(0x2c);
+            int(out, 0x15, count);
             int(out, 0x15, encoding);
             out.extend_from_slice(&[0x15, 2 * level_encoding, 0x15, 2 * level_encoding]);
+            if let Some(stats) = stats {
+                out.push(0x1c);
+                crate::properties::stats(out, stats);
+            }
+            out.extend_from_slice(&[0, 0]);
+            out.extend_from_slice(&body);
         }
-        // The sole data page spans the entire chunk.
-        if let Some(stats) = info.and_then(|c| c.statistics.as_ref()).filter(|_| !indexed) {
-            out.push(0x1c);
-            crate::properties::stats(out, stats);
-        }
-        out.extend_from_slice(&[0, 0]);
-        out.extend_from_slice(&body);
+        let size = out.len() - offset;
         let meta = ChunkMeta {
-            offset, size: out.len() - offset, codec: crate::Compression::Uncompressed,
-            uncompressed: out.len() - offset, encoding, dict_size, level_encoding, root_index: None,
+            offset, size, codec, uncompressed: raw_dict + (size - dict_size) + saved,
+            encoding, dict_size, level_encoding, root_index: None,
         };
+        uncompressed += meta.uncompressed;
         chunks.push((meta, nulls, count));
     }
     let group_size = out.len() - group_start;
@@ -655,7 +687,7 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
         let properties = info.map(|source| ChunkProperties::Physical { source, v2, locations });
         chunk_meta(footer, &leaf.path, leaf.typ, count, &meta, None, properties.as_ref());
     }
-    int(footer, 0x16, group_size);
+    int(footer, 0x16, uncompressed);
     int(footer, 0x16, rows);
     if !sorting.is_empty() {
         structs(footer, sorting.len());

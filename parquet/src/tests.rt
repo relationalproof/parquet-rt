@@ -1134,3 +1134,28 @@ fn packed_dictionary_periods() {
         }
     }
 }
+
+#[test]
+fn physical_v2_codecs_and_layouts() {
+    let values: Vec<i64> = (0..1500).map(|i| i % 71 - 35).collect();
+    let file = encode(&[col("x", &values)], 749, 123).unwrap();
+    for enc in [Encoding::Plain, Encoding::Dictionary, Encoding::ByteStreamSplit, Encoding::Delta] {
+        for codec in [Compression::Uncompressed, Compression::Snappy, Compression::Zstd] {
+            for indexed in [false, true] {
+                let options = PhysicalV2 { encoding: enc, codec, crc: true };
+                let data = rewrite_v2_as(&file, options, indexed).unwrap();
+                assert_eq!(decode(&data).unwrap()[0].values, values);
+                let info = metadata(&data).unwrap();
+                assert_eq!(info.groups.len(), 3);
+                for g in &info.groups {
+                    let c = &g.columns[0];
+                    assert_eq!(c.dictionary_offset.is_some(), enc == Encoding::Dictionary);
+                    assert_eq!(c.codec, codec.id());
+                }
+            }
+        }
+    }
+    for encoding in [Encoding::LegacyDictionary, Encoding::LegacyLevels] {
+        assert!(rewrite_v2_as(&file, PhysicalV2 { encoding, ..PhysicalV2::default() }, false).is_err());
+    }
+}
