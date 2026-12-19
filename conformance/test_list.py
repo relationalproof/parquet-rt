@@ -144,3 +144,11 @@ class Lists(unittest.TestCase):
             bad = subprocess.run([PQR, "list-read", self.dst, self.out, "1"], capture_output=True)
             self.assertEqual(bad.returncode, 1)
             self.assertIn(b"wrong LIST V2 counts", bad.stderr)
+
+    def test_list_padding(self):
+        # Every possible packed tail in both streams, followed by more pages.
+        rows = [[None if j % 3 == 0 else j for j in range(i)] for i in range(1, 17)]
+        self.src.write_bytes(transport(rows))
+        run(PQR, "list-write", self.src, self.dst, "1", "8", "1", "plain", "none")
+        run(PQR, "list-reuse-read", self.dst, self.out, "3")
+        self.assertEqual(self.out.read_bytes(), self.src.read_bytes())

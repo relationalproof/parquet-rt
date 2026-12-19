@@ -21,15 +21,14 @@ fn levels(body: &mut Reader, n: usize, v2: Option<&[u8]>, packed: bool,
             let len = u32::from_le_bytes(body.take(4)?.try_into().unwrap());
             body.take(len as usize)?
         };
-        if max == 1 { crate::levels::append_to(bytes, n, out, 0, 1)?; }
-        else { definitions(bytes, n, out)?; }
+        hybrid(bytes, n, max, out)?;
     }
     Ok(())
 }
 
-// Each packed group is exactly one little-endian word. Keep the bit
-// offsets constant and omit the final padding positions.
-fn definitions(bytes: &[u8], mut left: usize, out: &mut Vec<i16>) -> Outcome<()> {
+// Decode directly to i16. The caller counts row starts and non-nulls while
+// validating continuations, so neither stream needs its own population count.
+fn hybrid(bytes: &[u8], mut left: usize, max: usize, out: &mut Vec<i16>) -> Outcome<()> {
     let mut input = Reader::new(bytes);
     while left != 0 {
         let header = input.varint()?;
@@ -37,26 +36,31 @@ fn definitions(bytes: &[u8], mut left: usize, out: &mut Vec<i16>) -> Outcome<()>
         if run == 0 || run > left { return Err("invalid LIST run"); }
         if header & 1 == 0 {
             let d = input.take(1)?[0];
-            if d > 3 { return Err("invalid LIST definition"); }
+            if d as usize > max { return Err("invalid LIST level"); }
             out.resize(out.len()+run, d as i16);
             left -= run;
         } else {
             if run > (left+7)/8 { return Err("excess LIST groups"); }
-            for &pair in input.take(run*2)?.as_chunks::<2>().0 {
-                let word = u16::from_le_bytes(pair);
-                let v = |shift: usize| ((word >> shift) & 3) as i16;
-                let values = [v(0), v(2), v(4), v(6), v(8), v(10), v(12), v(14)];
-                if left >= 8 {
-                    out.extend_from_slice(&values);
-                    left -= 8;
-                } else {
-                    out.extend_from_slice(&values[..left]);
-                    left = 0;
+            // Only the final packed run can be padded. Trim just that tail.
+            let n = left.min(run*8);
+            let end = out.len()+n;
+            if max == 1 {
+                for &byte in input.take(run)? {
+                    let bit = |k: usize| ((byte >> k) & 1) as i16;
+                    out.extend_from_slice(&[bit(0), bit(1), bit(2), bit(3), bit(4), bit(5), bit(6), bit(7)]);
+                }
+            } else {
+                for &pair in input.take(run*2)?.as_chunks::<2>().0 {
+                    let word = u16::from_le_bytes(pair);
+                    let v = |shift: usize| ((word >> shift) & 3) as i16;
+                    out.extend_from_slice(&[v(0), v(2), v(4), v(6), v(8), v(10), v(12), v(14)]);
                 }
             }
+            out.truncate(end);
+            left -= n;
         }
     }
-    if input.pos != bytes.len() { return Err("trailing LIST definitions"); }
+    if input.pos != bytes.len() { return Err("trailing LIST levels"); }
     Ok(())
 }
 
@@ -97,8 +101,8 @@ impl ListI64 {
         self.repetitions.clear();
         self.definitions.clear();
         self.values.clear();
-        self.repetitions.reserve(n);
-        self.definitions.reserve(n);
+        self.repetitions.reserve(n + 7);
+        self.definitions.reserve(n + 7);
         self.values.reserve(n);
         for group in &meta.groups {
             let col = &group.columns[0];
