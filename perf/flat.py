@@ -317,6 +317,7 @@ def report(path, revision, batch=False, lists=False):
         "| Case | Operation | Default | Reuse | Both tuned | glibc only |",
         "|---|---|---:|---:|---:|---:|",
     ]
+    subsets = {}
     wins = [0] * len(PROFILES)
     stable = 0
     timings = []
@@ -331,6 +332,9 @@ def report(path, revision, batch=False, lists=False):
                 wins[j] += rs > rt
                 rounds = [statistics.median(b) / statistics.median(a) for a, b in zip(*times)]
                 stable += min(rounds) > 1
+                if compressed:
+                    key = name.endswith(" periodic"), op
+                    subsets.setdefault(key, []).append((rs/rt, min(rounds) > 1))
                 if profile == "default":
                     timings.append(f"| {name} | {op} | {rt/1000:.1f} | {rs/1000:.1f} |")
                 if min(rounds) <= 1 or rs <= rt:
@@ -348,6 +352,18 @@ def report(path, revision, batch=False, lists=False):
     for name in cases:
         lines.append(f"| {name} | {sizes[name, 'rattle']:,} | {sizes[name, 'typed']:,} |")
     if compressed:
+        lines.extend(["", "## Speed by input family", "",
+                      "Periodic inputs require all four data pages compressed by both writers.",
+                      "Original inputs repeat the uncompressed V2 fixtures with Snappy enabled.",
+                      "The median and minimum summarize pooled ratios within each row.", "",
+                      "| Inputs | Operation | Pooled wins | Wins in all rounds | Median | Minimum |",
+                      "|---|---|---:|---:|---:|---:|"])
+        for (periodic, op), cells in subsets.items():
+            ratios, leads = zip(*cells)
+            count = len(cells)
+            label = "Periodic" if periodic else "Original"
+            lines.append(f"| {label} | {op} | {sum(x > 1 for x in ratios)}/{count} | "
+                         f"{sum(leads)}/{count} | {statistics.median(ratios):.3f}× | {min(ratios):.3f}× |")
         lines.extend(["", "## Snappy-compressed data pages out of four", "",
                       "| Case | parquet-rt | arrow-rs |", "|---|---:|---:|"])
         for name in cases:

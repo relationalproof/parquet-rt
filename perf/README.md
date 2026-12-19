@@ -245,7 +245,7 @@ The Apache IDL checks page types, encodings, row and null counts, level
 lengths, dictionary pages, offsets and byte counts before timing. It also
 requires four 64-value miniblocks per INT64 delta block. Both
 readers consume the same arrow-rs file. The usual `write_v2` method keeps
-its page checksums. V2 Snappy interoperability is tested separately.
+its page checksums. The next matrix enables Snappy.
 
 The [initial V2 run](https://github.com/relationalproof/parquet-rt/blob/1269cac5a423188bff1cf0ed57b2ece481a048b1/reports/list-v2.md)
 used one bit-packed run per level stream. In the follow-up run the compact
@@ -253,3 +253,34 @@ LIST writer considers hybrid RLE and bit packing for repetition levels on
 pages averaging at least 24 positions per row. It reverts to a packed run
 if the extra headers would make the stream larger. Definition levels and
 the benchmark inputs stay unchanged. Both reports retain their raw samples.
+
+## Snappy V2 LIST value encodings
+
+```sh
+python3 -m perf.flat --list-v2-snappy --cpu 6 --strict --measure .cache/list-v2-snappy.csv "$(git rev-parse HEAD)"
+```
+
+The [Snappy run](../reports/list-v2-snappy.md) repeats the 15 V2 inputs above
+with Snappy enabled. It adds 12 periodic cases across the same lengths and
+four encodings. The counter advances only for non-null elements, cycling
+through 0–255 for PLAIN, byte stream split and delta, and 0–63 for the
+dictionary. Both writers must compress every periodic data page. This gives
+96 comparisons with all data pages compressed and another 120 where the
+writers can make different compression decisions.
+
+The file codec alone cannot tell how many V2 data pages were compressed.
+For each page the driver reads the compression flag (true if absent),
+skips the two level streams and checks the length of the value section,
+using PyArrow's Snappy decoder for compressed values. The CSV records the
+count of compressed data pages in the actual file used by each operation.
+Both read timings use the arrow-rs file. Write timings use each engine's own
+output. Dictionary pages use the column codec and are excluded from the count.
+Both writers still omit page CRCs, indexes and statistics.
+
+The [first run](https://github.com/relationalproof/parquet-rt/blob/e93aa5d485e84082eb9be0a193e4a224bf17ce86/reports/list-v2-snappy.md)
+led in 204 of 216 pooled comparisons. All twelve losses were periodic
+delta reads. Wrapping from 255 back to zero makes the difference between
+the minimum and maximum deltas 256, which needs nine bits. The updated
+decoder reads groups of eight residuals from two overlapping words for
+widths 9–16. The PLAIN reader also borrows large Snappy literals after the
+V2 level streams. Other Snappy commands still use the block decoder.

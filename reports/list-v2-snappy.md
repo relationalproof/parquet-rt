@@ -168,6 +168,19 @@ parquet-rt led in **204/216** pooled cells and in all rounds for **204/216** cel
 | 1–127 items / V2 split periodic | 140,056 | 140,785 |
 | 1–127 items / V2 delta periodic | 80,891 | 81,555 |
 
+## Speed by input family
+
+Periodic inputs require all four data pages compressed by both writers.
+Original inputs repeat the uncompressed V2 fixtures with Snappy enabled.
+The median and minimum summarize pooled ratios within each row.
+
+| Inputs | Operation | Pooled wins | Wins in all rounds | Median | Minimum |
+|---|---|---:|---:|---:|---:|
+| Original | read | 60/60 | 60/60 | 1.915× | 1.224× |
+| Original | write | 60/60 | 60/60 | 2.372× | 1.482× |
+| Periodic | read | 36/48 | 36/48 | 1.754× | 0.693× |
+| Periodic | write | 48/48 | 48/48 | 2.995× | 2.400× |
+
 ## Snappy-compressed data pages out of four
 
 | Case | parquet-rt | arrow-rs |
