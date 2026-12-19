@@ -118,3 +118,31 @@ class BinaryBench(unittest.TestCase):
                             self.assertTrue(h.data_page_header_v2.is_compressed)
                             self.assertLess(h.compressed_page_size, h.uncompressed_page_size)
                             self.assertTrue(pq.read_table(dst, page_checksum_verification=True).equals(table))
+
+    def test_binary_prefix_transitions(self):
+        # Change the common prefix, null density and suffix sizes at page
+        # boundaries. One page also crosses the maximum COPY_2 distance.
+        rng = random.Random(491)
+        rows = []
+        for length in (3, 4, 8, 11, 12, 63, 64, 65):
+            prefix = rng.randbytes(length)
+            for i in range(512):
+                if i == 250 and length == 8:
+                    rows.append(rng.randbytes(66000))
+                elif i > 8 and i % 17 == 0:
+                    rows.append(None)
+                elif i > 8 and i % 11 == 0:
+                    rows.append(b"")
+                else:
+                    rows.append(prefix + rng.randbytes(rng.randrange(1, 80)))
+        rows.extend([None]*512 + [b"", None, b"tail"])
+        table = pa.table({"x": pa.array(rows, pa.binary())})
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst, back = (Path(tmp)/name for name in ("seed", "file", "back"))
+            pq.write_table(table, src, compression="snappy", data_page_size=1024)
+            for enc in ("plain", "length", "dict"):
+                with self.subTest(enc=enc):
+                    run(PQR, "physical-indexed", src, dst, enc, "snappy", "512")
+                    run(PQR, "physical", dst, back)
+                    for path in (dst, back):
+                        self.assertTrue(pq.read_table(path, page_checksum_verification=True).equals(table))
