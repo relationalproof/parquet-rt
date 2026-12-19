@@ -175,4 +175,8 @@ class Wire(unittest.TestCase):
             self.assertEqual(dst.read_bytes(), expected)
             self.assertEqual(decode(dst), raw.read_bytes())
             self.assertEqual(pq.read_table(dst).to_pydict(), {"c0": [1]})
+            from conformance.idl import footer
+            from conformance.test_details import details
+            run(PQR, "details", dst, page)
+            self.assertEqual(page.read_bytes(), details(footer(dst.read_bytes())))
             java("compare", dst, plain)
