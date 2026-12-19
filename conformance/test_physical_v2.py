@@ -233,7 +233,7 @@ class PhysicalV2(unittest.TestCase):
                 self.assertEqual((col.num_values, col.total_uncompressed_size, col.total_compressed_size),
                                  (count, raw, pos-start))
                 group_raw += raw
-                if indexed and i in (0, 1, 2, 6, 7, 9):
+                if indexed and i in (0, 1, 2, 4, 5, 6, 7, 9):
                     self.assertIsNotNone(chunk.column_index_offset)
                 else:
                     self.assertIsNone(chunk.column_index_offset)
@@ -396,3 +396,30 @@ class PhysicalV2(unittest.TestCase):
                             self.assertEqual(idx.min_values[j], min(dense, default=b""))
                             self.assertEqual(idx.max_values[j], max(dense, default=b""))
                     self.assertTrue(pq.read_table(dst, page_checksum_verification=True).equals(table))
+
+    def test_physical_v2_float_bounds(self):
+        nan, inf = float("nan"), float("inf")
+        values = [None]*3 + [0., nan, None, -0., -0., nan, -inf, inf, nan, -3., -1., -2., 2., 1.]
+        formats = [(pa.float16(), "<e"), (pa.float32(), "<f"), (pa.float64(), "<d")]
+        table = pa.table({f"{fmt}{skip}": pa.array(values + ([nan, nan, None, nan] if skip else [None]*4), t)
+                          for skip in (False, True) for t, fmt in formats})
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp)/"input", Path(tmp)/"file"
+            pq.write_table(table, src, write_statistics=False)
+            for enc in ("plain", "dict", "split"):
+                with self.subTest(enc=enc):
+                    run(PQR, "physical-indexed", src, dst, enc, "snappy", "3")
+                    data = dst.read_bytes()
+                    group, = footer(data).row_groups
+                    for c in group.columns[3:]:
+                        self.assertIsNone(c.column_index_offset)
+                        self.assertIsNotNone(c.offset_index_offset)
+                    for c, (_, fmt) in zip(group.columns, formats):
+                        idx = exact(spec.ColumnIndex, region(data, c, "column_index"))
+                        self.assertEqual(idx.boundary_order, 0)
+                        self.assertEqual(idx.nan_counts, [0, 1, 1, 1, 0, 0, 0])
+                        self.assertEqual(idx.null_pages, [True, False, False, False, False, False, True])
+                        self.assertEqual(idx.null_counts, [3, 1, 0, 0, 0, 1, 3])
+                        for actual, bounds in [(idx.min_values, [-0., -0., -inf, -3., 1.]),
+                                               (idx.max_values, [0., 0., inf, -1., 2.])]:
+                            self.assertEqual(actual, [b""] + [struct.pack(fmt, v) for v in bounds] + [b""])

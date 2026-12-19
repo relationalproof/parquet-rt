@@ -149,19 +149,27 @@ impl Locations {
 }
 
 // Inspect the original bits, including signaling NaNs and FLOAT16 values.
-pub fn nan_count(leaf: &Leaf) -> Option<usize> {
-    let (width, infinity) = match leaf.typ {
+fn float_format(leaf: &Leaf) -> Option<(usize, u64)> {
+    Some(match leaf.typ {
         4 => (4, 0x7f800000u64),
         5 => (8, 0x7ff0000000000000),
         7 if matches!(leaf.annotations.last()?.logical, Some(crate::LogicalType::Float16)) => (2, 0x7c00),
         _ => return None,
-    };
+    })
+}
+
+fn word(bytes: &[u8]) -> u64 {
+    let mut bits = [0; 8];
+    bits[..bytes.len()].copy_from_slice(bytes);
+    u64::from_le_bytes(bits)
+}
+
+pub fn nan_count(leaf: &Leaf) -> Option<usize> {
+    let (width, infinity) = float_format(leaf)?;
     let mask = (1u64 << (width * 8 - 1)) - 1;
     let mut count = 0;
     for bytes in leaf.values.chunks_exact(width) {
-        let mut word = [0; 8];
-        word[..width].copy_from_slice(bytes);
-        if (u64::from_le_bytes(word) & mask) > infinity { count += 1; }
+        if (word(bytes) & mask) > infinity { count += 1; }
     }
     Some(count)
 }
@@ -223,11 +231,40 @@ pub fn single(out: &mut Vec<u8>, meta: &crate::write::ChunkMeta, leaf: &Leaf,
 pub(crate) struct Bounds<'a> {
     pair: Option<(&'a [u8], &'a [u8])>,
     nulls: usize,
+    nan: Option<usize>,
+}
+
+// TYPE_ORDER excludes NaNs. A nonempty all-NaN page suppresses the
+// entire ColumnIndex, while a null-only page still has empty bounds.
+fn float_bounds(data: &[u8], nulls: usize, width: usize, infinity: u64) -> Option<Bounds<'_>> {
+    let sign = 1u64 << (width * 8 - 1);
+    let mut nan = 0;
+    let mut lo = u64::MAX;
+    let mut hi = 0;
+    let mut min = &data[..0];
+    let mut max = &data[..0];
+    for value in data.chunks_exact(width) {
+        let bits = word(value);
+        let magnitude = bits & (sign - 1);
+        if magnitude > infinity {
+            nan += 1;
+            continue;
+        }
+        let key = if bits & sign != 0 { sign - 1 - magnitude } else { sign + magnitude };
+        if key < lo { lo = key; min = value; }
+        if key > hi { hi = key; max = value; }
+    }
+    if min.is_empty() && nan > 0 { return None; }
+    let pair = if data.is_empty() { None } else { Some((min, max)) };
+    Some(Bounds { pair, nulls, nan: Some(nan) })
 }
 
 pub(crate) fn bounds_for_page<'a>(leaf: &Leaf, data: &'a [u8], nulls: usize) -> Outcome<Option<Bounds<'a>>> {
     use crate::LogicalType::{String, Enum, Json, Bson, Uuid};
     let Some(annotation) = leaf.annotations.last() else { return Ok(None); };
+    if let Some((width, infinity)) = float_format(leaf) {
+        return Ok(float_bounds(data, nulls, width, infinity));
+    }
     let bytewise = match leaf.typ {
         0 => annotation.logical.is_none() && annotation.converted.is_none(),
         6 | 7 => matches!(annotation.logical, None | Some(String | Enum | Json | Bson | Uuid)) &&
@@ -247,7 +284,7 @@ pub(crate) fn bounds_for_page<'a>(leaf: &Leaf, data: &'a [u8], nulls: usize) -> 
             None => (value, value),
         });
     }
-    Ok(Some(Bounds { pair, nulls }))
+    Ok(Some(Bounds { pair, nulls, nan: None }))
 }
 
 fn write_bounds(out: &mut Vec<u8>, pages: &[Bounds]) -> Outcome<(usize, usize)> {
@@ -264,12 +301,23 @@ fn write_bounds(out: &mut Vec<u8>, pages: &[Bounds]) -> Outcome<(usize, usize)> 
             let value = if low { min } else { max };
             varint(out, value.len());
             out.extend_from_slice(value);
+            if p.nan.is_some() && !value.is_empty() {
+                let mask = (1u64 << (8 * value.len() - 1)) - 1;
+                if word(value) & mask == 0 {
+                    *out.last_mut().unwrap() = if low { 0x80 } else { 0 };
+                }
+            }
         }
     }
     int(out, 0x15, 0); // UNORDERED
     out.push(0x19);
     list(out, pages.len(), 6);
     for p in pages { varint(out, 2 * p.nulls); }
+    if pages[0].nan.is_some() {
+        out.push(0x39);
+        list(out, pages.len(), 6);
+        for p in pages { varint(out, 2 * p.nan.unwrap()); }
+    }
     out.push(0);
     let len = out.len() - start;
     if len > 0x7fffffff { return Err("column index too large"); }
