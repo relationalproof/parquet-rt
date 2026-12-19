@@ -19,7 +19,7 @@ CASES = [
      "list_delta_widths list_v2_without_crc",
      "The matched layout uses four 64-value miniblocks. The reader accepts other legal block sizes."),
     ("Compression.md", "Check LIST level placement, V2 checksums, Snappy literals and block codec round trips",
-     "list_snappy_literal_tail list_snappy_fragments list_compression list_v2_wire",
+     "list_snappy_literal_tail list_snappy_fragments list_snappy_v2_fragments list_v2_snappy_flags list_compression list_v2_wire",
      "LZO and legacy LZ4 LIST files have same-library round trips only."),
     ("README.md#checksumming", "Check page bodies including dictionaries and reject corrupted data",
      "checksum corrupt_dictionary_checksum skip_crc_only_for_pruned_pages", "A selective read checks only visited pages."),
