@@ -118,6 +118,60 @@ output of each timed process must equal the reference bytes for that engine.
 All readers time the same arrow-rs file. Compression ratios can differ across
 writers, so the [report](../reports/flat.md) includes output sizes.
 
+## Compact INT64 with V2 data pages
+
+```sh
+python3 -m perf.flat --flat-v2 --cpu 6 --strict --measure .cache/flat-v2.csv "$(git rev-parse HEAD)"
+```
+
+The [V2 matrix](../reports/flat-v2.md) uses the four allocation profiles above.
+Each input has 262,144 rows in four groups, each with eight 8,192-row pages.
+Both writers omit page CRCs, value statistics and indexes. Both readers time
+the same typed arrow-rs file. Every case restarts the random generator with
+seed 942. Nullable columns have 20% null probability. Nulls leave the dense
+periodic and increasing sequences at their current position.
+
+| Encoding | Random input | Second input |
+|---|---|---|
+| PLAIN | Signed INT64 | Cycle through 0–255 |
+| RLE_DICTIONARY | Random values reduced to −32 through 31 | Cycle through 0–63 |
+| DELTA_BINARY_PACKED | Signed INT64 | Increasing steps of 1–16 |
+| BYTE_STREAM_SPLIT | Signed INT64 | Cycle through 0–255 |
+
+Each row covers required and optional leaves, uncompressed and Snappy.
+Before timing, the harness checks both writers with PyArrow and both native
+readers, inspects every page through the Apache IDL and decodes the definition
+levels independently. It also checks per-page null counts, encoding counts,
+the delta block layout, and Snappy output lengths. Both writers must compress
+every periodic Snappy data page. Other V2 pages can store raw values. The
+report records actual compressed data page counts separately from file sizes,
+which include dictionary pages and metadata.
+
+The [first run](https://github.com/relationalproof/parquet-rt/blob/9ab4e4ac4c566ec3fb48bcbe2fbeaecd80de0b0d/reports/flat-v2.md)
+led in 243 of 256 pooled cells. Twelve losses came from writing random
+required values with Snappy and one from reading periodic dictionary values.
+The revised writer samples the encoded value stream before attempting Snappy
+on non-dictionary pages. This can miss matches. The reader reuses decoded
+dictionary values only after comparing the entire packed run with its
+candidate period. Both runs used CPU 6 on a busy shared machine.
+
+The new run led in all 256 pooled cells and in all three rounds for 254.
+Of 512 Snappy data pages, parquet-rt compressed 192 and arrow-rs compressed
+352. The previous parquet-rt build compressed 273. Skipping those 81 pages
+increased three delta files by 480, 484 and 6,663 bytes. Other sizes stayed
+the same. Against arrow-rs, 31 of the 32 files were smaller. The nullable
+periodic PLAIN file with Snappy was 4.60% larger.
+
+| Profile | Median read ratio | Median write ratio |
+|---|---:|---:|
+| Default | 2.014× | 2.849× |
+| Reuse | 1.981× | 2.993× |
+| Both tuned | 2.146× | 2.954× |
+| glibc only | 2.121× | 3.239× |
+
+Each entry is the median of the 32 per-input ratios for that operation and
+profile. Each ratio uses the median of 36 timed calls per engine.
+
 ## Dictionary fallback on compact INT64
 
 ```sh
