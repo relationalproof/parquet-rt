@@ -40,3 +40,22 @@ class Acceptance(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         table, _ = summary(root / "results/allocator-matrix.csv")
         self.assertIn(table, (root / "reports/allocators.md").read_text())
+
+    def test_segmented_outputs(self):
+        import bench
+        from conformance.test_pages import PQR
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d, patch.dict(bench.ENGINES, rattle=(PQR, "")):
+            folder = Path(d)
+            for shape in [(0, 2, 3, 2), (524293, 2, 131072, 16384)]:
+                raw, standard, segmented = (folder / name for name in ("raw", "standard", "seg"))
+                bench.fixture(raw, *shape[:2])
+                for engine in ("rattle", "typed"):
+                    bench.invoke(engine, "write", raw, standard, 1, *shape[1:])
+                    bench.invoke(engine, "seg-write", raw, segmented, 1, *shape[1:])
+                    bench.same(standard, segmented)
+                    bench.check_layout(segmented, shape)
+                    for decoder in ("rattle", "typed"):
+                        output = folder / "decoded"
+                        bench.invoke(decoder, "seg-read", segmented, output, 1)
+                        bench.same(raw, output)

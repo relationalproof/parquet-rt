@@ -83,6 +83,78 @@ fn decode(data: Bytes, cols: &mut Vec<Vec<i64>>) {
     }
 }
 
+// Match Rattle's owned segments, with identical payload thresholds and
+// row-group boundaries. Joining the final result is only for validation.
+fn encode_segments(
+    cols: &[Vec<i64>],
+    schema: Arc<Type>,
+    config: Arc<WriterProperties>,
+    group: usize,
+) -> Vec<Vec<u8>> {
+    let rows = cols[0].len();
+    let bytes = rows * cols.len() * 8;
+    let buffer = |n: usize| {
+        let n = n.min(4194304);
+        Vec::with_capacity(n + n / 128 + 4096)
+    };
+    let mut parts = Vec::new();
+    let mut payload = 0;
+    let mut file = SerializedFileWriter::new(buffer(bytes), schema, config).unwrap();
+    for start in (0..rows).step_by(group) {
+        let mut rg = file.next_row_group().unwrap();
+        for values in cols {
+            let mut col = rg.next_column().unwrap().unwrap();
+            let chunk = &values[start..rows.min(start + group)];
+            let n = col
+                .typed::<Int64Type>()
+                .write_batch(chunk, None, None)
+                .unwrap();
+            assert_eq!(n, chunk.len());
+            col.close().unwrap();
+        }
+        rg.close().unwrap();
+        let end = rows.min(start + group);
+        payload += (end - start) * cols.len() * 8;
+        if end != rows && payload >= 4194304 {
+            file.flush().unwrap();
+            let next = buffer((rows - end) * cols.len() * 8);
+            parts.push(std::mem::replace(file.inner_mut(), next));
+            payload = 0;
+        }
+    }
+    parts.push(file.into_inner().unwrap());
+    parts
+}
+
+fn decode_batches(data: Bytes) -> Vec<Vec<Vec<i64>>> {
+    let file = SerializedFileReader::new(data).unwrap();
+    let meta = file.metadata().file_metadata();
+    let batch = |n: usize| {
+        (0..meta.schema_descr().num_columns())
+            .map(|_| Vec::with_capacity(n.min(524288)))
+            .collect::<Vec<_>>()
+    };
+    let mut left = meta.num_rows() as usize;
+    let mut batches = Vec::new();
+    let mut cols = batch(left);
+    for g in 0..file.num_row_groups() {
+        let rg = file.get_row_group(g).unwrap();
+        let rows = rg.metadata().num_rows() as usize;
+        for (i, values) in cols.iter_mut().enumerate() {
+            let mut reader = get_typed_column_reader::<Int64Type>(rg.get_column_reader(i).unwrap());
+            let counts = reader.read_records(rows, None, None, values).unwrap();
+            assert_eq!(counts, (rows, rows, rows));
+        }
+        left -= rows;
+        if left != 0 && cols[0].len() >= 524288 {
+            batches.push(cols);
+            cols = batch(left);
+        }
+    }
+    batches.push(cols);
+    batches
+}
+
 fn arrow_encode(batch: &RecordBatch, config: WriterProperties) -> Vec<u8> {
     let bytes = batch.num_rows() * batch.num_columns() * 8;
     let out = Vec::with_capacity(bytes + bytes / 128 + 4096);
@@ -190,6 +262,18 @@ fn main() {
             let cols = timed_output(n, op == "reuse-read", |out| decode(input.clone(), out));
             raw(&cols)
         }
+        "seg-read" => {
+            let batches = timed(n, || decode_batches(input.clone()));
+            let mut data = Vec::new();
+            for i in 0..batches[0].len() {
+                for batch in &batches {
+                    for v in &batch[i] {
+                        data.extend_from_slice(&v.to_le_bytes());
+                    }
+                }
+            }
+            data
+        }
         "arrow-read" => {
             let batches = timed(n, || arrow_decode(input.clone()));
             let mut cols = Vec::<Vec<i64>>::new();
@@ -203,7 +287,7 @@ fn main() {
             }
             raw(&cols)
         }
-        op @ ("write" | "reuse-write" | "arrow-write") => {
+        op @ ("write" | "reuse-write" | "arrow-write" | "seg-write") => {
             let count: usize = args[5].parse().unwrap();
             let group = args[6].parse().unwrap();
             let page = args[7].parse().unwrap();
@@ -226,9 +310,16 @@ fn main() {
                     parse_message_type(&format!("message schema {{ {fields} }}")).unwrap(),
                 );
                 let config = Arc::new(config);
-                timed_output(n, op == "reuse-write", |out| {
-                    encode(&cols, schema.clone(), config.clone(), group, out)
-                })
+                if op == "seg-write" {
+                    timed(n, || {
+                        encode_segments(&cols, schema.clone(), config.clone(), group)
+                    })
+                    .concat()
+                } else {
+                    timed_output(n, op == "reuse-write", |out| {
+                        encode(&cols, schema.clone(), config.clone(), group, out)
+                    })
+                }
             } else {
                 let schema = Arc::new(Schema::new(
                     (0..count)

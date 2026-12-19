@@ -23,7 +23,11 @@ class Samples:
         self.writer.writerow([self.profile, *sample])
 
 
-def measure(cpu, path):
+def policies(segmented):
+    return [p for p in PROFILES if not (segmented and p == "reuse")]
+
+
+def measure(cpu, path, segmented=False):
     # Always call the same validation and timed paths as bench.py. Use distinct
     # processes so glibc receives its thresholds before the Rust runtime starts.
     os.sched_setaffinity(0, {cpu})
@@ -39,18 +43,18 @@ def measure(cpu, path):
                 os.environ.pop(k, None)
             bench.ENGINES["rattle"] = (bench.RT, "")
             bench.interop(folder, shape)
-            for profile in PROFILES:
+            for profile in policies(segmented):
                 if profile in ("both-tuned", "glibc-only"):
                     os.environ.update(SETTINGS)
                 binary = retained if profile == "both-tuned" else bench.RT
                 bench.ENGINES["rattle"] = (binary, "")
                 print(profile, flush=True)
                 bench.bench(folder, name, shape, Samples(writer, profile), cpu,
-                            profile == "reuse", typed_only=True)
+                            profile == "reuse", typed_only=True, segmented=segmented)
                 dst.flush()
 
 
-def summary(path):
+def summary(path, segmented=False):
     samples = {}
     cpus = set()
     with path.open() as f:
@@ -66,13 +70,15 @@ def summary(path):
     if len(cpus) != 1:
         raise ValueError("expected one CPU")
     lines = ["| Case | Op | Default | Reuse | Both tuned | glibc only |", "|---|---|---:|---:|---:|---:|"]
+    if segmented:
+        lines = ["| Case | Op | Default | Both tuned | glibc only |", "|---|---|---:|---:|---:|"]
     misses = []
     for case in bench.CASES:
         for op in ("read", "write"):
             ratios = []
-            for profile in PROFILES:
+            for profile in policies(segmented):
                 medians = {}
-                command = "reuse-" + op if profile == "reuse" else op
+                command = "seg-" + op if segmented else ("reuse-" + op if profile == "reuse" else op)
                 for engine in ("rattle", "typed"):
                     measured = []
                     for run in range(bench.ROUNDS):
@@ -97,10 +103,12 @@ if __name__ == "__main__":
     parser.add_argument("--cpu", type=int, default=min(os.sched_getaffinity(0)))
     parser.add_argument("--measure", action="store_true")
     parser.add_argument("--strict", action="store_true")
+    parser.add_argument("--segmented", action="store_true",
+                        help="compare fresh owned segments in both drivers, without the reuse profile")
     args = parser.parse_args()
     if args.measure:
-        measure(args.cpu, args.csv)
-    report, misses = summary(args.csv)
+        measure(args.cpu, args.csv, args.segmented)
+    report, misses = summary(args.csv, args.segmented)
     print(report, end="")
     if args.strict and misses:
         raise SystemExit(f"Rattle did not beat the typed baseline: {misses}")
