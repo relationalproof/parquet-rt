@@ -76,6 +76,10 @@ def layout(data, rows, group, page, enc, codec, v2=False):
                         or (codec == "none" and p.is_compressed)
                         or (not p.is_compressed and h.compressed_page_size != h.uncompressed_page_size)):
                     raise ValueError("unexpected V2 LIST counts or compression")
+                if enc == "delta" and codec == "none" and present:
+                    start_values = pos + n + p.repetition_levels_byte_length + p.definition_levels_byte_length
+                    if data[start_values:start_values+3] != b"\x80\x02\x04":
+                        raise ValueError("expected 256 deltas per block in four miniblocks")
             elif (p.definition_level_encoding, p.repetition_level_encoding) != (3, 3):
                 raise ValueError("unexpected LIST level encoding")
             pos += n + h.compressed_page_size
@@ -461,12 +465,12 @@ class Lists(unittest.TestCase):
                 layout(self.dst.read_bytes(), rows, 4, 4, "plain", "none", v2=True)
 
     def test_list_delta_widths(self):
-        # One page per width. The first 128 differences span [0, 2**bits-1]
+        # One page per width. The first 256 differences span [0, 2**bits-1]
         # after subtracting the minimum, then end with a partial miniblock.
         rows = []
         for bits in range(65):
             row = [0]
-            for i in range(145):
+            for i in range(273):
                 step = (1 << bits)-1 if i % 32 else 0
                 if bits == 64:
                     step -= 1 << 63

@@ -829,7 +829,7 @@ fn delta_append_pages_and_widths() {
             let max = if bits == 64 { u64::MAX } else { (1u64 << bits) - 1 };
             let mut input = vec![0i64];
             let mut v = 0i64;
-            for i in 0..141 {
+            for i in 0..277 {
                 // The first two differences span exactly the requested width.
                 let d = if i % 32 == 0 { 0 } else { max };
                 v = v.wrapping_add(if bits == width*8 { i64::MIN >> (64-bits) } else { 0 }).wrapping_add(d as i64);
@@ -865,4 +865,23 @@ fn split_i64_tiles_and_truncation() {
         bytes.push(0);
         assert!(encoding::decode(9, &bytes, n, 8).is_err());
     }
+}
+
+#[test]
+fn delta_padding_and_unused_widths() {
+    // Four values give three deltas in one 64-value miniblock.
+    let mut page = Vec::new();
+    pack::delta(&[0, 1, 17, 22], 8, &mut page);
+    assert_eq!(&page[..10], &[128, 2, 4, 4, 0, 2, 4, 0, 0, 0]);
+    assert_eq!(page.len(), 42);
+    assert_eq!(&page[10..12], &[0xf0, 4]);
+    assert!(page[12..].iter().all(|&b| b == 0));
+    // Readers ignore unused widths and padding but still consume every
+    // byte of the last used miniblock.
+    page[7..10].fill(255);
+    page[11] |= 0xf0;
+    page[12..].fill(255);
+    assert_eq!(encoding::decode(5, &page, 4, 8).unwrap(), [0, 1, 17, 22]);
+    page.pop();
+    assert!(encoding::decode(5, &page, 4, 8).is_err());
 }

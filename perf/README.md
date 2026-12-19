@@ -242,6 +242,7 @@ Both writers emit one uncompressed V2 data page per group, without page
 checksums, statistics or indexes. The arrow-rs driver uses PARQUET_2_0 with
 explicit encodings. The Rattle driver selects `write_v2_without_crc`.
 The Apache IDL checks page types, encodings, row and null counts, level
-lengths, dictionary pages, offsets and byte counts before timing. Both
+lengths, dictionary pages, offsets and byte counts before timing. It also
+requires four 64-value miniblocks per INT64 delta block. Both
 readers consume the same arrow-rs file. The usual `write_v2` method keeps
 its page checksums. V2 Snappy interoperability is tested separately.

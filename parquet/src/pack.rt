@@ -45,14 +45,17 @@ pub fn pack(out: &mut Vec<u8>, values: &[u64], bits: usize) {
 }
 
 pub(crate) fn delta(values: &[i64], width: usize, out: &mut Vec<u8>) {
-    varint(out, 128);
+    // Four miniblocks of 64 INT64 deltas or 32 INT32 deltas, including
+    // byte-array lengths and prefixes. Both block sizes are multiples of 128.
+    let per = if width == 8 { 64 } else { 32 };
+    varint(out, per * 4);
     varint(out, 4);
     varint(out, values.len());
     let mut prev = values.first().copied().unwrap_or(0);
     signed(out, prev);
     if values.is_empty() { return; }
-    for block in values[1..].chunks(128) {
-        let mut diffs = [0i64; 128];
+    for block in values[1..].chunks(per*4) {
+        let mut diffs = [0i64; 256];
         let mut min = i64::MAX;
         for (i, &v) in block.iter().enumerate() {
             let d = narrow(v.wrapping_sub(prev), width);
@@ -63,18 +66,18 @@ pub(crate) fn delta(values: &[i64], width: usize, out: &mut Vec<u8>) {
         signed(out, min);
         let base = out.len();
         out.extend_from_slice(&[0; 4]);
-        let mut adjusted = [0u64; 128];
+        let mut adjusted = [0u64; 256];
         for i in 0..block.len() {
             adjusted[i] = diffs[i].wrapping_sub(min) as u64;
         }
-        for (i, mini) in adjusted.chunks(32).enumerate() {
+        for (i, mini) in adjusted[..per*4].chunks(per).enumerate() {
             let mut union = 0u64;
             for &v in mini { union |= v; }
             let bits = 64 - union.leading_zeros() as usize;
             out[base + i] = bits as u8;
-            // All 32 values, including zero padding, occupy 4 * bits bytes.
+            // Unused miniblocks retain a zero width and have no payload.
             if bits == 64 {
-                let mut tile = [0u8; 256];
+                let mut tile = [0u8; 512];
                 for (dst, &value) in tile.as_chunks_mut::<8>().0.iter_mut().zip(mini) {
                     *dst = value.to_le_bytes();
                 }
