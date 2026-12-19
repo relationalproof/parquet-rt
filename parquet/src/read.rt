@@ -39,10 +39,9 @@ fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Fiel
     if n > remaining {
         return Err("inconsistent page size");
     }
+    let encoding;
     if kind == 0 {
-        if r.integer(1, 2, 5)? != 0 {
-            return Err("expected PLAIN encoding");
-        }
+        encoding = r.integer(1, 2, 5)?;
         if r.integer(2, 3, 5)? != 3 && desc.optional {
             return Err("expected hybrid definition levels");
         }
@@ -53,9 +52,9 @@ fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Fiel
         if nulls > n || r.integer(2, 3, 5)? != n {
             return Err("invalid V2 row or null count");
         }
-        let encoding = r.integer(3, 4, 5)?;
+        encoding = r.integer(3, 4, 5)?;
         levels = r.integer(4, 5, 5)?;
-        if encoding != 0 || r.integer(5, 6, 5)? != 0 {
+        if r.integer(5, 6, 5)? != 0 {
             return Err("unsupported V2 encoding or levels");
         }
         let (id, ty) = r.field(6)?;
@@ -71,7 +70,7 @@ fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Fiel
     }
     r.end(field, 0)?;
     let page_size = r.pos - begin + size;
-    if page_size > *budget || size > n * (width + 6) + 16 {
+    if page_size > *budget || (encoding == 0 && size > n * (width + 6) + 16) || size > 536870912 {
         return Err("invalid uncompressed size");
     }
     *budget -= page_size;
@@ -94,6 +93,8 @@ fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Fiel
         }
         Reader::new(&body[levels..])
     };
+    let start = desc.valid.len();
+    let mut present = n;
     if desc.optional {
         let stream = if kind == 0 && (n > 0 || size > 0) {
             let nbytes = u32::from_le_bytes(payload.take(4)?.try_into().unwrap()) as usize;
@@ -101,11 +102,28 @@ fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Fiel
         } else {
             &body[..levels]
         };
-        let start = desc.valid.len();
-        let present = crate::levels::append(stream, n, &mut desc.valid)?;
-        if (kind == 3 && n - present != nulls) || payload.data.len() - payload.pos != present * width {
+        present = crate::levels::append(stream, n, &mut desc.valid)?;
+        if kind == 3 && n - present != nulls {
             return Err("definition levels disagree with page");
         }
+    } else if levels != 0 || nulls != 0 {
+        return Err("inconsistent required levels");
+    }
+    let bytes = &payload.data[payload.pos..];
+    if encoding != 0 {
+        let decoded = crate::encoding::decode(encoding, bytes, present, width)?;
+        if desc.optional {
+            let mut i = 0;
+            for &valid in &desc.valid[start..] {
+                values.push(if valid { decoded[i] } else { 0 });
+                i += valid as usize;
+            }
+        } else {
+            values.extend_from_slice(&decoded);
+        }
+    } else if bytes.len() != present * width {
+        return Err("inconsistent PLAIN page size");
+    } else if desc.optional {
         for &valid in &desc.valid[start..] {
             let value = if !valid {
                 0
@@ -116,8 +134,6 @@ fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Fiel
             };
             values.push(value);
         }
-    } else if levels != 0 || nulls != 0 || size != n * width {
-        return Err("inconsistent required page size");
     } else if width == 8 {
         let (words, _) = payload.data.as_chunks::<8>();
         crate::plain::append_values(values, words);

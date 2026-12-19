@@ -6,6 +6,7 @@ mod bounds;
 mod codec;
 mod compact;
 mod crc;
+mod encoding;
 mod levels;
 mod plain;
 mod read;

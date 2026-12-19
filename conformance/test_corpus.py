@@ -12,6 +12,7 @@ from pathlib import Path
 from conformance.test_pages import PQR, CORPUS
 
 GOLDEN = {
+    "data/delta_binary_packed.parquet",
     "data/empty_data_pages_v1.parquet",
     "data/empty_data_pages_v2.parquet",
     "data/datapage_v1-uncompressed-checksum.parquet",

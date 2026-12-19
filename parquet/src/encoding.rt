@@ -1,0 +1,86 @@
+//! Integer value streams, excluding definition levels and null slots.
+use crate::{Outcome, compact::Reader};
+
+// The caller checked the byte length of the entire run, including padding.
+fn unpack(bytes: &[u8], index: usize, bits: usize) -> u64 {
+    let mut pos = index * bits;
+    let mut value = 0u64;
+    let mut shift = 0;
+    while shift < bits {
+        let n = (8 - pos % 8).min(bits - shift);
+        value |= (((bytes[pos / 8] >> (pos % 8)) as u64) & ((1u64 << n) - 1)) << shift;
+        shift += n;
+        pos += n;
+    }
+    value
+}
+
+fn signed(r: &mut Reader, width: usize) -> Outcome<i64> {
+    let z = r.varint()?;
+    if width == 4 && z > 0xffffffff {
+        return Err("delta integer overflow");
+    }
+    let v = (z >> 1) as i64;
+    Ok(if z & 1 == 0 { v } else { !v })
+}
+
+fn narrow(value: i64, width: usize) -> i64 {
+    if width == 4 { value as i32 as i64 } else { value }
+}
+
+fn delta(r: &mut Reader, n: usize, width: usize, out: &mut Vec<i64>) -> Outcome<()> {
+    let block = r.varint()?;
+    let minis = r.varint()?;
+    if block == 0 || block > 0x7fffffff || block % 128 != 0 || minis == 0
+        || block % minis != 0 || (block / minis) % 32 != 0 || r.varint()? != n {
+        return Err("invalid delta header");
+    }
+    let per = block / minis;
+    let mut prev = signed(r, width)?;
+    if n > 0 { out.push(prev); }
+    while out.len() < n {
+        let min = signed(r, width)?;
+        for &w in r.take(minis)? {
+            // Unused widths have no payload and may have arbitrary values.
+            if out.len() == n { break; }
+            let bits = w as usize;
+            if bits > width * 8 {
+                return Err("delta bit width exceeds physical type");
+            }
+            let bytes = r.take(per / 8 * bits)?;
+            for i in 0..per.min(n - out.len()) {
+                let d = min.wrapping_add(unpack(bytes, i, bits) as i64);
+                prev = narrow(prev.wrapping_add(d), width);
+                out.push(prev);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn decode(encoding: usize, bytes: &[u8], n: usize, width: usize) -> Outcome<Vec<i64>> {
+    let mut r = Reader::new(bytes);
+    let mut out = Vec::with_capacity(n.min(16384));
+    match encoding {
+        5 => {
+            if n != 0 || !bytes.is_empty() {
+                delta(&mut r, n, width, &mut out)?;
+            }
+        }
+        9 => {
+            let streams = r.take(width * n)?;
+            for i in 0..n {
+                let mut v = 0i64;
+                for j in 0..width {
+                    v |= (streams[j * n + i] as i64) << (8 * j);
+                }
+                out.push(narrow(v, width));
+            }
+        }
+        _ => return Err("unsupported integer encoding"),
+    }
+    if r.pos != bytes.len() {
+        return Err("trailing encoded values");
+    }
+    Ok(out)
+}

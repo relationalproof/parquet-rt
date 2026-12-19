@@ -16,7 +16,7 @@ These cells reflect this fixture only.
 ## Apache corpus
 
 [Pinned corpus](https://github.com/apache/parquet-testing/tree/dd09f3582a7aa86ad6cc6d8445972c845b7b9698). Scanned 261 .parquet and .parquet.encrypted files.
-6 positive files have value checks. One corrupt page has an explicit CRC rejection check.
+7 positive files have value checks. One corrupt page has an explicit CRC rejection check.
 All other rejections are observations, including unsupported features and malformed fixtures.
 Rejection alone does not establish correct error handling for a format feature.
 
@@ -71,7 +71,7 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/datapage_v1-uncompressed-checksum.parquet` | values checked |
 | `data/datapage_v2.snappy.parquet` | rejected — nested schema |
 | `data/datapage_v2_empty_datapage.snappy.parquet` | rejected — expected flat INT32 or INT64 |
-| `data/delta_binary_packed.parquet` | rejected — unsupported V2 encoding or levels |
+| `data/delta_binary_packed.parquet` | values checked |
 | `data/delta_byte_array.parquet` | rejected — expected flat INT32 or INT64 |
 | `data/delta_encoding_optional_column.parquet` | rejected — expected flat INT32 or INT64 |
 | `data/delta_encoding_required_column.parquet` | rejected — expected flat INT32 or INT64 |

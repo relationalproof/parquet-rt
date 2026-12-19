@@ -47,3 +47,13 @@ class Encodings(unittest.TestCase):
     def test_block_codecs(self):
         for codec in ("snappy", "lz4"):
             self.check_stream(codec, "PLAIN")
+
+    def test_delta_binary_packed(self):
+        path = CORPUS / "data/delta_binary_packed.parquet"
+        table = pq.read_table(path)
+        self.assertEqual(table.shape, (200, 66))
+        self.assertEqual(inspect(path), expected(table))
+        self.check_stream("snappy", "DELTA_BINARY_PACKED")
+
+    def test_byte_stream_split(self):
+        self.check_stream("lz4", "BYTE_STREAM_SPLIT")
