@@ -336,9 +336,16 @@ pub fn byte_arrays(bytes: &[u8], n: usize, prefix: bool, width: usize, out: &mut
         out.reserve(size);
         for &len in &lengths {
             if len < 0 { return Err("invalid delta byte array length"); }
-            let value = r.take(len as usize)?;
-            out.extend_from_slice(&(len as u32).to_le_bytes());
-            out.extend_from_slice(value);
+            let n = len as usize;
+            out.extend_from_slice(&(n as u32).to_le_bytes());
+            if n <= 32 && bytes.len() - r.pos >= 32 {
+                let end = out.len() + n;
+                out.extend_from_slice(&bytes[r.pos..r.pos+32]);
+                out.truncate(end);
+                r.pos += n;
+            } else {
+                out.extend_from_slice(r.take(n)?);
+            }
         }
         if r.pos != bytes.len() { return Err("trailing delta suffix bytes"); }
         return Ok(());
