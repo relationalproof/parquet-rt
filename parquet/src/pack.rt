@@ -118,6 +118,18 @@ fn byte_arrays(leaf: &Leaf, prefix: bool, out: &mut Vec<u8>) -> Outcome<()> {
     Ok(())
 }
 
+pub(crate) fn split_i64(values: &[i64], body: &mut Vec<u8>) {
+    let (blocks, tail) = values.as_chunks::<128>();
+    let mut tile = [0u8; 128];
+    for j in 0..8 {
+        for block in blocks {
+            for i in 0..128 { tile[i] = (block[i] >> (8*j)) as u8; }
+            body.extend_from_slice(&tile);
+        }
+        for &v in tail { body.push(v.to_le_bytes()[j]); }
+    }
+}
+
 pub fn values(leaf: &Leaf, encoding: Encoding, body: &mut Vec<u8>) -> Outcome<usize> {
     let typ = leaf.typ;
     let width = leaf.width;

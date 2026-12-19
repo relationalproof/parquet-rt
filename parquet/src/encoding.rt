@@ -105,6 +105,38 @@ pub(crate) fn decode_into(encoding: usize, bytes: &[u8], n: usize, width: usize,
                 delta(&mut r, n, width, out)?;
             }
         }
+        9 if width == 8 => {
+            // Transpose fixed-size tiles so that the inner loop reads
+            // contiguous byte streams and has constant bounds.
+            let a = r.take(n)?;
+            let b = r.take(n)?;
+            let c = r.take(n)?;
+            let d = r.take(n)?;
+            let e = r.take(n)?;
+            let f = r.take(n)?;
+            let g = r.take(n)?;
+            let h = r.take(n)?;
+            let mut tile = [0i64; 128];
+            let mut pos = 0;
+            while pos+128 <= n {
+                let a = &a[pos..pos+128];
+                let b = &b[pos..pos+128];
+                let c = &c[pos..pos+128];
+                let d = &d[pos..pos+128];
+                let e = &e[pos..pos+128];
+                let f = &f[pos..pos+128];
+                let g = &g[pos..pos+128];
+                let h = &h[pos..pos+128];
+                for i in 0..128 {
+                    tile[i] = i64::from_le_bytes([a[i], b[i], c[i], d[i], e[i], f[i], g[i], h[i]]);
+                }
+                out.extend_from_slice(&tile);
+                pos += 128;
+            }
+            for i in pos..n {
+                out.push(i64::from_le_bytes([a[i], b[i], c[i], d[i], e[i], f[i], g[i], h[i]]));
+            }
+        }
         9 => {
             let streams = r.take(width * n)?;
             for i in 0..n {

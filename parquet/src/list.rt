@@ -362,7 +362,7 @@ impl ListI64 {
                 } else if encoding == Encoding::Delta {
                     crate::pack::delta(values, 8, &mut body);
                 } else if encoding == Encoding::ByteStreamSplit {
-                    for j in 0..8 { for &v in values { body.push(v.to_le_bytes()[j]); } }
+                    crate::pack::split_i64(values, &mut body);
                 } else if !literal {
                     crate::plain::put_values(&mut body, values);
                 }

@@ -846,3 +846,23 @@ fn delta_append_pages_and_widths() {
         }
     }
 }
+
+#[test]
+fn split_i64_tiles_and_truncation() {
+    for n in [0, 1, 127, 128, 129, 255, 256, 257] {
+        let input: Vec<i64> = (0..n).map(|i| (i as i64).wrapping_mul(-7046029254386353131)).collect();
+        let mut bytes = Vec::new();
+        pack::split_i64(&input, &mut bytes);
+        assert_eq!(bytes.len(), 8*n);
+        for i in 0..n {
+            for j in 0..8 { assert_eq!(bytes[j*n+i], input[i].to_le_bytes()[j]); }
+        }
+        let mut out = vec![-1];
+        encoding::decode_into(9, &bytes, n, 8, &mut out).unwrap();
+        assert_eq!(&out[1..], input.as_slice());
+        assert_eq!(out[0], -1);
+        if n != 0 { assert!(encoding::decode(9, &bytes[1..], n, 8).is_err()); }
+        bytes.push(0);
+        assert!(encoding::decode(9, &bytes, n, 8).is_err());
+    }
+}
