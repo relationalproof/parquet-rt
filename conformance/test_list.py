@@ -93,6 +93,17 @@ class Lists(unittest.TestCase):
                 run(PQR, "list-read", self.dst, self.out, "1")
                 self.assertEqual(self.out.read_bytes(), transport(rows))
 
+    def test_list_bit_packed_levels(self):
+        rows = [None, [], [None, 4], [1, 2, 3], [0, None, -7]]
+        table = pa.table({"c": pa.array(rows, pa.list_(pa.int64()))})
+        pq.write_table(table, self.src, store_schema=False)
+        run(PQR, "physical-legacy-levels", self.src, self.dst)
+        h, _ = parse(spec.PageHeader, self.dst.read_bytes()[4:])
+        page = h.data_page_header
+        self.assertEqual((page.definition_level_encoding, page.repetition_level_encoding), (4, 4))
+        run(PQR, "list-read", self.dst, self.out, "1")
+        self.assertEqual(self.out.read_bytes(), transport(rows))
+
     def test_list_invalid_levels(self):
         def reject():
             p = subprocess.run([PQR, "list-read", self.dst, self.out, "1"], capture_output=True, timeout=5)
