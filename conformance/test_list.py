@@ -479,7 +479,20 @@ class Lists(unittest.TestCase):
         self.src.write_bytes(transport(rows))
         for writer in (PQR, RS):
             run(writer, "list-v2-nocrc-write", self.src, self.dst, "1", "1", "1", "delta", "none")
-            layout(self.dst.read_bytes(), rows, 1, 1, "delta", "none", v2=True)
+            data = self.dst.read_bytes()
+            layout(data, rows, 1, 1, "delta", "none", v2=True)
+            for bits, rg in enumerate(footer(data).row_groups):
+                pos = rg.columns[0].meta_data.data_page_offset
+                h, n = parse(spec.PageHeader, data[pos:pos+256])
+                p = h.data_page_header_v2
+                start = pos + n + p.repetition_levels_byte_length + p.definition_levels_byte_length
+                # Skip block size, miniblock count, value count, first value
+                # and minimum delta. Inspect the actual four width bytes.
+                for _ in range(5):
+                    while data[start] & 128:
+                        start += 1
+                    start += 1
+                self.assertEqual(data[start:start+4], bytes([bits])*4)
             self.assertEqual(pq.read_table(self.dst).column(0).to_pylist(), rows)
             for reader in (PQR, RS):
                 run(reader, "list-read", self.dst, self.out, "1")

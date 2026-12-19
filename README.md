@@ -37,8 +37,9 @@ For a `ListI64`, `batch.read(file)` reuses three vectors. It normalizes required
 | `write(&mut out, group_rows, page_rows, codec)` | V1 PLAIN |
 | `write_encoded(&mut out, group_rows, page_rows, encoding, codec)` | V1 with the column codec applied to the entire page body |
 | `write_v2(&mut out, group_rows, page_rows, encoding, codec)` | V2 with uncompressed levels, compression only when values shrink, CRC32 on data and dictionary pages |
+| `write_v2_without_crc(&mut out, group_rows, page_rows, encoding, codec)` | V2 with both page checksums omitted |
 
-Use `Encoding::Plain`, `Dictionary`, `Delta` or `ByteStreamSplit`. Each dictionary covers one row group with the same fallback limits as `FlatI64`. Snappy may emit one literal for diverse PLAIN values while compressing the levels on V1. This can miss matches. The [LIST tests](conformance/test_list.py) check both page versions with PyArrow and typed arrow-rs. LZO and legacy LZ4 LIST tests cover same-library round trips only.
+Use `Encoding::Plain`, `Dictionary`, `Delta` or `ByteStreamSplit`. INT64 Delta uses four 64-value miniblocks per block. The decoder also accepts other legal block sizes. Each dictionary covers one row group with the same fallback limits as `FlatI64`. Snappy may emit one literal for diverse PLAIN values while compressing the levels on V1. This can miss matches. The [LIST tests](conformance/test_list.py) check both page versions with PyArrow and typed arrow-rs. LZO and legacy LZ4 LIST tests cover same-library round trips only.
 
 For multiple columns, use `read_flat_i64(file, &mut columns)` and `write_flat_i64(&columns, &mut out, group_rows, page_rows, encoding, codec)`. Each `FlatI64` can be required or optional. Column names must be distinct and row counts must agree. Reads reuse the buffers by position. Each dictionary is local to one column chunk.
 
