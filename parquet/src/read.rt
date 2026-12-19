@@ -1,26 +1,38 @@
 use crate::{Column, Outcome, compact::Reader};
 
-// In a V1 page of flat required values the entire body is PLAIN data.
+// Flat required values have no level streams. V2 also records their lengths.
 fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize) -> Outcome<usize> {
-    if r.integer(0, 1, 5)? != 0 {
-        return Err("expected DATA_PAGE v1");
+    let kind = r.integer(0, 1, 5)?;
+    if kind != 0 && kind != 3 {
+        return Err("expected DATA_PAGE v1 or v2");
     }
     let size = r.integer(1, 2, 5)?;
     if r.integer(2, 3, 5)? != size {
         return Err("compressed page");
     }
-    r.required(3, 5, 12)?;
+    let field = if kind == 0 { 5 } else { 8 };
+    r.required(3, field, 12)?;
     let n = r.integer(0, 1, 5)?;
-    if n > remaining || crate::plain::page_size(n) != Some(size) {
+    if n > remaining || size != n * 8 {
         return Err("inconsistent page size");
     }
-    if r.integer(1, 2, 5)? != 0 {
-        return Err("expected PLAIN encoding");
+    if kind == 0 {
+        if r.integer(1, 2, 5)? != 0 {
+            return Err("expected PLAIN encoding");
+        }
+        r.integer(2, 3, 5)?;
+        r.integer(3, 4, 5)?;
+        r.end(4, 0)?;
+    } else {
+        if r.integer(1, 2, 5)? != 0 || r.integer(2, 3, 5)? != n {
+            return Err("invalid V2 row or null count");
+        }
+        if r.integer(3, 4, 5)? != 0 || r.integer(4, 5, 5)? != 0 || r.integer(5, 6, 5)? != 0 {
+            return Err("unsupported V2 encoding or levels");
+        }
+        r.end(6, 0)?;
     }
-    r.integer(2, 3, 5)?;
-    r.integer(3, 4, 5)?;
-    r.end(4, 0)?;
-    r.end(5, 0)?;
+    r.end(field, 0)?;
     let (words, _) = r.take(size)?.as_chunks::<8>();
     crate::plain::append_values(values, words);
     Ok(n)
@@ -61,11 +73,12 @@ fn chunk(meta: &mut Reader, data: &[u8], col: &mut Column, next: &mut usize, lef
     *next = offset + size;
     let mut pages = Reader::new(&data[offset..*next]);
     let mut count = 0;
-    while count < n {
+    // Empty pages can occur anywhere. The header still consumes bytes.
+    while pages.pos < size {
         count += page(&mut pages, &mut col.values, n - count)?;
     }
-    if pages.pos != size {
-        return Err("unconsumed chunk data");
+    if count != n {
+        return Err("incomplete column chunk");
     }
     Ok(n)
 }
