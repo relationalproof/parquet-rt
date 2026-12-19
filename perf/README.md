@@ -118,6 +118,35 @@ output of each timed process must equal the reference bytes for that engine.
 All readers time the same arrow-rs file. Compression ratios can differ across
 writers, so the [report](../reports/flat.md) includes output sizes.
 
+## Dictionary fallback on compact INT64
+
+```sh
+python3 -m perf.flat --flat-fallback --cpu 6 --strict --measure .cache/flat-fallback.csv "$(git rev-parse HEAD)"
+```
+
+The [mixed-page run](../reports/flat-fallback.md) pairs required and optional
+columns with ordered or seeded random keys, uncompressed or Snappy. The two
+row groups have 131,072 rows each. Both writers limit a dictionary to 65,536
+INT64 keys (512 KiB). Each row group has 16 V1 data pages of 8,192 rows.
+
+* Four pages repeat 64 keys. The next eight cover exactly 65,536 keys.
+* Three pages introduce additional keys. The final page reuses the first
+  64 keys and must stay PLAIN.
+* Nullable inputs replace every fifth value in the first four and first
+  three PLAIN pages with nulls, leaving the first overflowing value present.
+
+The Apache IDL check rejects a different dictionary length, page size or
+switch point. Both readers consume the same arrow-rs file. Writers may
+choose different index widths and level encodings. Both omit statistics,
+indexes and CRCs. The four allocation policies and strict rule are unchanged.
+LIST fallback on V1 and V2 is tested separately for interoperability.
+
+The [first run](https://github.com/relationalproof/parquet-rt/blob/e78f7b810b4f6447a05ad5a266f010273c96faa8/reports/flat-fallback.md)
+won all 32 pooled writes and lost all 32 reads. Subsequent changes include
+decoding wide dictionary IDs in groups, borrowing dictionary payloads and
+combining consecutive Snappy literal and copy commands. Writers select
+index widths from the IDs used on each page.
+
 ## Varying the number of columns
 
 The [width comparison](../reports/widths.md) uses the same required INT64
