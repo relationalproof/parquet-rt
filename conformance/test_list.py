@@ -1,6 +1,7 @@
 """Compact LIST<INT64> levels, typed arrow-rs and PyArrow interoperability."""
 from array import array
 from pathlib import Path
+import random
 import struct
 import subprocess
 import tempfile
@@ -368,7 +369,6 @@ class Lists(unittest.TestCase):
                         self.assertEqual(pq.read_table(self.dst, page_checksum_verification=True).column(0).to_pylist(), rows)
 
     def test_list_snappy_literal_tail(self):
-        import random
         rng = random.Random(92)
         rows = [[None if j % 4 == 0 else rng.randrange(-2**63, 2**63) for j in range(256)] for _ in range(70)]
         self.src.write_bytes(transport(rows))
@@ -536,3 +536,26 @@ class Lists(unittest.TestCase):
         self.assertEqual(h.data_page_header_v2.repetition_levels_byte_length, 138)
         self.assertEqual(data[4+n:6+n], bytes([145, 2]))  # 136 packed groups
         self.assertEqual(pq.read_table(self.dst).column(0).to_pylist(), rows)
+
+    def test_list_hybrid_multi_page(self):
+        # Vary packed alignment, RLE header width and the last partial page.
+        rng = random.Random(104)
+        lengths = (22, 23, 24, 25, 31, 32, 33, 36, 44, 63, 64, 65, 128, 129, 257, 1024)
+        rows = [None, [], [None]]
+        for _ in range(194):
+            rows.append([None if rng.randrange(7) == 0 else rng.randrange(-2**63, 2**63)
+                         for _ in range(rng.choice(lengths))])
+        expected = transport(rows)
+        self.src.write_bytes(expected)
+        for v2 in (False, True):
+            for enc in ("plain", "split", "delta", "dict"):
+                for codec in ("none", "snappy"):
+                    with self.subTest(v2=v2, enc=enc, codec=codec):
+                        args = 41, 9, enc, codec
+                        cmd = "list-v2-nocrc-write" if v2 else "list-write"
+                        run(PQR, cmd, self.src, self.dst, "1", *map(str, args))
+                        layout(self.dst.read_bytes(), rows, *args, v2=v2)
+                        self.assertEqual(pq.read_table(self.dst).column(0).to_pylist(), rows)
+                        for engine in (PQR, RS):
+                            run(engine, "list-read", self.dst, self.out, "1")
+                            self.assertEqual(self.out.read_bytes(), expected)
