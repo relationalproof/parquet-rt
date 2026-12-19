@@ -123,6 +123,41 @@ All 16 parquet-rt files were smaller than the arrow-rs files. Twelve had
 only a 33-byte difference. Both writers compressed the four periodic Snappy
 pages and stored the four random Snappy pages raw.
 
+## Nullable FLOAT and DOUBLE
+
+```sh
+python3 -m perf.floats --nullable --measure --strict --cpu 6 .cache/nullable-floats.csv "$(git rev-parse HEAD)"
+```
+
+The [nullable matrix](../reports/nullable-floats.md) keeps the 16 type, input,
+encoding and codec combinations above. Each file has one row group of
+262,144 rows and 32 V2 pages of 8,192 rows. Seed 958 selects a null when
+`randrange(5)` returns zero. The random and periodic value generators advance
+only on present rows. The harness checks every decoded definition level,
+dense value bit pattern, page boundary, encoding and size before timing.
+
+Both APIs receive compact values and definition levels. The physical API uses
+one u8 per level and stores dense floats as little-endian bytes. The typed
+arrow-rs API uses i16 levels and native float vectors. Each engine decodes
+the same seed before timing writes. The harness compares read results in
+a common byte format after timing. Both readers use the same arrow-rs file.
+The four allocation policies, initial file reservations and checksum settings
+match the required-column comparison. These results include the work each
+API does with its own in-memory representation.
+
+On this shared machine both writers compressed all 128 periodic Snappy pages.
+On the 128 random Snappy pages, parquet-rt stored raw values and arrow-rs
+compressed them. The file sizes include the raw level streams. The 16 files
+were 0.38–7.16% smaller with parquet-rt. The table reports the median of the
+16 pooled ratios for each operation and profile.
+
+| Profile | Read | Write |
+|---|---:|---:|
+| Default | 1.775× | 11.412× |
+| Reuse | 1.934× | 13.029× |
+| Both tuned | 1.827× | 11.833× |
+| glibc only | 1.813× | 11.528× |
+
 ## Compact INT64
 
 Build the same two binaries as for the dense matrix. From the repository root

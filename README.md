@@ -110,7 +110,7 @@ Use this API with trusted metadata. Wrong bounds or Bloom bits can hide matches.
 
 ### Physical rewrites
 
-The file-to-file APIs below take trusted, unencrypted input. They preserve group boundaries, keys, sorting hints and supported chunk statistics. They rebuild physical offsets, emit one data page per leaf per group and omit Bloom filters and unknown footer fields. Statistics are trusted and may be absent.
+The file-to-file APIs below take trusted, unencrypted input. They preserve group boundaries, keys, sorting hints and supported chunk statistics. They rebuild physical offsets and omit Bloom filters and unknown footer fields. Each leaf gets one data page per group unless you specify a row limit. Statistics are trusted and may be absent.
 
 | API | Data pages | Page statistics and indexes |
 |---|---|---|
@@ -118,6 +118,9 @@ The file-to-file APIs below take trusted, unencrypted input. They preserve group
 | `rewrite_v2(file)` | Uncompressed PLAIN V2 | Inline statistics, recomputed floating-point NaN counts |
 | `rewrite_v2_indexed(file)` | Uncompressed PLAIN V2 | Fresh offset indexes for nonempty groups, including BYTE_ARRAY lengths. Column indexes use eligible TYPE_ORDER bounds and omit all-NaN pages. |
 | `rewrite_v2_as(file, options, indexed)` | Configurable V2 with optional page CRCs | Rebuild indexes when `indexed` is true, otherwise use inline page statistics. |
+| `rewrite_v2_pages(file, options, page_rows, indexed)` | Configurable V2 with at most `page_rows` top-level rows per page | Indexed multi-page chunks get page offsets and eligible signed integer bounds. |
+
+The positive row limit keeps every nested record together, including long lists. Each chunk has at most one dictionary. Delta prefixes, packed dictionary indices and byte streams restart on each page. Multi-page chunks retain chunk statistics and omit inline page statistics. With indexing enabled, the writer records each data page's starting row, offset and stored length including its header. BYTE_ARRAY lengths exclude length prefixes. For flat signed INT32 and INT64 with TYPE_ORDER, the writer recomputes a ColumnIndex from each page's dense values and null levels. Other multi-page chunks receive an OffsetIndex only. Single-page chunks follow the existing index policy above.
 
 `PhysicalV2::default()` selects uncompressed PLAIN with CRC32 on dictionary and data pages. The original `rewrite_v2` and `rewrite_v2_indexed` omit CRCs. Select `Plain`, `Dictionary`, `Delta`, `DeltaLength`, `ByteStreamSplit` or `Alp`. Incompatible types fall back to PLAIN. Legacy encodings require V1. A dictionary page always uses the chunk codec. V2 levels stay raw and the data page only uses compression when values shrink. Snappy can skip a match search after sampling fixed-width PLAIN or split bytes, which can miss compression opportunities.
 
@@ -130,9 +133,10 @@ let options = PhysicalV2 {
     crc: true,
 };
 let indexed = rewrite_v2_as(&file, options, true)?;
+let paged = parquet::rewrite_v2_pages(&file, options, 8192, true)?;
 ```
 
-For CLI use, run `bazel-bin/cli/pqrt physical-indexed input.parquet output.parquet dict snappy`. Replace `physical-indexed` with `physical-v2` for inline statistics. Both commands with encoding and codec arguments enable CRCs. [Wire tests](conformance/test_physical_v2.py) span all eight physical types. The tests check ALP with an independent decoder. LZO and legacy LZ4 value round trips use parquet-rt only.
+For CLI use, run `bazel-bin/cli/pqrt physical-indexed input.parquet output.parquet dict snappy`. Replace `physical-indexed` with `physical-v2` for inline statistics. Both commands with encoding and codec arguments enable CRCs. Append a positive row limit, for example `dict snappy 8192`, to split pages. [Wire tests](conformance/test_physical_v2.py) span all eight physical types. The tests check ALP with an independent decoder. LZO and legacy LZ4 value round trips use parquet-rt only.
 
 ### Other APIs
 
@@ -146,7 +150,7 @@ For CLI use, run `bazel-bin/cli/pqrt physical-indexed input.parquet output.parqu
 - `encode_table_with_bloom` accepts an additional bitset size in bytes per column chunk. Zero disables filters. Use a multiple of 32, up to 128 MiB. Read filters with `ColumnInfo::bloom_filter` and query physical bytes without a length prefix using `might_contain`.
 - `decode_physical_compatible(&bytes)` opts into physical recovery and returns a table plus a `Repairs` record. It can discard a terminal incompatible logical annotation on a primitive leaf without a legacy label or decimal metadata, and recover a zero file row count by summing row groups. It validates page counts and values against the resulting counts. Dropped labels also discard order hints. The FLBA12 timestamp fixture is checked as 12 raw bytes per value. No date conversion is implied.
 - `decode_physical(&bytes)` returns a table with `rows()` and `columns()`. Each leaf records its path, physical type number, width, level maxima, definition and repetition levels, and dense non-null values. A zero maximum has an empty level vector. BOOLEAN uses one byte per value in memory. Other values use PLAIN bytes, including BYTE_ARRAY length prefixes.
-- `read_physical_into(&file, &mut slot)` takes an `Option<PhysicalTable>` initialized to `None`. It reparses the schema, reuses value and level buffers by position, and clears the slot on failure. `table.write_v2(&mut out, options)` reuses the output buffer and writes one group for a nonempty table without statistics, indexes or custom key-value metadata.
+- `read_physical_into(&file, &mut slot)` takes an `Option<PhysicalTable>` initialized to `None`. It reparses the schema, reuses value and level buffers by position, and clears the slot on failure. `table.write_v2(&mut out, options)` reuses the output buffer and writes one group for a nonempty table without statistics, indexes or custom key-value metadata. Call `table.write_v2_pages(&mut out, options, page_rows)` to set a row limit within that group.
 - `encode_physical(&table)` rewrites an existing table with its original schema, one row group and one page per column for nonempty tables. It drops file metadata such as key-value pairs, statistics and indexes. It is intended for small test files. `encode_physical_as(&table, encoding)` selects `Encoding::Plain`, `Dictionary`, `Delta`, `DeltaLength`, `ByteStreamSplit` or `Alp` with PLAIN fallback for incompatible types.
 - `encode_table(&columns, &fields, group_rows, page_rows)` writes nullable integer tables with checksums. Out-of-range INT32 values are rejected. `encode_table_compressed` takes a final `Compression::Snappy`, `Compression::Gzip`, `Compression::Lzo`, `Compression::Brotli`, `Compression::Zstd` or `Compression::Lz4Raw` argument and keeps individual pages uncompressed when that is smaller.
 - `DenseMatrix::read(file)` appends required INT32 and INT64 values to a single column-major `Vec<i64>`. It validates chunk ranges in file order, then decodes each column across all row groups. Use `matrix.column(i)` to borrow a slice. Reading again reuses the values buffer. Discard partial output on error. Use `decode_table` for nullable fields.
@@ -206,6 +210,8 @@ The [hosted workflow](.github/workflows/ci.yml) runs a **portable** suite. It bl
 ```
 
 Omit `--cpu` to use the first CPU allowed by the process. Read times use identical arrow-rs files. Write times use identical values and verified page boundaries. Timers exclude process startup and file I/O. See the [allocator matrix](reports/allocators.md) and [reproduction commands](perf/README.md) for stock, reused and tuned runs against low-level arrow-rs. That matrix covers uncompressed required INT64.
+
+The [nullable FLOAT and DOUBLE comparison](reports/nullable-floats.md) uses one optional leaf, 32 V2 pages and 20% null probability. On a busy shared host parquet-rt led typed arrow-rs in all 128 comparisons in each of three rounds. The median of the 64 ratios per operation was 1.84× for reads and 11.78× for writes. Both writers omit CRCs. [Reproduction and controls](perf/README.md#nullable-float-and-double) cover the in-memory level formats, output reuse, allocation policies and actual Snappy compression.
 
 The [physical FLOAT and DOUBLE comparison](reports/floats.md) covers required columns, one V2 page, PLAIN and byte stream split, uncompressed and Snappy, with CRCs disabled. On a busy shared host parquet-rt led typed arrow-rs in all 128 comparisons across all three rounds. Median ratios across four allocation profiles were 1.56× for reads and 3.28× for writes. The [methodology and baseline](perf/README.md#physical-float-and-double) describe bitwise verification, compression and allocation policies.
 
