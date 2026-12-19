@@ -23,7 +23,7 @@ CASES = [
     ("Encodings.md", "Round-trip physical encodings and read legacy dictionary tags",
      "write_encodings dictionary_wire_fields legacy_dictionary", "No exhaustive encoding, type and page-version cross product."),
     ("Encodings.md", "Exchange compact signed INT64 values, optional levels and dictionary indices",
-     "flat_interop flat_edges flat_snappy_pages flat_invalid_batches flat_encoded_reads", "FlatI64 writes one V1 leaf with optional Snappy compression."),
+     "flat_interop flat_edges flat_snappy_pages flat_invalid_batches flat_encoded_reads batch_interop", "Compact columns write V1 with optional Snappy compression."),
     ("AlpEncoding.md", "Decode Apache pages and reconstruct emitted floating-point vectors independently",
      "apache_alp write_alp", "The independent writer check covers single-page required floats."),
     ("Compression.md", "Read compressed blocks and round-trip typed values with V2 levels outside compression",
@@ -45,7 +45,10 @@ CASES = [
     ("VariantShredding.md#objects", "Reject conflicts and isolate recovery of seven invalid layouts",
      "shredded_rejections shredded_recovery", "Recovery favors shredded keys over overlapping residual keys."),
     ("VariantShredding.md#value-shredding", "Write unshredded VARIANT(1) and compare original binary reference records",
-     "unshred_writer", "Writer creates one optional Variant column. Automatic typed column selection remains open."),
+     "unshred_writer", "Writer creates one optional Variant column."),
+    ("VariantShredding.md#shredded-value-types", "Infer typed columns and preserve incompatible values and unselected object keys",
+     "shred_scalars shred_records shred_mixed shred_lists shred_key_bound shred_residual_keys",
+     "Inference selects up to 16 keys per object from the first nonempty sample and respects the 32-level schema limit."),
 ]
 
 

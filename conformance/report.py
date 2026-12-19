@@ -142,6 +142,8 @@ def compatibility():
                "and seven more in opt-in recovery. Six expected errors fail both modes. Together the readable files",
                "match all 137 Apache binary reference records and one absent Parquet group. The strict cases",
                "also round-trip through the unshredded writer with byte comparisons via PyArrow.",
+               "The [typed Variant writer](../conformance/test_shred_writer.py) also re-shreds the 124 strict cases.",
+               "PyArrow reads every output and independently compares typed columns on 34 scalar cases.",
                "Another 14 negative fixtures have byte-for-byte checks of both binary columns after rewrite.",
                "The [Variant validator](../conformance/test_variant.py) accepts 137 binary reference",
                "records and rejects all 14 invalid metadata/value pairs extracted from unannotated binary columns.",
