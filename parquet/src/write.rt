@@ -81,6 +81,9 @@ pub fn page_v2(out: &mut Vec<u8>, values: &[i64], field: &Field, start: usize, c
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pages { V1, V2, V2Crc }
+
 pub(crate) struct V2 {
     pub positions: usize,
     pub rows: usize,

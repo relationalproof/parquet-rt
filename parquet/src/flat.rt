@@ -129,7 +129,7 @@ impl FlatI64 {
     }
 }
 
-use crate::{Compression, Encoding, write::{binary, chunk_meta, int, structs, varint, ChunkMeta}};
+use crate::{Compression, Encoding, write::{binary, chunk_meta, int, structs, varint, ChunkMeta, Pages}};
 
 // Only locate page boundaries if the dictionary overflows. The caller
 // rounds the number of encoded values down to the last complete page.
@@ -194,8 +194,29 @@ pub(crate) fn pack_ids(body: &mut Vec<u8>, ids: &[u16]) {
     }
 }
 
-fn definitions(body: &mut Vec<u8>, levels: &[i16]) -> Outcome<usize> {
-    body.extend_from_slice(&[0; 4]);
+pub(crate) fn value_code(encoding: Encoding, dictionary: bool) -> usize {
+    match encoding {
+        Encoding::Dictionary if dictionary => 8,
+        Encoding::Delta => 5,
+        Encoding::ByteStreamSplit => 9,
+        _ => 0,
+    }
+}
+
+pub(crate) fn encode_values(body: &mut Vec<u8>, values: &[i64], encoding: Encoding, ids: Option<&[u16]>) {
+    if let Some(ids) = ids {
+        pack_ids(body, ids);
+    } else if encoding == Encoding::Delta {
+        crate::pack::delta(values, 8, body);
+    } else if encoding == Encoding::ByteStreamSplit {
+        crate::pack::split_i64(values, body);
+    } else {
+        crate::plain::put_values(body, values);
+    }
+}
+
+fn definitions(body: &mut Vec<u8>, levels: &[i16], v2: bool) -> Outcome<usize> {
+    if !v2 { body.extend_from_slice(&[0; 4]); }
     varint(body, ((levels.len() + 7) / 8) * 2 + 1);
     let mut n = 0;
     for group in levels.chunks(8) {
@@ -210,12 +231,14 @@ fn definitions(body: &mut Vec<u8>, levels: &[i16]) -> Outcome<usize> {
     // A homogeneous page needs only a run length and one level byte.
     // Small groups can already fit in a two-byte packed run.
     if levels.len() >= 16 && (n == 0 || n == levels.len()) {
-        body.truncate(4);
+        body.truncate(if v2 { 0 } else { 4 });
         varint(body, levels.len()*2);
         body.push((n != 0) as u8);
     }
-    let size = (body.len() - 4) as u32;
-    body[..4].copy_from_slice(&size.to_le_bytes());
+    if !v2 {
+        let size = (body.len() - 4) as u32;
+        body[..4].copy_from_slice(&size.to_le_bytes());
+    }
     Ok(n)
 }
 
@@ -287,9 +310,23 @@ impl FlatI64 {
         write_flat_i64(std::slice::from_ref(self), out, group, page_rows, encoding, codec)
     }
 
+    /// Write V2 data pages with CRCs on both dictionary and data pages.
+    pub fn write_v2(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
+                    encoding: Encoding, codec: Compression) -> Outcome<()> {
+        write_flat_i64_v2(std::slice::from_ref(self), out, group, page_rows, encoding, codec)
+    }
+
+    /// Write V2 pages without optional page CRCs.
+    pub fn write_v2_without_crc(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
+                                encoding: Encoding, codec: Compression) -> Outcome<()> {
+        write_flat_i64_v2_without_crc(std::slice::from_ref(self), out, group, page_rows, encoding, codec)
+    }
+
     fn write_chunk(&self, out: &mut Vec<u8>, footer: &mut Vec<u8>, body: &mut Vec<u8>,
                    position: &mut usize, first: usize, end: usize, page_rows: usize,
-                   encoding: Encoding, codec: Compression) -> Outcome<usize> {
+                   encoding: Encoding, codec: Compression, format: Pages) -> Outcome<usize> {
+        let v2 = format != Pages::V1;
+        let crc = format == Pages::V2Crc;
         let offset = out.len();
         let base = *position;
         let mut pos = base;
@@ -312,23 +349,23 @@ impl FlatI64 {
         if let Some((keys, _)) = &dict {
             body.clear();
             crate::plain::put_values(body, keys);
-            size += page(out, body, keys.len(), true, 0, codec, false)?;
+            size += page(out, body, keys.len(), true, 0, codec, crc)?;
         }
         let dict_size = out.len() - offset;
-        let code = if dict.is_some() { 8 } else { 0 };
+        let code = value_code(encoding, dict.is_some());
         let mut pages = 0;
         let mut fallback = 0;
         let mut start = first;
         while start < end {
             let next = start + page_rows.min(end - start);
             body.clear();
-            let n = if let Some(d) = &self.definitions { definitions(body, &d[start..next])? }
+            let n = if let Some(d) = &self.definitions { definitions(body, &d[start..next], v2)? }
                     else { next - start };
             let values = self.values.get(pos..pos+n).ok_or("missing INT64 values")?;
             let active = dict.as_ref().filter(|(_, ids)| pos-base+n <= ids.len());
             pages += 1;
             if dict.is_some() && active.is_none() { fallback += 1; }
-            if active.is_none() && body.is_empty() &&
+            if !v2 && active.is_none() && body.is_empty() &&
                 (codec == Compression::Uncompressed || diverse(values)) {
                 if codec == Compression::Snappy {
                     varint(body, n * 8);
@@ -338,13 +375,21 @@ impl FlatI64 {
                 out.extend_from_slice(body);
                 crate::plain::put_values(out, values);
             } else {
-                if let Some((_, ids)) = active {
-                    pack_ids(body, &ids[pos-base..pos-base+n]);
+                let definitions = body.len();
+                let ids = active.map(|(_, ids)| &ids[pos-base..pos-base+n]);
+                encode_values(body, values, encoding, ids);
+                let page_code = value_code(encoding, active.is_some());
+                if v2 {
+                    if body.len() > 536870912 { return Err("flat V2 page too large"); }
+                    let before = out.len();
+                    let saved = crate::write::data_v2(out, body, codec, crate::write::V2 {
+                        positions: next-start, rows: next-start, nulls: next-start-n,
+                        encoding: page_code, repetitions: 0, definitions, crc,
+                    })?;
+                    size += out.len()-before + saved;
                 } else {
-                    crate::plain::put_values(body, values);
+                    size += page(out, body, next-start, false, page_code, codec, false)?;
                 }
-                let encoding = if active.is_some() { 8 } else { 0 };
-                size += page(out, body, next-start, false, encoding, codec, false)?;
             }
             pos += n;
             start = next;
@@ -353,7 +398,7 @@ impl FlatI64 {
             offset, size: out.len() - offset, uncompressed: size, codec, encoding: code,
             dict_size, root_index: None, level_encoding: 3,
         };
-        let props = crate::write::ChunkProperties::Compact { v2: false, pages, fallback };
+        let props = crate::write::ChunkProperties::Compact { v2, pages, fallback };
         chunk_meta(footer, std::slice::from_ref(&self.name), 2, end-first, &meta, None, Some(&props));
         *position = pos;
         Ok(size)
@@ -376,6 +421,23 @@ pub fn read_flat_i64(file: &[u8], columns: &mut Vec<FlatI64>) -> Outcome<()> {
 /// independent dictionary per row group and its own cursor into dense values.
 pub fn write_flat_i64(columns: &[FlatI64], out: &mut Vec<u8>, group: usize, page_rows: usize,
                       encoding: Encoding, codec: Compression) -> Outcome<()> {
+    write_columns(columns, out, group, page_rows, encoding, codec, Pages::V1)
+}
+
+/// Write V2 pages for one or more compact columns, with CRCs on all pages.
+pub fn write_flat_i64_v2(columns: &[FlatI64], out: &mut Vec<u8>, group: usize, page_rows: usize,
+                         encoding: Encoding, codec: Compression) -> Outcome<()> {
+    write_columns(columns, out, group, page_rows, encoding, codec, Pages::V2Crc)
+}
+
+/// Write a V2 table without optional page CRCs. Discard partial output on error.
+pub fn write_flat_i64_v2_without_crc(columns: &[FlatI64], out: &mut Vec<u8>, group: usize,
+                                     page_rows: usize, encoding: Encoding, codec: Compression) -> Outcome<()> {
+    write_columns(columns, out, group, page_rows, encoding, codec, Pages::V2)
+}
+
+fn write_columns(columns: &[FlatI64], out: &mut Vec<u8>, group: usize, page_rows: usize,
+                 encoding: Encoding, codec: Compression, format: Pages) -> Outcome<()> {
     let rows = columns.first().ok_or("empty flat table")?.rows();
     if columns.len() >= 0x7fffffff || rows > 67108864 / columns.len() ||
         group == 0 || page_rows == 0 || page_rows > 67108864 {
@@ -388,8 +450,13 @@ pub fn write_flat_i64(columns: &[FlatI64], out: &mut Vec<u8>, group: usize, page
         }
     }
     let cells = rows * columns.len();
-    if !matches!(encoding, Encoding::Plain | Encoding::Dictionary)
-        || !matches!(codec, Compression::Uncompressed | Compression::Snappy) {
+    let supported = if format == Pages::V1 {
+        matches!(encoding, Encoding::Plain | Encoding::Dictionary)
+            && matches!(codec, Compression::Uncompressed | Compression::Snappy)
+    } else {
+        matches!(encoding, Encoding::Plain | Encoding::Dictionary | Encoding::Delta | Encoding::ByteStreamSplit)
+    };
+    if !supported {
         return Err("unsupported flat encoding or compression");
     }
     out.clear();
@@ -420,7 +487,7 @@ pub fn write_flat_i64(columns: &[FlatI64], out: &mut Vec<u8>, group: usize, page
         let mut size = 0;
         for (column, position) in columns.iter().zip(&mut positions) {
             size += column.write_chunk(out, &mut footer, &mut body, position, first, end,
-                                       page_rows, encoding, codec)?;
+                                       page_rows, encoding, codec, format)?;
         }
         int(&mut footer, 0x16, size);
         int(&mut footer, 0x16, end - first);
