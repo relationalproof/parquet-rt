@@ -127,3 +127,39 @@ class Flat(unittest.TestCase):
                 for reader in (PQR, RS):
                     run(reader, "flat-read", dst, back, "1")
                     self.assertEqual(back.read_bytes(), src.read_bytes())
+
+    def test_flat_invalid_batches(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "input", Path(d) / "output"
+            for enc in ("plain", "dict"):
+                for level, values, error in [
+                    (2, [], b"invalid INT64 definition"), (-1, [], b"invalid INT64 definition"),
+                    (1, [], b"missing INT64 values"), (0, [5], b"surplus INT64 values"),
+                ]:
+                    src.write_bytes(struct.pack("<BQhhq", 1, 2, 1, level, 7)
+                                    + b"".join(struct.pack("<q", v) for v in values))
+                    p = subprocess.run([PQR, "flat-write", src, dst, "1", "2", "1", enc, "none"],
+                                       capture_output=True, timeout=5)
+                    self.assertEqual(p.returncode, 1)
+                    self.assertIn(error, p.stderr)
+                    self.assertFalse(dst.exists())
+
+    def test_flat_encoded_reads(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "input", Path(d) / "output"
+            values = [None if i % 9 == 0 else i - 30 for i in range(1033)]
+            for encoding in ("DELTA_BINARY_PACKED", "BYTE_STREAM_SPLIT"):
+                for version in ("1.0", "2.0"):
+                    pq.write_table(pa.table({"v": values}), src, row_group_size=500,
+                                   compression="snappy", write_page_checksum=True,
+                                   data_page_version=version, use_dictionary=False,
+                                   column_encoding=encoding)
+                    run(PQR, "flat-read", src, dst, "1")
+                    self.assertEqual(dst.read_bytes(), transport(values, True))
+                    data = bytearray(src.read_bytes())
+                    _, n = parse(spec.PageHeader, data[4:260])
+                    data[4+n] ^= 1
+                    src.write_bytes(data)
+                    p = subprocess.run([PQR, "flat-read", src, dst, "1"], capture_output=True)
+                    self.assertEqual(p.returncode, 1)
+                    self.assertIn(b"checksum mismatch", p.stderr)
