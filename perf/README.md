@@ -189,3 +189,9 @@ vectors or the writer output buffer. Both readers check both files before
 timing and decode the same arrow-rs file during measurement. PyArrow
 checks nested values and the Apache IDL checks the actual page layout.
 The four allocator profiles and strict median rule match the flat cases.
+
+The [first LIST run](https://github.com/relationalproof/parquet-rt/blob/85c200d041e11132f196256fbc1cb4167c162e61/reports/lists.md)
+recorded a short-list read loss in one round. The [current run](../reports/lists.md)
+uses direct repetition unpacking and counts row starts during validation.
+Both reports link to the corresponding driver and raw samples. CPU frequency
+and other activity on the host can change between runs.
