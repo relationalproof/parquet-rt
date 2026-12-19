@@ -57,6 +57,23 @@ fn snappy(r: &mut Reader, out: &mut Vec<u8>, size: usize) -> Outcome<()> {
     }
     while r.pos < r.data.len() {
         let tag = r.data[r.pos] as usize;
+        // Consecutive little-endian integers often differ in one byte.
+        // LITERAL(1), COPY_1(7, distance=8) preserves the upper seven
+        // bytes of the previous word, even across a long run of pairs.
+        if tag == 0 && out.len() >= 8 && r.data.len()-r.pos >= 4
+            && r.data[r.pos+2..r.pos+4] == [13, 8] {
+            let mut word = [0; 8];
+            word.copy_from_slice(&out[out.len()-8..]);
+            loop {
+                if size-out.len() < 8 { return Err("copy exceeds block"); }
+                word[0] = r.data[r.pos+1];
+                out.extend_from_slice(&word);
+                r.pos += 4;
+                if r.data.len()-r.pos < 4 || r.data[r.pos] != 0 ||
+                    r.data[r.pos+2..r.pos+4] != [13, 8] { break; }
+            }
+            continue;
+        }
         r.pos += 1;
         // Many short literals and non-overlapping copies in packed levels.
         // Only touch complete words in both buffers. Trim the unused bytes

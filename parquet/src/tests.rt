@@ -973,3 +973,25 @@ fn page_local_dictionary_widths() {
         assert_eq!(indices, ids.map(|i| i as usize));
     }
 }
+
+#[test]
+fn snappy_literal_copy_pairs() {
+    let mut stream = vec![35, 28, 1, 2, 3, 4, 5, 6, 7, 8];
+    for byte in [255, 0, 41] { stream.extend_from_slice(&[0, byte, 13, 8]); }
+    stream.extend_from_slice(&[8, 9, 10, 11]);
+    let mut expected = Vec::new();
+    for byte in [1, 255, 0, 41] { expected.extend_from_slice(&[byte, 2, 3, 4, 5, 6, 7, 8]); }
+    expected.extend_from_slice(&[9, 10, 11]);
+    assert_eq!(codec::decompress(1, &stream, 35).unwrap(), expected);
+    for end in 0..stream.len() {
+        assert!(codec::decompress(1, &stream[..end], 35).is_err());
+    }
+    stream.truncate(22);
+    stream[0] = 32;
+    assert_eq!(codec::decompress(1, &stream, 32).unwrap(), expected[..32]);
+    for size in 8..32 {
+        stream[0] = size;
+        assert!(codec::decompress(1, &stream, size as usize).is_err());
+    }
+    assert!(codec::decompress(1, &[8, 0, 255, 13, 8], 8).is_err());
+}
