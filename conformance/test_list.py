@@ -433,6 +433,8 @@ class Lists(unittest.TestCase):
                 prev = stop
             stored.extend(extra)
             h.compressed_page_size = len(stored)
+            if v2:
+                h.crc = int.from_bytes(zlib.crc32(stored).to_bytes(4, "little"), "little", signed=True)
             header = pack(h)
             meta = footer(data)
             rg = meta.row_groups[0]
@@ -444,9 +446,20 @@ class Lists(unittest.TestCase):
 
         for i in range(8):
             reframe([levels+4096+i, levels+12288+i, len(raw)-8+i])
-            self.assertEqual(pq.read_table(self.dst).column(0).to_pylist(), rows)
+            self.assertEqual(pq.read_table(self.dst, page_checksum_verification=True).column(0).to_pylist(), rows)
             run(PQR, "list-reuse-read", self.dst, self.out, "2")
             self.assertEqual(self.out.read_bytes(), expected)
+        if v2:
+            # Check the complete stored body before borrowing literals.
+            original = self.dst.read_bytes()
+            page, length = parse(spec.PageHeader, original[4:])
+            for at in (0, p.repetition_levels_byte_length, page.compressed_page_size-1):
+                corrupt = bytearray(original)
+                corrupt[4+length+at] ^= 1
+                self.dst.write_bytes(corrupt)
+                bad = subprocess.run([PQR, "list-read", self.dst, self.out, "1"], capture_output=True, timeout=5)
+                self.assertEqual(bad.returncode, 1)
+                self.assertIn(b"checksum mismatch", bad.stderr)
         # Tiny nonfinal literals must fall back to ordinary decompression.
         for cuts in ([], [start+2], [levels-1+start], [levels+4097, levels+4098]):
             reframe(cuts)
