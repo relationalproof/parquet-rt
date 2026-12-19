@@ -99,3 +99,20 @@ fn hybrid_levels() {
     }
     assert!(crate::levels::append(&[2, 1, 0], 1, &mut bits).is_err());
 }
+
+#[test]
+fn compact_reader_limits_and_extensions() {
+    use crate::compact::Reader;
+    assert!(Reader::new(&[]).take(1).is_err());
+    assert!(Reader::new(&[0xfc, 99]).list(12).is_err());
+    assert!(Reader::new(&[0x18, 0]).list(12).is_err());
+    assert!(Reader::new(&[5, 2]).field(1).is_err());
+    assert!(Reader::new(&[0]).required(0, 1, 5).is_err());
+    assert!(Reader::new(&[0x15, 128, 128, 128, 128, 16]).integer(0, 1, 5).is_err());
+    assert!(Reader::new(&[0x1c; 25]).end(0, 0).is_err());
+    assert!(Reader::new(&[]).skip(15, 0).is_err());
+    // Optional byte, double and list<bool>, followed by a field with explicit id 20.
+    let data = [0x13, 7, 0x17, 0, 0, 0, 0, 0, 0, 0, 0, 0x19, 0x21, 1, 2, 5, 40, 6];
+    assert_eq!(Reader::new(&data).integer(0, 20, 5), Ok(3));
+    assert!(!crate::bounds::contains(usize::MAX, usize::MAX, 1));
+}

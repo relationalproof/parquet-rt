@@ -1,0 +1,65 @@
+"""Independent fixed layout and deterministic stress cases for the writer."""
+import random
+import struct
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import pyarrow.parquet as pq
+
+from conformance.test_pages import PQR, decode
+
+# One required c0=1. Page at 4, footer at 29, group at 57, chunk at 59.
+ONE = bytes.fromhex("""
+50 41 52 31 15 00 15 10 15 10 2c 15 02 15 00 15 06 15 06 00
+00 01 00 00 00 00 00 00 00 15 02 19 2c 48 06 73 63 68 65 6d
+61 15 02 00 15 04 25 00 18 02 63 30 00 16 02 19 1c 19 1c 26
+00 1c 15 04 19 25 00 06 19 18 02 63 30 15 00 16 02 16 32 16
+32 26 08 00 00 16 32 16 02 00 00 3e 00 00 00 50 41 52 31
+""")
+
+
+class Wire(unittest.TestCase):
+    def test_corrupt_metadata(self):
+        changes = [
+            (10, 0x1c, "wrong page header"), (32, 0x1c, "empty schema"),
+            (58, 0x0c, "wrong column count"), (59, 0x18, "external or invalid"),
+            (63, 2, "column type"), (71, 88, "wrong column path"),
+            (76, 4, "bad chunk length"), (80, 2, "bad chunk length"),
+            (82, 0, "overlapping"), (88, 4, "too many rows"),
+            (88, 0, "column length mismatch"), (54, 4, "incomplete file"),
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "one.parquet"
+            path.write_bytes(ONE)
+            self.assertEqual(decode(path), struct.pack("<q", 1))
+            for index, value, error in changes:
+                with self.subTest(offset=index):
+                    data = bytearray(ONE)
+                    data[index] = value
+                    path.write_bytes(data)
+                    with self.assertRaisesRegex(ValueError, error):
+                        decode(path)
+
+    def test_generated_tables(self):
+        rng = random.Random(47)
+        with tempfile.TemporaryDirectory() as d:
+            src, path, dst = (Path(d) / name for name in ("in", "pq", "out"))
+            for i in range(40):
+                rows = rng.choice([0, 1, 2, 15, 16, 127, 128, 129, 511])
+                count = rng.choice([1, 2, 3, 14, 15, 16])
+                group, page = rng.randint(1, 130), rng.randint(1, 31)
+                with self.subTest(i=i, shape=(rows, count, group, page)):
+                    data = rng.randbytes(rows * count * 8)
+                    src.write_bytes(data)
+                    subprocess.run([PQR, "reuse-write", src, path, "2", str(count), str(group),
+                                    str(page)], check=True, timeout=5, stdout=subprocess.DEVNULL)
+                    subprocess.run([PQR, "reuse-read", path, dst, "2"], check=True, timeout=5,
+                                   stdout=subprocess.DEVNULL)
+                    self.assertEqual(dst.read_bytes(), data)
+                    table = pq.read_table(path)
+                    self.assertEqual(table.column_names, [f"c{j}" for j in range(count)])
+                    self.assertEqual(table.shape, (rows, count))
+                    self.assertEqual(b"".join(struct.pack(f"<{rows}q", *c.to_pylist())
+                                              for c in table.columns), data)
