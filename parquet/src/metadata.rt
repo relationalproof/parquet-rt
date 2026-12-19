@@ -93,6 +93,7 @@ pub struct ColumnInfo {
     pub key_values: Option<Vec<KeyValue>>,
     pub encoding_stats: Option<Vec<PageEncoding>>,
     pub size_stats: Option<SizeStatistics>,
+    pub geospatial: Option<crate::GeospatialStatistics>,
     pub codec: usize,
     pub uncompressed_size: usize,
     pub compressed_size: usize,

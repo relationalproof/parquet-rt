@@ -1,0 +1,65 @@
+//! Read geographic metadata without interpreting coordinate systems or WKB.
+use crate::{Outcome, compact::Reader};
+
+pub struct BoundingBox {
+    pub xmin: f64,
+    pub xmax: f64,
+    pub ymin: f64,
+    pub ymax: f64,
+    pub zmin: Option<f64>,
+    pub zmax: Option<f64>,
+    pub mmin: Option<f64>,
+    pub mmax: Option<f64>,
+}
+
+#[derive(Default)]
+pub struct GeospatialStatistics {
+    pub bbox: Option<BoundingBox>,
+    pub types: Option<Vec<i32>>,
+}
+
+fn coordinate(r: &mut Reader) -> Outcome<f64> {
+    Ok(f64::from_le_bytes(r.take(8)?.try_into().unwrap()))
+}
+
+fn bbox(r: &mut Reader) -> Outcome<BoundingBox> {
+    let mut values = [None; 8];
+    let mut prev = 0;
+    loop {
+        let (id, ty) = r.field(prev)?;
+        if id == 0 { break; }
+        if id <= 8 {
+            if ty != 7 { return Err("invalid bounding box type"); }
+            values[id - 1] = Some(coordinate(r)?);
+        } else { r.skip(ty, 0)?; }
+        prev = id;
+    }
+    Ok(BoundingBox {
+        xmin: values[0].ok_or("missing xmin")?, xmax: values[1].ok_or("missing xmax")?,
+        ymin: values[2].ok_or("missing ymin")?, ymax: values[3].ok_or("missing ymax")?,
+        zmin: values[4], zmax: values[5], mmin: values[6], mmax: values[7],
+    })
+}
+
+pub fn read(r: &mut Reader) -> Outcome<GeospatialStatistics> {
+    let mut geo = GeospatialStatistics::default();
+    let mut prev = 0;
+    loop {
+        let (id, ty) = r.field(prev)?;
+        match (id, ty) {
+            (0, _) => return Ok(geo),
+            (1, 12) => geo.bbox = Some(bbox(r)?),
+            (2, 9) => {
+                let mut types = Vec::new();
+                for _ in 0..r.list(5)? {
+                    let z = u32::try_from(r.varint()?).map_err(|_| "geospatial type overflow")?;
+                    types.push((z >> 1) as i32 ^ -((z & 1) as i32));
+                }
+                geo.types = Some(types);
+            }
+            _ if id <= 2 => return Err("invalid geospatial statistics"),
+            _ => r.skip(ty, 0)?,
+        }
+        prev = id;
+    }
+}

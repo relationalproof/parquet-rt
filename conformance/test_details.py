@@ -1,5 +1,6 @@
 """Independent checks of optional values returned by the footer inspector."""
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 
@@ -46,6 +47,18 @@ def details(meta):
             items(m.encodings, numbers)
             items(m.key_value_metadata, pair)
             items(m.encoding_stats, lambda e: numbers(e.page_type, e.encoding, e.count))
+            geo = m.geospatial_statistics
+            out.append(geo is not None)
+            if geo is not None:
+                b = geo.bbox
+                out.append(b is not None)
+                if b is not None:
+                    out.extend(struct.pack("<4d", b.xmin, b.xmax, b.ymin, b.ymax))
+                    for value in (b.zmin, b.zmax, b.mmin, b.mmax):
+                        out.append(value is not None)
+                        if value is not None:
+                            out.extend(struct.pack("<d", value))
+                items(geo.geospatial_types, lambda v: out.extend(struct.pack("<i", v)))
             size = m.size_statistics
             out.append(size is not None)
             if size is not None:
@@ -88,3 +101,19 @@ class Details(unittest.TestCase):
                 with self.subTest(name=path.name):
                     run(PQR, "details", path, out)
                     self.assertEqual(out.read_bytes(), details(footer(path.read_bytes())))
+
+    def test_geospatial_statistics(self):
+        with tempfile.TemporaryDirectory() as d:
+            dst = Path(d) / "out"
+            axes = set()
+            for path in sorted((CORPUS / "data/geospatial").glob("*.parquet")):
+                with self.subTest(name=path.name):
+                    run(PQR, "details", path, dst)
+                    meta = footer(path.read_bytes())
+                    self.assertEqual(dst.read_bytes(), details(meta))
+                    for g in meta.row_groups:
+                        for c in g.columns:
+                            geo = c.meta_data.geospatial_statistics
+                            if geo and geo.bbox:
+                                axes.update(k for k, v in vars(geo.bbox).items() if v is not None)
+            self.assertEqual(axes, {a + b for a in "xyzm" for b in ("min", "max")})
