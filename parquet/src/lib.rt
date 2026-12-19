@@ -2,6 +2,7 @@
 #![targets("x86_64-linux")]
 #![dialect(Rust)]
 
+mod alp;
 mod annotation;
 pub use annotation::{Annotation, LogicalType};
 mod bounds;

@@ -10,7 +10,8 @@ import pyarrow.parquet as pq
 from conformance.test_pages import PQR, CORPUS
 
 SHREDDED = {f"shredded_variant/{p.name}" for p in (CORPUS / "shredded_variant").glob("case-*.parquet")}
-PHYSICAL = SHREDDED | {f"data/{name}.parquet" for name in (
+ALP = "data/alp_extended.zstd.parquet"
+PHYSICAL = SHREDDED | {ALP} | {f"data/{name}.parquet" for name in (
     "delta_byte_array", "delta_encoding_optional_column", "delta_encoding_required_column",
     "alltypes_tiny_pages", "datapage_v2.snappy", "list_columns", "map_no_value",
     "nested_lists.snappy", "nested_maps.snappy", "nonnullable.impala", "null_list",
@@ -42,7 +43,7 @@ class Physical(unittest.TestCase):
     def test_physical_fixtures(self):
         self.assertEqual(len(SHREDDED), 137)
         with tempfile.TemporaryDirectory() as d:
-            for name in sorted(PHYSICAL):
+            for name in sorted(PHYSICAL - {ALP}):
                 with self.subTest(file=name):
                     path = CORPUS / name
                     result = rewrite(path, Path(d) / "out")
@@ -165,3 +166,17 @@ class Physical(unittest.TestCase):
                 pq.write_table(table, src, use_dictionary=False, compression="zstd",
                                compression_level=level, data_page_size=2**20)
                 self.assertTrue(rewrite(src, dst).equals(table))
+
+    def test_apache_alp(self):
+        # Apache provides identical PLAIN columns as bit-level oracles.
+        path = CORPUS / ALP
+        ref = pq.ParquetFile(path).read(columns=["float_plain", "double_plain"])
+        with tempfile.TemporaryDirectory() as d:
+            result = rewrite(path, Path(d) / "plain")
+            self.assertEqual(result.shape, (9032, 8))
+            for name in result.column_names:
+                a = result[name]
+                b = ref[name.split("_")[0] + "_plain"]
+                self.assertTrue(a.is_null().equals(b.is_null()))
+                self.assertEqual(a.drop_null().combine_chunks().buffers()[1].to_pybytes(),
+                                 b.drop_null().combine_chunks().buffers()[1].to_pybytes())

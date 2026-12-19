@@ -1,7 +1,7 @@
 # Feature evidence
 
 Reference [parquet-format 2.14.0](https://github.com/apache/parquet-format/blob/04d56f291ff963e98bc37ab8100e2fc133ff583c/src/main/thrift/parquet.thrift).
-65 read and 56 write entries have passing examples
+66 read and 56 write entries have passing examples
 among 87 tracked items. Each link covers the **tested subset** only.
 A dash means no positive claim. Counts include legacy features and do not
 measure a percentage of the full standard. See [scope](../README.md).
@@ -78,7 +78,7 @@ offsets with arrow-rs. Neither direction tests pruning or ordering comparisons.
 | `Encoding.DELTA_BYTE_ARRAY` | [test_delta_bytes](../conformance/test_physical.py) | [test_write_encodings](../conformance/test_physical.py) |
 | `Encoding.RLE_DICTIONARY` | [test_dictionary](../conformance/test_encodings.py) | [test_write_encodings](../conformance/test_physical.py) |
 | `Encoding.BYTE_STREAM_SPLIT` | [test_byte_stream_split](../conformance/test_encodings.py) | [test_write_encodings](../conformance/test_physical.py) |
-| `Encoding.ALP` | — | — |
+| `Encoding.ALP` | [test_apache_alp](../conformance/test_physical.py) | — |
 | `CompressionCodec.UNCOMPRESSED` | [test_five_engines](../conformance/test_matrix.py) | [test_five_engines](../conformance/test_matrix.py) |
 | `CompressionCodec.SNAPPY` | [test_apache_snappy](../conformance/test_encodings.py) | [test_write_compressed](../conformance/test_writer.py) |
 | `CompressionCodec.GZIP` | [test_gzip](../conformance/test_encodings.py) | — |

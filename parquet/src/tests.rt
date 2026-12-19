@@ -374,3 +374,20 @@ fn xxhash_zero_seed() {
     frame[12] ^= 1;
     assert!(crate::zstd::decompress(&frame, 3).is_err());
 }
+
+#[test]
+fn alp_exceptions() {
+    let v = [0,0,3,1,0,0,0, 4,0,0,0, 0,0,1,0, 0,0,0,0,0, 0,0, 1,0,192,127];
+    let mut out = Vec::new();
+    crate::alp::decode(&v, 1, 4, &mut out).unwrap();
+    assert_eq!(out, vec![1,0,192,127]);
+    for i in 0..v.len() {
+        assert!(crate::alp::decode(&v[..i], 1, 4, &mut Vec::new()).is_err());
+    }
+    for (i, byte) in [(0,1), (1,1), (2,2), (2,16), (3,0), (7,0),
+                      (11,11), (12,1), (13,2), (19,33), (20,1)] {
+        let mut bad = v;
+        bad[i] = byte;
+        assert!(crate::alp::decode(&bad, 1, 4, &mut Vec::new()).is_err());
+    }
+}

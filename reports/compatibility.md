@@ -16,8 +16,8 @@ These cells reflect this fixture only.
 ## Apache corpus
 
 [Pinned corpus](https://github.com/apache/parquet-testing/tree/dd09f3582a7aa86ad6cc6d8445972c845b7b9698). Scanned 261 .parquet and .parquet.encrypted files.
-201 distinct files have passing value checks across the two APIs.
-The integer API scans every file. The physical API rewrites 196 selected files for independent value checks.
+202 distinct files have passing value checks across the two APIs.
+The integer API scans every file. The physical API rewrites 197 selected files for independent value checks.
 The 137 shredded Variant cases check stored fields and values, without reconstructing Variant objects.
 Both APIs have explicit corrupt-page CRC rejection checks.
 All other rejections are observations, including unsupported features and malformed fixtures.
@@ -58,7 +58,7 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/alltypes_plain.snappy.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/alltypes_tiny_pages.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/alltypes_tiny_pages_plain.parquet` | rejected — expected flat INT32 or INT64 | values checked |
-| `data/alp_extended.zstd.parquet` | rejected — expected flat INT32 or INT64 | — |
+| `data/alp_extended.zstd.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/binary.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/binary_truncated_min_max.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/bson.parquet` | rejected — expected flat INT32 or INT64 | values checked |

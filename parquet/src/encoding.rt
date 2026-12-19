@@ -2,7 +2,7 @@
 use crate::{Outcome, compact::Reader};
 
 // The caller checked the byte length of the entire run, including padding.
-fn unpack(bytes: &[u8], index: usize, bits: usize) -> u64 {
+pub fn unpack(bytes: &[u8], index: usize, bits: usize) -> u64 {
     let mut pos = index * bits;
     let mut value = 0u64;
     let mut shift = 0;

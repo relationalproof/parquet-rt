@@ -1,0 +1,63 @@
+//! Parquet ALP, mode zero. Keep both multiplications in the column's
+//! precision and copy exception bytes verbatim (including NaN payloads).
+use crate::{Outcome, compact::Reader, encoding::unpack};
+
+const POS32: [f32; 11] = [1e0,1e1,1e2,1e3,1e4,1e5,1e6,1e7,1e8,1e9,1e10];
+const NEG32: [f32; 11] = [1e0,1e-1,1e-2,1e-3,1e-4,1e-5,1e-6,1e-7,1e-8,1e-9,1e-10];
+const POS64: [f64; 19] = [1e0,1e1,1e2,1e3,1e4,1e5,1e6,1e7,1e8,1e9,1e10,1e11,1e12,1e13,1e14,1e15,1e16,1e17,1e18];
+const NEG64: [f64; 19] = [1e0,1e-1,1e-2,1e-3,1e-4,1e-5,1e-6,1e-7,1e-8,1e-9,1e-10,1e-11,1e-12,1e-13,1e-14,1e-15,1e-16,1e-17,1e-18];
+
+fn u32le(bytes: &[u8]) -> usize {
+    u32::from_le_bytes(bytes.try_into().unwrap()) as usize
+}
+
+pub fn decode(bytes: &[u8], n: usize, width: usize, out: &mut Vec<u8>) -> Outcome<()> {
+    let mut r = Reader::new(bytes);
+    let header = r.take(7)?;
+    let log = header[2] as usize;
+    if header[..2] != [0, 0] || log < 3 || log > 15 || u32le(&header[3..]) != n {
+        return Err("invalid ALP header");
+    }
+    let size = 1 << log;
+    let count = (n + size - 1) / size;
+    let offsets = r.take(4 * count)?;
+    for v in 0..count {
+        let len = size.min(n - v * size);
+        if u32le(&offsets[4 * v..4 * v + 4]) != r.pos - 7 { return Err("invalid ALP vector offset"); }
+        let info = r.take(4)?;
+        let e = info[0] as usize;
+        let f = info[1] as usize;
+        let exceptions = u16::from_le_bytes(info[2..].try_into().unwrap()) as usize;
+        if f > e || e > (if width == 4 { 10 } else { 18 }) || exceptions > len {
+            return Err("invalid ALP scaling or exception count");
+        }
+        let mut base = [0; 8];
+        base[..width].copy_from_slice(r.take(width)?);
+        let base = u64::from_le_bytes(base);
+        let bits = r.take(1)?[0] as usize;
+        if bits > width * 8 { return Err("invalid ALP bit width"); }
+        let packed = r.take((bits * len + 7) / 8)?;
+        let begin = out.len();
+        for i in 0..len {
+            let value = base.wrapping_add(unpack(packed, i, bits));
+            if width == 4 {
+                let x = (value as i32 as f32 * POS32[f]) * NEG32[e];
+                out.extend_from_slice(&x.to_le_bytes());
+            } else {
+                let x = (value as i64 as f64 * POS64[f]) * NEG64[e];
+                out.extend_from_slice(&x.to_le_bytes());
+            }
+        }
+        let positions = r.take(exceptions * 2)?;
+        let mut seen = vec![false; len];
+        for pair in positions.chunks(2) {
+            let i = u16::from_le_bytes(pair.try_into().unwrap()) as usize;
+            if i >= len || seen[i] { return Err("invalid ALP exception position"); }
+            seen[i] = true;
+            let pos = begin + width * i;
+            out[pos..pos + width].copy_from_slice(r.take(width)?);
+        }
+    }
+    if r.pos != bytes.len() { return Err("trailing ALP data"); }
+    Ok(())
+}
