@@ -98,6 +98,27 @@ eight source bytes are in the decoded history. Other copies use the
 existing paths. The delta decoder also selects its paired bit width
 once per miniblock.
 
+The [latest run](../reports/uint-scan.md) and [repeat](../reports/uint-scan-repeat.md)
+used the same eight file hashes as both baselines. On a busy shared host,
+90 of 96 comparisons led in both runs. The table shows the median of the
+24 pooled ratios for each allocation policy.
+
+| Policy | First leads | Median | Repeat leads | Repeat median |
+|---|---:|---:|---:|---:|
+| Default | 24/24 | 1.417× | 24/24 | 1.477× |
+| Reuse | 20/24 | 1.298× | 22/24 | 1.219× |
+| Both tuned | 23/24 | 1.360× | 24/24 | 1.312× |
+| glibc only | 24/24 | 1.380× | 24/24 | 1.305× |
+| All | 91/96 | 1.362× | 94/96 | 1.325× |
+
+Both runs failed the strict check. All 48 PLAIN comparisons led in each
+run. The only pooled loss common to both runs was the sorted uncompressed
+delta half-range query with reused outputs, at 0.991× and 0.950×.
+The smallest ratio was 0.834× on the permuted Snappy delta narrow query
+with reuse in the repeat. Across individual rounds, 82 and 91 comparisons
+led in every round and overall. These results apply to indexed reads of
+a required UINT64 column. They do not measure write performance.
+
 ## Segmented output
 
 Use `python3 -m perf.compare --measure --segmented --cpu 6 --strict segments.csv`
