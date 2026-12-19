@@ -191,12 +191,20 @@ fn bit_width(max: usize) -> usize {
 
 // V1 prefixes each non-empty level stream with a byte count. V2 stores
 // both lengths in the page header, outside the compressed values.
-fn read_levels(max: usize, n: usize, v2: bool, bytes: &[u8], r: &mut Reader, out: &mut Vec<u8>) -> Outcome<usize> {
+fn read_levels(max: usize, n: usize, v2: bool, packed: bool, bytes: &[u8], r: &mut Reader, out: &mut Vec<u8>) -> Outcome<usize> {
     if max == 0 {
         // Some V2 BOOLEAN writers explicitly encode an all-zero repetition
         // stream at width zero. Validate every run before discarding it.
         if !bytes.is_empty() { encoding::hybrid(bytes, n, 1, 0)?; }
         return Ok(n);
+    }
+    if packed {
+        let mut hits = 0;
+        for v in levels::legacy(r, n, max)? {
+            if v as usize == max { hits += 1; }
+            out.push(v);
+        }
+        return Ok(hits);
     }
     let stream = if v2 || (n == 0 && r.data.is_empty()) { bytes } else {
         let len = u32::from_le_bytes(r.take(4)?.try_into().unwrap()) as usize;
@@ -242,8 +250,8 @@ fn chunk(meta: &mut Reader, data: &[u8], leaf: &mut Leaf, next: &mut usize, left
         }
         let mut r = Reader::new(p.payload);
         let begin = leaf.repetitions.len();
-        read_levels(leaf.max_rep, p.n, p.kind == 3, &p.levels[..p.rep], &mut r, &mut leaf.repetitions)?;
-        let present = read_levels(leaf.max_def, p.n, p.kind == 3, &p.levels[p.rep..], &mut r, &mut leaf.definitions)?;
+        read_levels(leaf.max_rep, p.n, p.kind == 3, p.packed_rep, &p.levels[..p.rep], &mut r, &mut leaf.repetitions)?;
+        let present = read_levels(leaf.max_def, p.n, p.kind == 3, p.packed_def, &p.levels[p.rep..], &mut r, &mut leaf.definitions)?;
         let mut starts = p.n;
         if leaf.max_rep > 0 {
             starts = 0;

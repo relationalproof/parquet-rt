@@ -39,3 +39,21 @@ pub fn append(bytes: &[u8], n: usize, valid: &mut Vec<bool>) -> Outcome<usize> {
     }
     Ok(present)
 }
+
+/// Deprecated V1 BIT_PACKED uses most-significant-bit first with no length prefix.
+pub fn legacy(r: &mut Reader, n: usize, max: usize) -> Outcome<Vec<u8>> {
+    let width = (usize::BITS - max.leading_zeros()) as usize;
+    let bytes = r.take((n * width + 7) / 8)?;
+    let mut levels = Vec::new();
+    let mut bit = 0;
+    for _ in 0..n {
+        let mut v = 0;
+        for _ in 0..width {
+            v = (v << 1) | ((bytes[bit / 8] >> (7 - bit % 8)) & 1);
+            bit += 1;
+        }
+        if v as usize > max { return Err("packed level exceeds maximum"); }
+        levels.push(v);
+    }
+    Ok(levels)
+}

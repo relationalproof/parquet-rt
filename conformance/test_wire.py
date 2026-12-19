@@ -76,3 +76,25 @@ class Wire(unittest.TestCase):
                     self.assertEqual(table.shape, (rows, count))
                     self.assertEqual(b"".join(struct.pack(f"<{rows}q", *c.to_pylist())
                                               for c in table.columns), data)
+
+    def test_packed_levels(self):
+        from conformance.test_pages import inspect
+        from conformance.test_physical import rewrite
+        # Change ONE to an optional column with five rows, three PLAIN
+        # values and an MSB-first BIT_PACKED definition byte.
+        data = bytearray(ONE)
+        for offset in (7, 9):
+            data[offset] = 2 * 25
+        for offset in (12, 54, 76, 88):
+            data[offset] = 2 * 5
+        data[16] = data[67] = 2 * 4
+        data[47] = 2
+        for offset in (78, 80, 86):
+            data[offset] = 2 * 42
+        data[21:29] = bytes([0b10110000]) + struct.pack("<3q", 1, -8, 15)
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "old.parquet"
+            src.write_bytes(data)
+            expected = [1, None, -8, 15, None]
+            self.assertEqual(inspect(src), [("c0", 8, True, expected)])
+            self.assertEqual(rewrite(src, Path(d) / "modern")[0].to_pylist(), expected)

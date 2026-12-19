@@ -8,6 +8,8 @@ pub struct Page<'a> {
     pub nulls: usize,
     pub rows: usize,
     pub rep: usize,
+    pub packed_def: bool,
+    pub packed_rep: bool,
     pub levels: &'a [u8],
     pub payload: &'a [u8],
 }
@@ -53,6 +55,8 @@ pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, repeate
     let mut rows = n;
     let mut rep = 0;
     let mut nulls = 0;
+    let mut packed_def = false;
+    let mut packed_rep = false;
     let mut levels = 0;
     if (kind != 2 && n > remaining) || n > 67108864 {
         return Err("inconsistent page size");
@@ -66,10 +70,12 @@ pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, repeate
         r.end(2, 0)?;
     } else if kind == 0 {
         encoding = r.integer(1, 2, 5)?;
-        if r.integer(2, 3, 5)? != 3 && optional {
-            return Err("expected hybrid definition levels");
-        }
-        if r.integer(3, 4, 5)? != 3 && repeated { return Err("expected hybrid repetition levels"); }
+        let def = r.integer(2, 3, 5)?;
+        let rep_encoding = r.integer(3, 4, 5)?;
+        packed_def = def == 4;
+        packed_rep = rep_encoding == 4;
+        if optional && !packed_def && def != 3 { return Err("unsupported definition encoding"); }
+        if repeated && !packed_rep && rep_encoding != 3 { return Err("unsupported repetition encoding"); }
         r.end(4, 0)?;
     } else {
         nulls = r.integer(1, 2, 5)?;
@@ -129,7 +135,7 @@ pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, repeate
     } else if begin < chunk.dictionary_bytes {
         return Err("missing dictionary page");
     }
-    Ok(Page { kind, n, encoding, nulls, rows, rep, levels: &body[..levels], payload })
+    Ok(Page { kind, n, encoding, nulls, rows, rep, packed_def, packed_rep, levels: &body[..levels], payload })
 }
 
 pub fn chunk<'a>(meta: &mut Reader, data: &'a [u8], path: &[String], typ: usize,

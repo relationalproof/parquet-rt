@@ -14,7 +14,7 @@ use crate::wire::{self, Chunk, Page};
 fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Field, chunk: &mut Chunk) -> Outcome<usize> {
     let width = desc.width;
     let mut scratch = Vec::new();
-    let Page { kind, n, encoding, nulls, levels, payload, .. } =
+    let Page { kind, n, encoding, nulls, levels, payload, packed_def, .. } =
         wire::page(r, remaining, desc.optional, false, width, chunk, &mut scratch)?;
     let mut payload = Reader::new(payload);
     if kind == 2 {
@@ -25,7 +25,13 @@ fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Fiel
     }
     let start = desc.valid.len();
     let mut present = n;
-    if desc.optional {
+    if desc.optional && packed_def {
+        present = 0;
+        for v in crate::levels::legacy(&mut payload, n, 1)? {
+            desc.valid.push(v == 1);
+            present += v as usize;
+        }
+    } else if desc.optional {
         let stream = if kind == 0 && (n > 0 || !payload.data.is_empty()) {
             let nbytes = u32::from_le_bytes(payload.take(4)?.try_into().unwrap()) as usize;
             payload.take(nbytes)?

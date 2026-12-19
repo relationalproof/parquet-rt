@@ -8,6 +8,7 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
             "RowGroup.sorting_columns", "SchemaElement.field_id"]
 
 [read]
+"Encoding.BIT_PACKED" = "test_packed_levels"
 "LogicalType.VARIANT" = "test_physical_fixtures"
 "LogicalType.GEOMETRY" = "test_physical_fixtures"
 "LogicalType.GEOGRAPHY" = "test_physical_fixtures"
