@@ -62,7 +62,8 @@ def features(passed):
         cols = []
         for direction in ("read", "write"):
             test = FEATURES[direction].get(key)
-            cols.append(f"[{test}](../{passed[test]})" if test else "—")
+            scope = "schema only · " if key.startswith(("LogicalType.", "ConvertedType.")) else ""
+            cols.append(f"[{scope}{test}](../{passed[test]})" if test else "—")
         rows.append(f"| `{key}` | {cols[0]} | {cols[1]} |")
     rev = revision(SPEC)
     return f"""# Feature evidence
@@ -75,8 +76,10 @@ measure a percentage of the full standard. See [scope](../README.md).
 
 The catalog expands the Thrift enums and unions selected in
 [features.toml](../conformance/features.toml) plus explicit metadata fields.
-RLE examples include hybrid repetition and definition levels. Integer annotations cover the tested
-signed legacy representation. No claim is made for all combinations.
+RLE examples include hybrid repetition and definition levels. Annotation links
+cover schema parsing, physical-type checks and preservation during rewrite.
+They do not establish logical value conversion, validation of individual
+values, all container layouts, or all combinations.
 
 | Item | Reader evidence | Writer evidence |
 |---|---|---|

@@ -2,6 +2,8 @@
 #![targets("x86_64-linux")]
 #![dialect(Rust)]
 
+mod annotation;
+pub use annotation::{Annotation, LogicalType};
 mod bounds;
 mod codec;
 mod compact;

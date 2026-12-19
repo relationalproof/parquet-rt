@@ -279,3 +279,27 @@ fn gzip_members() {
     bad[10] = 7;
     assert!(decompress(&bad, 3).is_err());
 }
+
+#[test]
+fn annotation_constraints() {
+    use LogicalType::{Decimal, Integer, Uuid};
+    let mut a = Annotation::default();
+    a.logical = Some(Decimal { scale: 2, precision: 10 });
+    assert!(a.check(Some(1), 4).is_err());
+    assert!(a.check(Some(2), 8).is_ok());
+    assert!(a.check(Some(7), 4).is_err());
+    assert!(a.check(Some(7), 5).is_ok());
+    a.scale = Some(1);
+    assert!(a.check(Some(2), 8).is_err());
+    a.logical = Some(Integer { bits: 12, signed: true });
+    assert!(a.check(Some(1), 4).is_err());
+    a.logical = Some(Uuid);
+    assert!(a.check(Some(7), 15).is_err());
+    a.logical = None;
+    a.converted = Some(21);
+    assert!(a.check(Some(7), 12).is_ok());
+    assert!(a.check(Some(7), 11).is_err());
+    for byte in [0, 5, 12, 0x15] {
+        assert!(a.field(&mut crate::compact::Reader::new(&[byte, 0]), 10, 12).is_err());
+    }
+}

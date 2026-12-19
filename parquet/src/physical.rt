@@ -6,6 +6,7 @@ use crate::{Outcome, compact::Reader, encoding, levels, wire};
 /// types use PLAIN bytes including the four-byte lengths of BYTE_ARRAY values.
 pub struct Leaf {
     pub path: Vec<String>,
+    pub annotations: Vec<crate::Annotation>,
     pub typ: usize,
     pub width: usize,
     pub max_def: usize,
@@ -27,13 +28,14 @@ impl PhysicalTable {
 }
 
 fn node(meta: &mut Reader, leaves: &mut Vec<Leaf>, left: &mut usize,
-        path: &mut Vec<String>, def: usize, rep: usize) -> Outcome<()> {
+        path: &mut Vec<String>, annotations: &mut Vec<crate::Annotation>, rep: usize, def: usize) -> Outcome<()> {
     if *left == 0 || path.len() >= 32 { return Err("invalid schema depth or count"); }
     *left -= 1;
     let mut typ = None;
     let mut len = 0;
     let mut repetition = None;
     let mut name = None;
+    let mut annotation = crate::Annotation::default();
     let mut children = 0;
     let mut prev = 0;
     loop {
@@ -46,10 +48,12 @@ fn node(meta: &mut Reader, leaves: &mut Vec<Leaf>, left: &mut usize,
             (4, 8) => name = Some(std::str::from_utf8(meta.binary()?).map_err(|_| "invalid UTF-8")?.to_string()),
             (5, 5) => children = meta.number()?,
             _ if id <= 5 => return Err("invalid schema field type"),
-            _ => meta.skip(ty, 0)?,
+            _ => annotation.field(meta, id, ty)?,
         }
         prev = id;
     }
+    annotation.check(typ, len)?;
+    annotations.push(annotation);
     let mode = repetition.ok_or("missing repetition type")?;
     if mode > 2 { return Err("unknown repetition type"); }
     let max_def = def + (mode != 0) as usize;
@@ -66,14 +70,15 @@ fn node(meta: &mut Reader, leaves: &mut Vec<Leaf>, left: &mut usize,
             _ => return Err("invalid physical type or width"),
         };
         leaves.push(Leaf {
-            path: path.clone(), typ, width, max_def, max_rep,
+            path: path.clone(), annotations: annotations.clone(), typ, width, max_def, max_rep,
             definitions: Vec::new(), repetitions: Vec::new(), values: Vec::new(),
         });
     } else {
         if children == 0 || children > *left { return Err("invalid group"); }
-        for _ in 0..children { node(meta, leaves, left, path, max_def, max_rep)?; }
+        for _ in 0..children { node(meta, leaves, left, path, annotations, max_rep, max_def)?; }
     }
     path.pop();
+    annotations.pop();
     Ok(())
 }
 
@@ -88,7 +93,8 @@ fn schema(meta: &mut Reader) -> Outcome<Vec<Leaf>> {
     let mut leaves = Vec::new();
     let mut left = count - 1;
     let mut path = Vec::new();
-    for _ in 0..children { node(meta, &mut leaves, &mut left, &mut path, 0, 0)?; }
+    let mut annotations = Vec::new();
+    for _ in 0..children { node(meta, &mut leaves, &mut left, &mut path, &mut annotations, 0, 0)?; }
     if left != 0 { return Err("trailing schema elements"); }
     Ok(leaves)
 }

@@ -1,15 +1,17 @@
 # Feature evidence
 
 Reference [parquet-format 2.14.0](https://github.com/apache/parquet-format/blob/04d56f291ff963e98bc37ab8100e2fc133ff583c/src/main/thrift/parquet.thrift).
-31 read and 27 write entries have passing examples
+56 read and 52 write entries have passing examples
 among 87 tracked items. Each link covers the **tested subset** only.
 A dash means no positive claim. Counts include legacy features and do not
 measure a percentage of the full standard. See [scope](../README.md).
 
 The catalog expands the Thrift enums and unions selected in
 [features.toml](../conformance/features.toml) plus explicit metadata fields.
-RLE examples include hybrid repetition and definition levels. Integer annotations cover the tested
-signed legacy representation. No claim is made for all combinations.
+RLE examples include hybrid repetition and definition levels. Annotation links
+cover schema parsing, physical-type checks and preservation during rewrite.
+They do not establish logical value conversion, validation of individual
+values, all container layouts, or all combinations.
 
 | Item | Reader evidence | Writer evidence |
 |---|---|---|
@@ -24,44 +26,44 @@ signed legacy representation. No claim is made for all combinations.
 | `FieldRepetitionType.REQUIRED` | [test_empty_pages](../conformance/test_pages.py) | [test_five_engines](../conformance/test_matrix.py) |
 | `FieldRepetitionType.OPTIONAL` | [test_null_page](../conformance/test_pages.py) | [test_write_table](../conformance/test_writer.py) |
 | `FieldRepetitionType.REPEATED` | [test_nested](../conformance/test_physical.py) | [test_nested](../conformance/test_physical.py) |
-| `LogicalType.STRING` | — | — |
-| `LogicalType.MAP` | — | — |
-| `LogicalType.LIST` | — | — |
+| `LogicalType.STRING` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `LogicalType.MAP` | [schema only · test_nested](../conformance/test_physical.py) | [schema only · test_nested](../conformance/test_physical.py) |
+| `LogicalType.LIST` | [schema only · test_nested](../conformance/test_physical.py) | [schema only · test_nested](../conformance/test_physical.py) |
 | `LogicalType.ENUM` | — | — |
-| `LogicalType.DECIMAL` | — | — |
-| `LogicalType.DATE` | — | — |
-| `LogicalType.TIME` | — | — |
-| `LogicalType.TIMESTAMP` | — | — |
-| `LogicalType.INTEGER` | — | — |
-| `LogicalType.UNKNOWN` | — | — |
-| `LogicalType.JSON` | — | — |
+| `LogicalType.DECIMAL` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `LogicalType.DATE` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `LogicalType.TIME` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `LogicalType.TIMESTAMP` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `LogicalType.INTEGER` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `LogicalType.UNKNOWN` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `LogicalType.JSON` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
 | `LogicalType.BSON` | — | — |
-| `LogicalType.UUID` | — | — |
-| `LogicalType.FLOAT16` | — | — |
+| `LogicalType.UUID` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `LogicalType.FLOAT16` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
 | `LogicalType.VARIANT` | — | — |
 | `LogicalType.GEOMETRY` | — | — |
 | `LogicalType.GEOGRAPHY` | — | — |
 | `LogicalType.FILE` | — | — |
-| `ConvertedType.UTF8` | — | — |
+| `ConvertedType.UTF8` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
 | `ConvertedType.MAP` | — | — |
 | `ConvertedType.MAP_KEY_VALUE` | — | — |
 | `ConvertedType.LIST` | — | — |
 | `ConvertedType.ENUM` | — | — |
-| `ConvertedType.DECIMAL` | — | — |
-| `ConvertedType.DATE` | — | — |
+| `ConvertedType.DECIMAL` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `ConvertedType.DATE` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
 | `ConvertedType.TIME_MILLIS` | — | — |
 | `ConvertedType.TIME_MICROS` | — | — |
-| `ConvertedType.TIMESTAMP_MILLIS` | — | — |
-| `ConvertedType.TIMESTAMP_MICROS` | — | — |
-| `ConvertedType.UINT_8` | — | — |
-| `ConvertedType.UINT_16` | — | — |
-| `ConvertedType.UINT_32` | — | — |
-| `ConvertedType.UINT_64` | — | — |
-| `ConvertedType.INT_8` | — | — |
-| `ConvertedType.INT_16` | — | — |
+| `ConvertedType.TIMESTAMP_MILLIS` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `ConvertedType.TIMESTAMP_MICROS` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `ConvertedType.UINT_8` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `ConvertedType.UINT_16` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `ConvertedType.UINT_32` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `ConvertedType.UINT_64` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `ConvertedType.INT_8` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `ConvertedType.INT_16` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
 | `ConvertedType.INT_32` | — | — |
-| `ConvertedType.INT_64` | [test_five_engines](../conformance/test_matrix.py) | — |
-| `ConvertedType.JSON` | — | — |
+| `ConvertedType.INT_64` | [schema only · test_five_engines](../conformance/test_matrix.py) | — |
+| `ConvertedType.JSON` | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
 | `ConvertedType.BSON` | — | — |
 | `ConvertedType.INTERVAL` | — | — |
 | `Encoding.PLAIN` | [test_five_engines](../conformance/test_matrix.py) | [test_five_engines](../conformance/test_matrix.py) |
@@ -99,4 +101,4 @@ signed legacy representation. No claim is made for all combinations.
 | `ColumnChunk.column_index_offset` | — | — |
 | `ColumnChunk.offset_index_offset` | — | — |
 | `RowGroup.sorting_columns` | — | — |
-| `SchemaElement.field_id` | — | — |
+| `SchemaElement.field_id` | [test_schema_annotations](../conformance/test_annotations.py) | [test_schema_annotations](../conformance/test_annotations.py) |

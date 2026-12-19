@@ -1,0 +1,54 @@
+"""Schema validation and preservation, without logical value conversion."""
+from decimal import Decimal
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from conformance.test_pages import PQR, CORPUS
+from conformance.test_physical import rewrite
+
+
+class Annotations(unittest.TestCase):
+    def test_schema_annotations(self):
+        examples = [
+            (pa.string(), "臺北"), (pa.date32(), -7), (pa.time32("ms"), 345),
+            (pa.time64("us"), 123456), (pa.time64("ns"), 123456789),
+            (pa.timestamp("ms", tz="UTC"), -42), (pa.timestamp("us", tz="UTC"), 999),
+            (pa.timestamp("ns"), -77), (pa.int8(), -128), (pa.int16(), -32768),
+            (pa.uint8(), 255), (pa.uint16(), 65535), (pa.uint32(), 2**32 - 1),
+            (pa.uint64(), 2**64 - 1), (pa.float16(), 0.5), (pa.json_(), '{"v":1}'),
+            (pa.uuid(), bytes(range(16))), (pa.null(), None),
+            (pa.decimal128(19, 5), Decimal("-1234567890.00005")),
+            (pa.decimal128(9, 3), Decimal("456.789")),
+        ]
+        fields = [pa.field(f"f{i}", t, metadata={b"PARQUET:field_id": str(300 + i).encode()})
+                  for i, (t, _) in enumerate(examples)]
+        table = pa.Table.from_arrays([pa.array([v, None], t) for t, v in examples], schema=pa.schema(fields))
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "in", Path(d) / "out"
+            pq.write_table(table, src, store_decimal_as_integer=True, store_schema=False)
+            result = rewrite(src, dst)
+            self.assertTrue(result.equals(table))
+            original, written = pq.ParquetFile(src).schema, pq.ParquetFile(dst).schema
+            self.assertTrue(original.equals(written))
+            for i, field in enumerate(result.schema):
+                self.assertEqual(field.metadata[b"PARQUET:field_id"], str(300 + i).encode())
+            self.assertTrue({"STRING", "INT", "DECIMAL", "TIMESTAMP", "TIME", "DATE", "UUID",
+                             "FLOAT16", "JSON", "UNKNOWN"}.issubset(
+                                 {written.column(i).logical_type.type for i in range(len(fields))}))
+            self.assertTrue({"UTF8", "DATE", "DECIMAL", "TIMESTAMP_MILLIS", "TIMESTAMP_MICROS",
+                             "INT_8", "INT_16", "UINT_8", "UINT_16", "UINT_32", "UINT_64", "JSON"}.issubset(
+                                 {written.column(i).converted_type for i in range(len(fields))}))
+
+    def test_invalid_logical_type(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = CORPUS / "data/int32_with_uuid_logical_type.parquet"
+            dst = Path(d) / "out"
+            result = subprocess.run([PQR, "physical", src, dst], capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b"logical type incompatible", result.stderr)
+            self.assertFalse(dst.exists())

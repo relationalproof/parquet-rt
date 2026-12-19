@@ -1,0 +1,141 @@
+//! Column annotations. These checks concern the schema, not the contents
+//! of individual values (for example JSON syntax or UTF-8 validity).
+use crate::{Outcome, compact::Reader};
+
+#[derive(Clone, Copy, Debug)]
+pub enum LogicalType {
+    String, Map, List, Enum,
+    Decimal { scale: usize, precision: usize },
+    Date,
+    Time { adjusted: bool, unit: usize },
+    Timestamp { adjusted: bool, unit: usize },
+    Integer { bits: u8, signed: bool },
+    Null, Json, Bson, Uuid, Float16,
+    Other(usize),
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Annotation {
+    pub field_id: Option<i32>,
+    pub converted: Option<usize>,
+    pub scale: Option<usize>,
+    pub precision: Option<usize>,
+    pub logical: Option<LogicalType>,
+}
+
+fn boolean(r: &mut Reader, prev: usize) -> Outcome<bool> {
+    let (id, ty) = r.field(prev)?;
+    if id != prev + 1 || (ty != 1 && ty != 2) { return Err("expected boolean field"); }
+    Ok(ty == 1)
+}
+
+fn end_union(r: &mut Reader, id: usize) -> Outcome<()> {
+    if r.field(id)?.0 != 0 { return Err("multiple union arms"); }
+    Ok(())
+}
+
+fn logical(r: &mut Reader) -> Outcome<LogicalType> {
+    use LogicalType::*;
+    let (id, ty) = r.field(0)?;
+    if ty != 12 { return Err("invalid logical type union"); }
+    let value = match id {
+        1 => String,
+        2 => Map,
+        3 => List,
+        4 => Enum,
+        5 => Decimal { scale: r.integer(0, 1, 5)?, precision: r.integer(1, 2, 5)? },
+        6 => Date,
+        7 | 8 => {
+            let adjusted = boolean(r, 0)?;
+            r.required(1, 2, 12)?;
+            let (unit, kind) = r.field(0)?;
+            if kind != 12 || unit > 3 { return Err("invalid time unit"); }
+            r.end(0, 0)?;
+            end_union(r, unit)?;
+            if id == 7 { Time { adjusted, unit } } else { Timestamp { adjusted, unit } }
+        }
+        10 => {
+            r.required(0, 1, 3)?;
+            Integer { bits: r.take(1)?[0], signed: boolean(r, 1)? }
+        }
+        11 => Null,
+        12 => Json,
+        13 => Bson,
+        14 => Uuid,
+        15 => Float16,
+        _ => Other(id),
+    };
+    r.end(if id == 5 || id == 7 || id == 8 || id == 10 { 2 } else { 0 }, 0)?;
+    end_union(r, id)?;
+    Ok(value)
+}
+
+fn decimal(typ: Option<usize>, width: usize, scale: usize, precision: usize) -> bool {
+    if precision == 0 || scale > precision || precision > 0x7fffffff { return false; }
+    match typ {
+        Some(1) => precision <= 9,
+        Some(2) => precision <= 18,
+        Some(6) => true,
+        Some(7) if width > 0 && width <= 536870912 => {
+            // floor(log10(2^(8*width-1) - 1)), using integer arithmetic.
+            let bits = (8 * width - 1) as u128;
+            precision as u128 <= bits * 301029995663981195 / 1000000000000000000
+        }
+        _ => false,
+    }
+}
+
+impl Annotation {
+    pub fn field(&mut self, r: &mut Reader, id: usize, ty: u8) -> Outcome<()> {
+        match (id, ty) {
+            (6, 5) => self.converted = Some(r.number()?),
+            (7, 5) => self.scale = Some(r.number()?),
+            (8, 5) => self.precision = Some(r.number()?),
+            (9, 5) => {
+                let z = r.varint()?;
+                if z > 0xffffffff { return Err("field id out of range"); }
+                self.field_id = Some((z >> 1) as i32 ^ -((z & 1) as i32));
+            }
+            (10, 12) => self.logical = Some(logical(r)?),
+            _ if id <= 10 => return Err("invalid annotation type"),
+            _ => r.skip(ty, 0)?,
+        }
+        Ok(())
+    }
+
+    pub fn check(&self, typ: Option<usize>, width: usize) -> Outcome<()> {
+        use LogicalType::*;
+        let valid = match self.logical {
+            Some(String | Enum | Json | Bson) => typ == Some(6),
+            Some(Map | List) => typ.is_none(),
+            Some(Decimal { scale, precision }) => {
+                decimal(typ, width, scale, precision) &&
+                    self.scale.unwrap_or(scale) == scale && self.precision.unwrap_or(precision) == precision
+            }
+            Some(Date) => typ == Some(1),
+            Some(Time { unit, .. }) => typ == Some(if unit == 1 { 1 } else { 2 }),
+            Some(Timestamp { .. }) => typ == Some(2),
+            Some(Integer { bits, .. }) => match bits {
+                8 | 16 | 32 => typ == Some(1),
+                64 => typ == Some(2),
+                _ => false,
+            },
+            Some(Uuid) => typ == Some(7) && width == 16,
+            Some(Float16) => typ == Some(7) && width == 2,
+            Some(Null) => typ.is_some(),
+            Some(Other(_)) | None => true,
+        };
+        if !valid { return Err("logical type incompatible with schema"); }
+        let legacy = match self.converted {
+            Some(0 | 4 | 19 | 20) => typ == Some(6),
+            Some(1..=3) => typ.is_none(),
+            Some(5) => decimal(typ, width, self.scale.unwrap_or(0), self.precision.unwrap_or(0)),
+            Some(6 | 7 | 11..=13 | 15..=17) => typ == Some(1),
+            Some(8..=10 | 14 | 18) => typ == Some(2),
+            Some(21) => typ == Some(7) && width == 12,
+            _ => true,
+        };
+        if !legacy { return Err("converted type incompatible with schema"); }
+        Ok(())
+    }
+}
