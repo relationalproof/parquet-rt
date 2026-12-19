@@ -28,6 +28,14 @@ fn narrow(value: i64, width: usize) -> i64 {
     if width == 4 { value as i32 as i64 } else { value }
 }
 
+// Eight 9–16 bit values occupy exactly 'bits' bytes. Two overlapping
+// loads give four values each, even when the halves meet mid-byte.
+fn halves(block: &[u8], bits: usize) -> (u64, u64) {
+    let lo = u64::from_le_bytes(block[..8].try_into().unwrap());
+    let hi = u64::from_le_bytes(block[bits-8..].try_into().unwrap()) >> (64-4*bits);
+    (lo, hi)
+}
+
 fn delta(r: &mut Reader, n: usize, width: usize, out: &mut Vec<i64>) -> Outcome<()> {
     let block = r.varint()?;
     let minis = r.varint()?;
@@ -94,15 +102,11 @@ fn delta(r: &mut Reader, n: usize, width: usize, out: &mut Vec<i64>) -> Outcome<
                         i += 8;
                     }
                 } else if bits <= 16 {
-                    // Eight residuals occupy exactly 'bits' bytes. Two
-                    // overlapping loads give four values each, including
-                    // widths whose middle value ends on a half byte.
                     let mask = (1u64 << bits) - 1;
                     while i + 8 <= count {
                         let start = i/8 * bits;
                         let block = &bytes[start..start+bits];
-                        let lo = u64::from_le_bytes(block[..8].try_into().unwrap());
-                        let hi = u64::from_le_bytes(block[bits-8..].try_into().unwrap()) >> (64-4*bits);
+                        let (lo, hi) = halves(block, bits);
                         let mut batch = [0i64; 8];
                         for j in 0..4 {
                             prev = narrow(prev.wrapping_add(min).wrapping_add(((lo >> (j*bits)) & mask) as i64), width);
@@ -263,6 +267,16 @@ fn hybrid_into<T: Copy>(bytes: &[u8], n: usize, count: usize, bits: usize,
                     };
                     let v = |k: usize| map((word >> (bits * k)) & mask);
                     out.extend_from_slice(&[v(0), v(1), v(2), v(3), v(4), v(5), v(6), v(7)]);
+                    i += 8;
+                }
+            } else if bits > 8 && bits <= 16 && count >= 1usize << bits {
+                let mask = (1usize << bits) - 1;
+                while i + 8 <= len {
+                    let pos = i / 8 * bits;
+                    let (lo, hi) = halves(&data[pos..pos+bits], bits);
+                    let v = |word: u64, k: usize| map(((word as usize) >> (bits*k)) & mask);
+                    out.extend_from_slice(&[v(lo, 0), v(lo, 1), v(lo, 2), v(lo, 3),
+                                            v(hi, 0), v(hi, 1), v(hi, 2), v(hi, 3)]);
                     i += 8;
                 }
             }

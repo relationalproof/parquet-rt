@@ -938,3 +938,22 @@ fn compact_dictionary_collision_limit() {
     assert_eq!(ids.len(), 60);
     assert_eq!(ids[59], 59);
 }
+
+#[test]
+fn wide_dictionary_ids() {
+    for bits in 9..=16 {
+        let count = 1usize << bits;
+        let dict: Vec<i64> = (0..count).map(|v| 7-v as i64).collect();
+        let mut ids: Vec<u64> = (0..24).map(|i| ((i*7919) % count) as u64).collect();
+        ids[7] = count as u64-1;
+        let mut data = vec![bits as u8, 7];
+        pack::pack(&mut data, &ids, bits);
+        for n in 17..=24 {
+            let expected: Vec<i64> = ids[..n].iter().map(|&i| dict[i as usize]).collect();
+            assert_eq!(encoding::dictionary(&data, n, &dict).unwrap(), expected);
+            assert!(encoding::dictionary(&data, n, &dict[..count-1]).is_err());
+        }
+        data.pop();
+        assert!(encoding::dictionary(&data, 24, &dict).is_err());
+    }
+}
