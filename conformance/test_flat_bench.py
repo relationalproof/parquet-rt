@@ -191,3 +191,37 @@ class FlatBench(unittest.TestCase):
                 period = 64 if kind == "dict" else 256
                 nums = [v for row in values if row for v in row if v is not None]
                 self.assertEqual(nums, [i % period for i in range(len(nums))])
+
+    def test_published_snappy_v2(self):
+        root = Path(__file__).resolve().parents[1]
+        path = root / "results/list-v2-snappy.csv"
+        revision = "5dad5dbbca78dec7e462e56e935fbae886454025"
+        expected, losses = flat.report(path, revision, lists=flat.V2_SNAPPY)
+        self.assertEqual((root / "reports/list-v2-snappy.md").read_text(), expected)
+        self.assertEqual(losses, 12)
+        with self.assertRaisesRegex(ValueError, "header"):
+            flat.load(path, lists="v2")
+        with tempfile.TemporaryDirectory() as d:
+            rows = list(csv.reader(path.read_text().splitlines()))
+            self.assertEqual(len(rows), 1 + 216 * 2 * bench.ROUNDS)
+            changed = Path(d) / "raw.csv"
+            for field, value in [("codec", "none"), ("compressed_data_pages", "-1"),
+                                 ("compressed_data_pages", "5"), ("command", "list-write")]:
+                row = rows[1].copy()
+                row[rows[0].index(field)] = value
+                with changed.open("w", newline="") as f:
+                    csv.writer(f).writerows([rows[0], row, *rows[2:]])
+                with self.assertRaises(ValueError):
+                    flat.load(changed, lists=flat.V2_SNAPPY)
+            for periodic in (False, True):
+                with changed.open("w", newline="") as f:
+                    writer = csv.writer(f)
+                    writer.writerow(rows[0])
+                    for row in rows[1:]:
+                        # Change every periodic page count, or only one read
+                        # of the same file. Each should fail independently.
+                        if (row[1].endswith(" periodic") if periodic else row is rows[1]):
+                            row = ["3", *row[1:]]
+                        writer.writerow(row)
+                with self.assertRaisesRegex(ValueError, "compressed page count"):
+                    flat.load(changed, lists=flat.V2_SNAPPY)
