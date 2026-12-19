@@ -8,6 +8,8 @@ from pathlib import Path
 
 import bench
 
+# Constant 8 MiB and 1,024 pages. Only the column and row-group counts vary.
+WIDTHS = {f"{n} columns": (1048576 // n, n, 8192, 1024) for n in (2, 8, 32, 128)}
 PROFILES = ("default", "reuse", "both-tuned", "glibc-only")
 SETTINGS = {"MALLOC_MMAP_THRESHOLD_": "134217728", "MALLOC_TRIM_THRESHOLD_": "268435456"}
 COLUMNS = ["profile", "case", "rows", "columns", "group_rows", "page_rows", "cpu", "engine",
@@ -31,7 +33,7 @@ def policies(segmented):
     return [p for p in PROFILES if not (segmented and p == "reuse")]
 
 
-def measure(cpu, path, segmented=False, growth=False):
+def measure(cpu, path, segmented=False, growth=False, cases=bench.CASES):
     # Always call the same validation and timed paths as bench.py. Use distinct
     # processes so glibc receives its thresholds before the Rust runtime starts.
     os.sched_setaffinity(0, {cpu})
@@ -42,7 +44,7 @@ def measure(cpu, path, segmented=False, growth=False):
         folder = Path(tmp)
         writer = csv.writer(dst, lineterminator="\n")
         writer.writerow(COLUMNS)
-        for name, shape in bench.CASES.items():
+        for name, shape in cases.items():
             for k in SETTINGS:
                 os.environ.pop(k, None)
             bench.ENGINES["rattle"] = (bench.RT, "")
@@ -59,7 +61,7 @@ def measure(cpu, path, segmented=False, growth=False):
                 dst.flush()
 
 
-def summary(path, segmented=False, round_id=None, growth=False):
+def summary(path, segmented=False, round_id=None, growth=False, cases=bench.CASES):
     if round_id is not None and round_id not in range(bench.ROUNDS):
         raise ValueError("unknown measurement round")
     samples = {}
@@ -77,7 +79,7 @@ def summary(path, segmented=False, round_id=None, growth=False):
             size = int(r["file_bytes"])
             if size <= 0 or sizes.setdefault((r["case"], writer), size) != size:
                 raise ValueError(f"inconsistent file size: {key}")
-            if (key in samples or int(r["ns"]) < 1 or shape != bench.CASES[r["case"]]
+            if (key in samples or int(r["ns"]) < 1 or shape != cases.get(r["case"])
                     or int(r["warmup"]) != (key[-1] < bench.WARMUP)):
                 raise ValueError(f"invalid sample: {key}")
             samples[key] = int(r["ns"])
@@ -87,7 +89,7 @@ def summary(path, segmented=False, round_id=None, growth=False):
     if segmented:
         lines = ["| Case | Op | Default | Both tuned | glibc only |", "|---|---|---:|---:|---:|"]
     misses = []
-    for case in bench.CASES:
+    for case in cases:
         for op in ("read", "write"):
             ratios = []
             for profile in policies(segmented):
@@ -126,10 +128,13 @@ if __name__ == "__main__":
                         help="use staged growth for fresh contiguous Rattle outputs")
     layout.add_argument("--segmented", action="store_true",
                         help="compare fresh owned segments in both drivers, without the reuse profile")
+    layout.add_argument("--widths", action="store_true",
+                        help="compare 2 to 128 columns at a fixed payload and page count")
     args = parser.parse_args()
+    cases = WIDTHS if args.widths else bench.CASES
     if args.measure:
-        measure(args.cpu, args.csv, args.segmented, args.growth)
-    report, misses = summary(args.csv, args.segmented, growth=args.growth)
+        measure(args.cpu, args.csv, args.segmented, args.growth, cases)
+    report, misses = summary(args.csv, args.segmented, growth=args.growth, cases=cases)
     print(report, end="")
     if args.strict and misses:
         raise SystemExit(f"Rattle did not beat the typed baseline: {misses}")

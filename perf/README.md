@@ -117,3 +117,20 @@ Both native readers and PyArrow check both writers before measurement. The last
 output of each timed process must equal the reference bytes for that engine.
 All readers time the same arrow-rs file. Compression ratios can differ across
 writers, so the [report](../reports/flat.md) includes output sizes.
+
+## Varying the number of columns
+
+The [width comparison](../reports/widths.md) uses the same required INT64
+drivers and four policies as the dense comparison. Build both CLIs first.
+The row group and page limits stay fixed at 8,192 and 1,024 rows. Varying
+the width changes the number of groups, while the input remains 8 MiB with
+128 chunks and 1,024 pages. The harness checks all nine reader and writer
+pairs for each shape before timing the low-level API.
+
+```sh
+python3 -m perf.compare --widths --cpu 6 --strict --measure .cache/widths.csv
+python3 -m perf.report --widths .cache/widths.csv "$(git rev-parse HEAD)" "$(lscpu | sed -n 's/^Model name: *//p')"
+```
+
+Omit `--measure` to validate an existing CSV. The width check requires its
+own complete matrix and leaves the dense, segmented and growth checks intact.

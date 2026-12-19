@@ -5,7 +5,7 @@ import statistics
 from pathlib import Path
 
 from bench import CASES, ROOT, ROUNDS, SAMPLES
-from perf.compare import policies, summary
+from perf.compare import WIDTHS, policies, summary
 
 FILES = (("allocator-matrix.csv", "Contiguous buffers"),
          ("growth-matrix.csv", "Contiguous buffers with staged growth"),
@@ -36,10 +36,10 @@ def latency(path):
     return "\n".join(rows)
 
 
-def section(path, title, segmented, growth=False):
-    table, misses = summary(path, segmented, growth=growth)
+def section(path, title, segmented, growth=False, cases=CASES):
+    table, misses = summary(path, segmented, growth=growth, cases=cases)
     groups = policies(segmented)
-    per_profile = len(CASES) * 2
+    per_profile = len(cases) * 2
     total = per_profile * len(groups)
     parts = [
         f"## {title}",
@@ -53,7 +53,7 @@ def section(path, title, segmented, growth=False):
         parts.append("Both drivers retain all owned segments. Joining is outside the timer. "
                      "The segmented API has no reuse mode and has a separate acceptance check.")
     parts.append(table.rstrip())
-    rounds = [summary(path, segmented, run, growth)[1] for run in range(ROUNDS)]
+    rounds = [summary(path, segmented, run, growth, cases)[1] for run in range(ROUNDS)]
     labels = ["Profile", "Pooled"] + [f"Round {i + 1}" for i in range(ROUNDS)] + ["Every round"]
     rows = ["| " + " | ".join(labels) + " |", "|---|" + "---:|" * (len(labels) - 1)]
     any_loss = set().union(*rounds)
@@ -67,9 +67,31 @@ def section(path, title, segmented, growth=False):
             f"- {case} {op} ({profile})" for case, op, profile in misses))
     else:
         parts.append("**Strict check passed**")
-    if not segmented:
+    if not segmented and any(name.startswith("64MiB") for name in cases):
         parts.append(latency(path))
     return "\n\n".join(parts)
+
+
+def widths(path, revision, cpu_model):
+    with path.open() as f:
+        cpus = {int(row["cpu"]) for row in csv.DictReader(f)}
+    table = section(path, "Fixed payload and page count", False, cases=WIDTHS)
+    return f"""# Multi-column INT64 versus typed arrow-rs
+
+[Driver revision](https://github.com/relationalproof/parquet-rt/tree/{revision}) · [Procedure](../perf/README.md)
+
+Shared {cpu_model}, CPU {cpus.pop()}. Each table contains 1,048,576 required INT64
+values in 1,024 uncompressed V1 PLAIN pages. Row groups contain 8,192 rows.
+As column count increases, row group count falls from 64 to 1. Each file
+still contains 128 column chunks. Both readers use the same arrow-rs file.
+
+Ratios are arrow-rs median time divided by parquet-rt median time. Above 1
+favors parquet-rt. Each round uses 6 warmups and 12 measured calls. The strict
+check requires a lead in every pooled cell. The last column of the second
+table counts comparisons that also led in each individual round.
+
+{table}
+"""
 
 
 def render(revision, cpu_model, folder=ROOT / "results"):
@@ -103,5 +125,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("revision")
     parser.add_argument("cpu_model")
+    parser.add_argument("--widths", type=Path)
     args = parser.parse_args()
-    print(render(args.revision, args.cpu_model), end="")
+    if args.widths:
+        print(widths(args.widths, args.revision, args.cpu_model), end="")
+    else:
+        print(render(args.revision, args.cpu_model), end="")
