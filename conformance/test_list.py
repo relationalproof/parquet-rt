@@ -148,6 +148,53 @@ class Lists(unittest.TestCase):
             run(reader, "list-read", self.dst, self.out, "1")
             self.assertEqual(self.src.read_bytes(), self.out.read_bytes())
 
+    def test_list_dictionary_prefix(self):
+        # Page two has no values. Page three exceeds the limit inside
+        # one list. Page four only uses old keys but must stay PLAIN.
+        rows = [[7, None, 8], [], None, [None], list(range(65537)), [7, None], [], [8], [4], [None]]
+        self.src.write_bytes(transport(rows))
+        for cmd, v2, crc in (("list-write", False, False), ("list-v2-write", True, True),
+                             ("list-v2-nocrc-write", True, False)):
+            for codec in ("none", "snappy"):
+                with self.subTest(cmd=cmd, codec=codec):
+                    run(PQR, cmd, self.src, self.dst, "2", "8", "2", "dict", codec)
+                    data = self.dst.read_bytes()
+                    groups = footer(data).row_groups
+                    self.assertEqual([g.num_rows for g in groups], [8, 2])
+                    for rg, keys, codes, counts in zip(groups, ([7, 8], [4]), ([8, 8, 0, 0], [8]),
+                                                       ([4, 2, 65539, 2], [2]), strict=True):
+                        col = rg.columns[0].meta_data
+                        self.assertEqual(set(col.encodings), {0, 3, 8})
+                        pos = col.dictionary_page_offset
+                        raw = 0
+                        for i, code in enumerate([None, *codes]):
+                            h, n = parse(spec.PageHeader, data[pos:pos+256])
+                            body = data[pos+n:pos+n+h.compressed_page_size]
+                            if crc:
+                                self.assertEqual(h.crc & 0xffffffff, zlib.crc32(body))
+                            else:
+                                self.assertIsNone(h.crc)
+                            if i == 0:
+                                self.assertEqual((h.type, h.dictionary_page_header.num_values), (2, len(keys)))
+                                if codec == "snappy":
+                                    body = pa.Codec(codec).decompress(body, h.uncompressed_page_size, asbytes=True)
+                                self.assertEqual(body, struct.pack(f"<{len(keys)}q", *keys))
+                            else:
+                                if i == 1:
+                                    self.assertEqual(pos, col.data_page_offset)
+                                p = h.data_page_header_v2 if v2 else h.data_page_header
+                                self.assertEqual((h.type, p.encoding, p.num_values), (3 if v2 else 0, code, counts[i-1]))
+                                if v2:
+                                    self.assertEqual(p.num_rows, 2)
+                            pos += n+h.compressed_page_size
+                            raw += n+h.uncompressed_page_size
+                        self.assertEqual((pos-col.dictionary_page_offset, raw, raw),
+                                         (col.total_compressed_size, col.total_uncompressed_size, rg.total_byte_size))
+                    self.assertEqual(pq.read_table(self.dst, page_checksum_verification=True).column(0).to_pylist(), rows)
+                    for reader in (PQR, RS):
+                        run(reader, "list-reuse-read", self.dst, self.out, "2")
+                        self.assertEqual(self.out.read_bytes(), self.src.read_bytes())
+
     def test_list_encoded_reads(self):
         rows = [None, [], [None], [1, None, 4], [-3]*510, [None, -4]]*27
         table = pa.table({"events": pa.array(rows, pa.list_(pa.int64()))})

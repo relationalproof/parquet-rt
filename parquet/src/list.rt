@@ -309,8 +309,8 @@ impl ListI64 {
         self.write_encoded(out, group, page_rows, Encoding::Plain, codec)
     }
 
-    /// Dictionary selection is local to each row group. Empty dictionaries
-    /// and groups exceeding the bounded hash table fall back to PLAIN.
+    /// Each row group starts a new dictionary. On overflow, switch to
+    /// PLAIN at the beginning of the page containing the first rejected key.
     pub fn write_encoded(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
                          encoding: Encoding, codec: Compression) -> Outcome<()> {
         self.write_pages(out, group, page_rows, encoding, codec, Pages::V1)
@@ -365,7 +365,27 @@ impl ListI64 {
             let base = pos;
             let total = self.definitions[first..limit].iter().filter(|&&d| d == 3).count();
             let dict = if encoding == Encoding::Dictionary {
-                crate::flat::dictionary(&self.values[pos..pos+total], |_| 0)
+                crate::flat::dictionary(&self.values[pos..pos+total], |accepted| {
+                    // The key limit counts values, but a page can end only
+                    // after a complete row, including any null elements.
+                    let mut covered = 0;
+                    let mut seen = 0;
+                    let mut remaining = 0;
+                    for i in first..limit {
+                        if self.repetitions[i] == 0 {
+                            if remaining == 0 {
+                                covered = seen;
+                                remaining = page_rows;
+                            }
+                            remaining -= 1;
+                        }
+                        if self.definitions[i] == 3 {
+                            if seen == accepted { break; }
+                            seen += 1;
+                        }
+                    }
+                    covered
+                })
             } else { None };
             if let Some((keys, _)) = &dict {
                 body.clear();
@@ -393,10 +413,12 @@ impl ListI64 {
                 pack(&mut body, defs, 2, take, v2);
                 let definitions = body.len() - repetitions;
                 let values = &self.values[pos..pos+present];
+                let active = dict.as_ref().filter(|(_, ids)| pos-base+present <= ids.len());
+                let code = if code == 8 && active.is_none() { 0 } else { code };
                 // Preserve compression of the levels even if sampled INT64
                 // values are diverse enough to skip the Snappy match finder.
                 let literal = !v2 && code == 0 && codec == Compression::Snappy && crate::flat::diverse(values);
-                if let Some((keys, ids)) = &dict {
+                if let Some((keys, ids)) = active {
                     crate::flat::pack_ids(&mut body, &ids[pos-base..pos-base+present], keys.len());
                 } else if encoding == Encoding::Delta {
                     crate::pack::delta(values, 8, &mut body);
