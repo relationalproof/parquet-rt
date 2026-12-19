@@ -6,6 +6,8 @@ pub struct Page<'a> {
     pub n: usize,
     pub encoding: usize,
     pub nulls: usize,
+    pub rows: usize,
+    pub rep: usize,
     pub levels: &'a [u8],
     pub payload: &'a [u8],
 }
@@ -17,13 +19,13 @@ pub struct Chunk {
     pub dictionary_bytes: usize,
 }
 
-pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, width: usize,
+pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, repeated: bool, width: usize,
                 chunk: &mut Chunk, decoded: &'a mut Vec<u8>) -> Outcome<Page<'a>> {
     let begin = r.pos;
     let codec = chunk.codec;
     let kind = r.integer(0, 1, 5)?;
     if kind == 2 {
-        if begin != 0 || chunk.dictionary_bytes == 0 {
+        if begin != 0 {
             return Err("unexpected dictionary page");
         }
     } else if kind != 0 && kind != 3 {
@@ -48,6 +50,8 @@ pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, width: 
         return Err("wrong page header");
     }
     let n = r.integer(0, 1, 5)?;
+    let mut rows = n;
+    let mut rep = 0;
     let mut nulls = 0;
     let mut levels = 0;
     if (kind != 2 && n > remaining) || n > 67108864 {
@@ -65,16 +69,19 @@ pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, width: 
         if r.integer(2, 3, 5)? != 3 && optional {
             return Err("expected hybrid definition levels");
         }
-        r.integer(3, 4, 5)?;
+        if r.integer(3, 4, 5)? != 3 && repeated { return Err("expected hybrid repetition levels"); }
         r.end(4, 0)?;
     } else {
         nulls = r.integer(1, 2, 5)?;
-        if nulls > n || r.integer(2, 3, 5)? != n {
+        rows = r.integer(2, 3, 5)?;
+        if nulls > n || rows > n || (!repeated && rows != n) {
             return Err("invalid V2 row or null count");
         }
         encoding = r.integer(3, 4, 5)?;
         levels = r.integer(4, 5, 5)?;
-        if r.integer(5, 6, 5)? != 0 {
+        rep = r.integer(5, 6, 5)?;
+        levels += rep;
+        if !repeated && rep != 0 {
             return Err("unsupported V2 encoding or levels");
         }
         let (id, ty) = r.field(6)?;
@@ -113,16 +120,19 @@ pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, width: 
         &body[levels..]
     };
     if kind == 2 {
+        // Older writers sometimes point data_page_offset at the initial
+        // dictionary and omit dictionary_page_offset entirely.
+        if chunk.dictionary_bytes == 0 { chunk.dictionary_bytes = r.pos; }
         if r.pos != chunk.dictionary_bytes {
             return Err("dictionary size differs from data offset");
         }
     } else if begin < chunk.dictionary_bytes {
         return Err("missing dictionary page");
     }
-    Ok(Page { kind, n, encoding, nulls, levels: &body[..levels], payload })
+    Ok(Page { kind, n, encoding, nulls, rows, rep, levels: &body[..levels], payload })
 }
 
-pub fn chunk<'a>(meta: &mut Reader, data: &'a [u8], name: &str, typ: usize,
+pub fn chunk<'a>(meta: &mut Reader, data: &'a [u8], path: &[String], typ: usize,
                  next: &mut usize, left: usize) -> Outcome<(Reader<'a>, Chunk, usize)> {
     let (id, ty) = meta.field(0)?;
     if id != 2 || ty != 6 {
@@ -138,8 +148,11 @@ pub fn chunk<'a>(meta: &mut Reader, data: &'a [u8], name: &str, typ: usize,
         meta.number()?;
     }
     meta.required(2, 3, 9)?;
-    if meta.list(8)? != 1 || meta.binary()? != name.as_bytes() {
-        return Err("wrong column path");
+    if meta.list(8)? != path.len() { return Err("invalid path length"); }
+    for name in path {
+        if meta.binary()? != name.as_bytes() {
+            return Err("wrong column path");
+        }
     }
     let codec = meta.integer(3, 4, 5)?;
     if codec != 0 && codec != 1 && codec != 7 {

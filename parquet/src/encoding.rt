@@ -100,12 +100,17 @@ pub fn dictionary(bytes: &[u8], n: usize, dict: &[i64]) -> Outcome<Vec<i64>> {
 
 pub fn indices(bytes: &[u8], n: usize, count: usize) -> Outcome<Vec<usize>> {
     let mut r = Reader::new(bytes);
-    let mut out = Vec::with_capacity(n.min(16384));
-    if n == 0 && bytes.is_empty() { return Ok(out); }
+    if n == 0 && bytes.is_empty() { return Ok(Vec::new()); }
     let bits = r.take(1)?[0] as usize;
     if bits > 32 {
         return Err("invalid dictionary bit width");
     }
+    hybrid(&bytes[1..], n, count, bits)
+}
+
+pub fn hybrid(bytes: &[u8], n: usize, count: usize, bits: usize) -> Outcome<Vec<usize>> {
+    let mut out = Vec::with_capacity(n.min(16384));
+    let mut r = Reader::new(bytes);
     while out.len() < n {
         let header = r.varint()?;
         let run = header >> 1;

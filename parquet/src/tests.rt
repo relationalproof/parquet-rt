@@ -196,3 +196,24 @@ fn invalid_delta_strings() {
     assert!(byte_arrays(&trailing, 1, false, 0, &mut Vec::new()).is_err());
     assert!(byte_arrays(&trailing, 1, false, 4, &mut Vec::new()).is_err());
 }
+
+#[test]
+fn physical_accessors_and_truncation() {
+    let input = encode(&[col("tag", &[4, 5, 9])], 2, 1).unwrap();
+    let raw = decode_physical(&input).unwrap();
+    assert_eq!(raw.rows(), 3);
+    assert_eq!(raw.columns()[0].path[0], "tag");
+    assert_eq!(raw.columns()[0].values.len(), 24);
+    assert_eq!(decode(&encode_physical(&raw).unwrap()).unwrap()[0].values, vec![4, 5, 9]);
+    for i in 0..input.len() {
+        assert!(decode_physical(&input[..i]).is_err());
+    }
+    for i in 4..input.len() - 8 {
+        let mut bad = input.clone();
+        bad[i] ^= 0x7f;
+        if let Ok(table) = decode_physical(&bad) {
+            let bytes = encode_physical(&table).unwrap();
+            assert!(decode_physical(&bytes).is_ok());
+        }
+    }
+}

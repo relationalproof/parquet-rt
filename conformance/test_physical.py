@@ -11,6 +11,9 @@ from conformance.test_pages import PQR, CORPUS
 
 PHYSICAL = {f"data/{name}.parquet" for name in (
     "delta_byte_array", "delta_encoding_optional_column", "delta_encoding_required_column",
+    "alltypes_tiny_pages", "datapage_v2.snappy", "list_columns", "map_no_value",
+    "nested_lists.snappy", "nested_maps.snappy", "nonnullable.impala", "null_list",
+    "nullable.impala", "nulls.snappy", "old_list_structure", "repeated_primitive_no_list",
     "alltypes_tiny_pages_plain", "binary", "binary_truncated_min_max", "bson",
     "byte_array_decimal", "datapage_v2_empty_datapage.snappy", "delta_binary_packed",
     "dict-page-offset-zero", "fixed_length_byte_array", "fixed_length_decimal",
@@ -100,4 +103,22 @@ class Physical(unittest.TestCase):
                         table = pa.table({"a": pa.array(items, typ), "b": pa.array([None] * len(items), typ)})
                         pq.write_table(table, src, use_dictionary=False, column_encoding=enc,
                                        data_page_version="2.0", row_group_size=257)
+                        self.assertTrue(rewrite(src, dst).equals(table))
+
+    def test_nested(self):
+        table = pa.table({
+            "lists": pa.array([None, [], [None], [[], [None, 0]], [[1, 2], []]] * 65,
+                              pa.list_(pa.list_(pa.int32()))),
+            "maps": pa.array([None, [], [("abc", None)], [("x", 1), ("y", 2)], []] * 65,
+                             pa.map_(pa.string(), pa.int64())),
+            "structs": pa.array([None, {"a": None}, {"a": True}, None, {"a": False}] * 65),
+        })
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "in", Path(d) / "out"
+            for version in ("1.0", "2.0"):
+                for dictionary in (False, True):
+                    with self.subTest(version=version, dictionary=dictionary):
+                        pq.write_table(table, src, row_group_size=103, data_page_size=64,
+                                       write_batch_size=8, data_page_version=version,
+                                       use_dictionary=dictionary, write_page_checksum=True)
                         self.assertTrue(rewrite(src, dst).equals(table))

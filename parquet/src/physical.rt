@@ -5,11 +5,13 @@ use crate::{Outcome, compact::Reader, encoding, levels, wire};
 /// Dense values omit null slots. Each BOOLEAN occupies one byte here. Other
 /// types use PLAIN bytes including the four-byte lengths of BYTE_ARRAY values.
 pub struct Leaf {
-    pub name: String,
+    pub path: Vec<String>,
     pub typ: usize,
     pub width: usize,
-    pub optional: bool,
-    pub valid: Vec<bool>,
+    pub max_def: usize,
+    pub max_rep: usize,
+    pub definitions: Vec<u8>,
+    pub repetitions: Vec<u8>,
     pub values: Vec<u8>,
 }
 
@@ -24,36 +26,70 @@ impl PhysicalTable {
     pub fn columns(&self) -> &[Leaf] { &self.leaves }
 }
 
-fn schema(meta: &mut Reader) -> Outcome<Vec<Leaf>> {
-    meta.required(1, 2, 9)?;
-    let count = meta.list(12)?;
-    meta.required(0, 4, 8)?;
-    meta.binary()?;
-    if count < 2 || meta.integer(4, 5, 5)? != count - 1 {
-        return Err("expected flat schema");
+fn node(meta: &mut Reader, leaves: &mut Vec<Leaf>, left: &mut usize,
+        path: &mut Vec<String>, def: usize, rep: usize) -> Outcome<()> {
+    if *left == 0 || path.len() >= 32 { return Err("invalid schema depth or count"); }
+    *left -= 1;
+    let mut typ = None;
+    let mut len = 0;
+    let mut repetition = None;
+    let mut name = None;
+    let mut children = 0;
+    let mut prev = 0;
+    loop {
+        let (id, ty) = meta.field(prev)?;
+        if id == 0 { break; }
+        match (id, ty) {
+            (1, 5) => typ = Some(meta.number()?),
+            (2, 5) => len = meta.number()?,
+            (3, 5) => repetition = Some(meta.number()?),
+            (4, 8) => name = Some(std::str::from_utf8(meta.binary()?).map_err(|_| "invalid UTF-8")?.to_string()),
+            (5, 5) => children = meta.number()?,
+            _ if id <= 5 => return Err("invalid schema field type"),
+            _ => meta.skip(ty, 0)?,
+        }
+        prev = id;
     }
-    meta.end(5, 0)?;
-    let mut leaves = Vec::new();
-    for _ in 1..count {
-        let typ = meta.integer(0, 1, 5)?;
+    let mode = repetition.ok_or("missing repetition type")?;
+    if mode > 2 { return Err("unknown repetition type"); }
+    let max_def = def + (mode != 0) as usize;
+    let max_rep = rep + (mode == 2) as usize;
+    path.push(name.ok_or("unnamed field")?);
+    if let Some(typ) = typ {
+        if children != 0 { return Err("leaf with children"); }
         let width = match typ {
             0 | 6 => 0,
             1 | 4 => 4,
             2 | 5 => 8,
             3 => 12,
-            7 => meta.integer(1, 2, 5)?,
-            _ => return Err("unknown physical type"),
+            7 if len > 0 && len <= 536870912 => len,
+            _ => return Err("invalid physical type or width"),
         };
-        if typ == 7 && (width == 0 || width > 536870912) {
-            return Err("invalid fixed width");
-        }
-        let rep = meta.integer(if typ == 7 { 2 } else { 1 }, 3, 5)?;
-        if rep > 1 { return Err("repeated leaf"); }
-        meta.required(3, 4, 8)?;
-        let name = std::str::from_utf8(meta.binary()?).map_err(|_| "invalid UTF-8")?.to_string();
-        meta.end(4, 0)?;
-        leaves.push(Leaf { name, typ, width, optional: rep == 1, valid: Vec::new(), values: Vec::new() });
+        leaves.push(Leaf {
+            path: path.clone(), typ, width, max_def, max_rep,
+            definitions: Vec::new(), repetitions: Vec::new(), values: Vec::new(),
+        });
+    } else {
+        if children == 0 || children > *left { return Err("invalid group"); }
+        for _ in 0..children { node(meta, leaves, left, path, max_def, max_rep)?; }
     }
+    path.pop();
+    Ok(())
+}
+
+fn schema(meta: &mut Reader) -> Outcome<Vec<Leaf>> {
+    meta.required(1, 2, 9)?;
+    let count = meta.list(12)?;
+    meta.required(0, 4, 8)?;
+    meta.binary()?;
+    let children = meta.integer(4, 5, 5)?;
+    if children == 0 || count <= children { return Err("empty or incomplete schema"); }
+    meta.end(5, 0)?;
+    let mut leaves = Vec::new();
+    let mut left = count - 1;
+    let mut path = Vec::new();
+    for _ in 0..children { node(meta, &mut leaves, &mut left, &mut path, 0, 0)?; }
+    if left != 0 { return Err("trailing schema elements"); }
     Ok(leaves)
 }
 
@@ -142,26 +178,75 @@ impl Dictionary {
     }
 }
 
+fn bit_width(max: usize) -> usize {
+    (usize::BITS - max.leading_zeros()) as usize
+}
+
+// V1 prefixes each non-empty level stream with a byte count. V2 stores
+// both lengths in the page header, outside the compressed values.
+fn read_levels(max: usize, n: usize, v2: bool, bytes: &[u8], r: &mut Reader, out: &mut Vec<u8>) -> Outcome<usize> {
+    if max == 0 {
+        if !bytes.is_empty() { return Err("unexpected levels"); }
+        return Ok(n);
+    }
+    let stream = if v2 || (n == 0 && r.data.is_empty()) { bytes } else {
+        let len = u32::from_le_bytes(r.take(4)?.try_into().unwrap()) as usize;
+        r.take(len)?
+    };
+    let mut hits = 0;
+    for level in encoding::hybrid(stream, n, max + 1, bit_width(max))? {
+        if level == max { hits += 1; }
+        out.push(level as u8);
+    }
+    Ok(hits)
+}
+
+fn write_levels(body: &mut Vec<u8>, max: usize, levels: &[u8]) {
+    if max == 0 { return; }
+    let begin = body.len();
+    body.extend_from_slice(&[0; 4]);
+    let bits = bit_width(max);
+    crate::write::varint(body, ((levels.len() + 7) / 8) * 2 + 1);
+    for group in levels.chunks(8) {
+        let mut word = 0u64;
+        for (i, &level) in group.iter().enumerate() {
+            word |= (level as u64) << (bits * i);
+        }
+        body.extend_from_slice(&word.to_le_bytes()[..bits]);
+    }
+    let length = (body.len() - begin - 4) as u32;
+    body[begin..begin + 4].copy_from_slice(&length.to_le_bytes());
+}
+
 fn chunk(meta: &mut Reader, data: &[u8], leaf: &mut Leaf, next: &mut usize, left: usize) -> Outcome<usize> {
-    let (mut pages, mut state, n) = wire::chunk(meta, data, &leaf.name, leaf.typ, next, left)?;
+    let limit = if leaf.max_rep > 0 { 67108864 - leaf.repetitions.len() } else { left };
+    let (mut pages, mut state, n) = wire::chunk(meta, data, &leaf.path, leaf.typ, next, limit)?;
+    let mut rows = 0;
     let mut dict = Dictionary { bytes: Vec::new(), offsets: Vec::new() };
     let mut count = 0;
     while pages.pos < pages.data.len() {
         let mut scratch = Vec::new();
-        let p = wire::page(&mut pages, n - count, leaf.optional, leaf.width, &mut state, &mut scratch)?;
+        let p = wire::page(&mut pages, n - count, leaf.max_def != 0, leaf.max_rep != 0, leaf.width, &mut state, &mut scratch)?;
         if p.kind == 2 {
             dict.load(p.payload, p.n, leaf)?;
             continue;
         }
         let mut r = Reader::new(p.payload);
-        let mut present = p.n;
-        if leaf.optional {
-            let stream = if p.kind == 0 && (p.n > 0 || !p.payload.is_empty()) {
-                let len = u32::from_le_bytes(r.take(4)?.try_into().unwrap()) as usize;
-                r.take(len)?
-            } else { p.levels };
-            present = levels::append(stream, p.n, &mut leaf.valid)?;
-        } else if !p.levels.is_empty() { return Err("unexpected definition levels"); }
+        let begin = leaf.repetitions.len();
+        read_levels(leaf.max_rep, p.n, p.kind == 3, &p.levels[..p.rep], &mut r, &mut leaf.repetitions)?;
+        let present = read_levels(leaf.max_def, p.n, p.kind == 3, &p.levels[p.rep..], &mut r, &mut leaf.definitions)?;
+        let mut starts = p.n;
+        if leaf.max_rep > 0 {
+            starts = 0;
+            for &level in &leaf.repetitions[begin..] {
+                if level == 0 { starts += 1; }
+            }
+            if (count == 0 || p.kind == 3) && p.n > 0 && leaf.repetitions[begin] != 0 {
+                return Err("chunk or V2 page begins inside a record");
+            }
+        }
+        if p.kind == 3 && starts != p.rows { return Err("inconsistent page rows"); }
+        rows += starts;
         if p.kind == 3 && p.n - present != p.nulls { return Err("inconsistent null count"); }
         if p.encoding == 8 || p.encoding == 2 {
             dict.expand(&p.payload[r.pos..], present, &mut leaf.values)?;
@@ -171,7 +256,7 @@ fn chunk(meta: &mut Reader, data: &[u8], leaf: &mut Leaf, next: &mut usize, left
         count += p.n;
     }
     if count != n || state.budget != 0 { return Err("incomplete chunk"); }
-    Ok(n)
+    Ok(rows)
 }
 
 /// Read all eight physical types, preserving the serialized schema.
@@ -206,7 +291,7 @@ pub fn decode_physical(file: &[u8]) -> Outcome<PhysicalTable> {
 /// Re-encode physical values as a single uncompressed PLAIN row group.
 /// Preserves schema annotations, omits statistics and file key-value metadata.
 pub fn encode_physical(table: &PhysicalTable) -> Outcome<Vec<u8>> {
-    use crate::write::{int, structs, varint, chunk_meta};
+    use crate::write::{int, structs, chunk_meta};
     let mut out = b"PAR1".to_vec();
     let mut footer = Vec::new();
     int(&mut footer, 0x15, 1);
@@ -218,17 +303,9 @@ pub fn encode_physical(table: &PhysicalTable) -> Outcome<Vec<u8>> {
         for leaf in &table.leaves {
             let offset = out.len();
             let mut body = Vec::new();
-            if leaf.optional {
-                body.resize(4, 0);
-                varint(&mut body, ((table.rows + 7) / 8) * 2 + 1);
-                for group in leaf.valid.chunks(8) {
-                    let mut byte = 0;
-                    for (i, &v) in group.iter().enumerate() { byte |= (v as u8) << i; }
-                    body.push(byte);
-                }
-                let len = (body.len() - 4) as u32;
-                body[..4].copy_from_slice(&len.to_le_bytes());
-            }
+            let count = if leaf.max_def == 0 { table.rows } else { leaf.definitions.len() };
+            write_levels(&mut body, leaf.max_rep, &leaf.repetitions);
+            write_levels(&mut body, leaf.max_def, &leaf.definitions);
             if leaf.typ == 0 {
                 for group in leaf.values.chunks(8) {
                     let mut byte = 0;
@@ -243,10 +320,10 @@ pub fn encode_physical(table: &PhysicalTable) -> Outcome<Vec<u8>> {
             int(&mut out, 0x15, body.len());
             int(&mut out, 0x15, body.len());
             out.push(0x2c);
-            int(&mut out, 0x15, table.rows);
+            int(&mut out, 0x15, count);
             out.extend_from_slice(&[0x15, 0, 0x15, 6, 0x15, 6, 0, 0]);
             out.extend_from_slice(&body);
-            chunk_meta(&mut footer, &leaf.name, leaf.typ, table.rows, offset, out.len() - offset);
+            chunk_meta(&mut footer, &leaf.path, leaf.typ, count, offset, out.len() - offset);
         }
         int(&mut footer, 0x16, out.len() - 4);
         int(&mut footer, 0x16, table.rows);

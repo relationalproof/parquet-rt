@@ -14,8 +14,8 @@ use crate::wire::{self, Chunk, Page};
 fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Field, chunk: &mut Chunk) -> Outcome<usize> {
     let width = desc.width;
     let mut scratch = Vec::new();
-    let Page { kind, n, encoding, nulls, levels, payload } =
-        wire::page(r, remaining, desc.optional, width, chunk, &mut scratch)?;
+    let Page { kind, n, encoding, nulls, levels, payload, .. } =
+        wire::page(r, remaining, desc.optional, false, width, chunk, &mut scratch)?;
     let mut payload = Reader::new(payload);
     if kind == 2 {
         for _ in 0..n {
@@ -84,7 +84,7 @@ fn plain_value(payload: &mut Reader, width: usize) -> Outcome<i64> {
 }
 
 fn chunk(meta: &mut Reader, data: &[u8], col: &mut Column, next: &mut usize, left: usize, desc: &mut Field) -> Outcome<usize> {
-    let (mut pages, mut state, n) = wire::chunk(meta, data, &col.name, desc.width / 4, next, left)?;
+    let (mut pages, mut state, n) = wire::chunk(meta, data, std::slice::from_ref(&col.name), desc.width / 4, next, left)?;
     let mut count = 0;
     // Empty pages can occur anywhere. The header still consumes bytes.
     while pages.pos < pages.data.len() {
