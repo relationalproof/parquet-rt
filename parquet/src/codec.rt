@@ -47,6 +47,18 @@ fn snappy(r: &mut Reader, out: &mut Vec<u8>, size: usize) -> Outcome<()> {
                 let offset = ((tag & 224) << 3) | little(r, 1)?;
                 copy(out, size, offset, 4 + ((tag >> 2) & 7))?;
             }
+            2 if tag == 254 => {
+                // Consecutive full-length copies at the same distance form
+                // one repeating sequence, even when the copies overlap.
+                let distance = r.take(2)?;
+                let mut n = 64;
+                while r.data.len() - r.pos >= 3 && r.data[r.pos] == 254
+                    && &r.data[r.pos + 1..r.pos + 3] == distance {
+                    n += 64;
+                    r.pos += 3;
+                }
+                copy(out, size, u16::from_le_bytes(distance.try_into().unwrap()) as usize, n)?;
+            }
             k => {
                 let offset = little(r, 1 << (k - 1))?;
                 copy(out, size, offset, 1 + (tag >> 2))?;

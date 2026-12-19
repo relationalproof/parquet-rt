@@ -186,7 +186,8 @@ pub fn block(codec: Compression, input: &[u8]) -> Vec<u8> {
         out.extend_from_slice(&(input.len() as u32).to_be_bytes());
         out.extend_from_slice(&[0; 4]);
     }
-    if codec == Compression::Snappy { crate::write::varint(&mut out, input.len()); }
+    let snappy = codec == Compression::Snappy;
+    if snappy { crate::write::varint(&mut out, input.len()); }
     let gzip = codec == Compression::Gzip;
     let mut bits = BitWriter::default();
     if gzip {
@@ -205,11 +206,19 @@ pub fn block(codec: Compression, input: &[u8]) -> Vec<u8> {
         let prev = last[slot];
         last[slot] = pos;
         if prev >= pos || pos - prev > distance || input[prev..prev + 4] != input[pos..pos + 4] {
-            pos += 1;
+            // Reduce hash probes during long stretches of Snappy literals.
+            pos += if snappy { 1 + ((pos - start) / 64).min(15) } else { 1 };
             continue;
         }
         let mut len = 4;
-        while (!gzip || len < 258) && pos + len + 5 < input.len() && input[prev + len] == input[pos + len] {
+        let end = if snappy { input.len() } else { input.len() - 5 };
+        if snappy {
+            while pos + len + 8 <= end &&
+                input[prev+len..prev+len+8] == input[pos+len..pos+len+8] {
+                len += 8;
+            }
+        }
+        while (!gzip || len < 258) && pos + len < end && input[prev + len] == input[pos + len] {
             len += 1;
         }
         if gzip {

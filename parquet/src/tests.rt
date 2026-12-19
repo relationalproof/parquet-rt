@@ -626,3 +626,18 @@ fn packed_indices_and_partial_levels() {
     assert_eq!(levels::append_to(&[5, 0x81, 0xfe], 11, &mut levels, 0, 1).unwrap(), 4);
     assert_eq!(levels, [0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1]);
 }
+
+#[test]
+fn snappy_long_matches() {
+    // One literal, two overlapping copies at distance 1, then distance 2.
+    let mut encoded = [193, 1, 0, 42, 254, 1, 0, 254, 1, 0, 254, 2, 0];
+    assert_eq!(codec::decompress(1, &encoded, 193).unwrap(), vec![42; 193]);
+    assert!(codec::decompress(1, &encoded[..12], 193).is_err());
+    encoded[0] = 128;
+    assert!(codec::decompress(1, &encoded, 128).is_err());
+    for n in [0, 5, 12, 64, 65, 1024, 65537] {
+        let input: Vec<u8> = (0..n).map(|i| (i % 251) as u8).collect();
+        let bytes = compress::block(Compression::Snappy, &input);
+        assert_eq!(codec::decompress(1, &bytes, n).unwrap(), input);
+    }
+}
