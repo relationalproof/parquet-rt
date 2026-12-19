@@ -303,3 +303,30 @@ fn annotation_constraints() {
         assert!(a.field(&mut crate::compact::Reader::new(&[byte, 0]), 10, 12).is_err());
     }
 }
+
+#[test]
+fn inspect_metadata_without_pages() {
+    let cols = [col("x", &[9, 0, 1])];
+    let mut file = encode(&cols, 2, 2).unwrap();
+    file[4] = 0; // deliberately damage the first page header
+    assert!(decode(&file).is_err());
+    let m = metadata(&file).unwrap();
+    assert_eq!(m.rows, 3);
+    assert_eq!(m.schema[0].path[0], "x");
+    assert_eq!(m.groups.len(), 2);
+    assert_eq!(m.groups[1].rows, 1);
+    assert!(m.groups[0].columns[0].statistics.is_none());
+    assert_eq!(m.groups[0].columns[0].data_offset, 4);
+    assert!(m.orders.is_empty());
+    let mut r = compact::Reader::new(&[0x16, 8, 0x11, 0x12, 0]);
+    let s = crate::metadata::stats(&mut r);
+    assert!(s.is_err());
+    for (bytes, nulls) in [(&[0][..], None), (&[0x36, 0, 0], Some(0))] {
+        let stats = crate::metadata::stats(&mut compact::Reader::new(bytes)).unwrap();
+        assert_eq!(stats.nulls, nulls);
+    }
+    let mut col = ColumnInfo::default();
+    for bytes in [&[0x16, 8, 0x15, 20, 0][..], &[0x25, 2, 0]] {
+        assert!(crate::metadata::indexes(&mut compact::Reader::new(bytes), 10, &mut col).is_err());
+    }
+}

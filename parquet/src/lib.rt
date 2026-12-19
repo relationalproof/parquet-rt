@@ -13,6 +13,8 @@ mod crc;
 mod gzip;
 mod encoding;
 mod levels;
+mod metadata;
+pub use metadata::{metadata, Statistics, ColumnInfo, GroupInfo, SortKey, Metadata};
 mod plain;
 mod pack;
 pub use pack::Encoding;

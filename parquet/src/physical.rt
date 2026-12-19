@@ -82,7 +82,7 @@ fn node(meta: &mut Reader, leaves: &mut Vec<Leaf>, left: &mut usize,
     Ok(())
 }
 
-fn schema(meta: &mut Reader) -> Outcome<Vec<Leaf>> {
+pub fn schema(meta: &mut Reader) -> Outcome<Vec<Leaf>> {
     meta.required(1, 2, 9)?;
     let count = meta.list(12)?;
     meta.required(0, 4, 8)?;
@@ -228,7 +228,7 @@ fn write_levels(body: &mut Vec<u8>, max: usize, levels: &[u8]) {
 
 fn chunk(meta: &mut Reader, data: &[u8], leaf: &mut Leaf, next: &mut usize, left: usize) -> Outcome<usize> {
     let limit = if leaf.max_rep > 0 { 67108864 - leaf.repetitions.len() } else { left };
-    let (mut pages, mut state, n) = wire::chunk(meta, data, &leaf.path, leaf.typ, next, limit)?;
+    let (mut pages, mut state, n) = wire::chunk(meta, data, &leaf.path, leaf.typ, next, limit, None)?;
     let mut rows = 0;
     let mut dict = Dictionary { bytes: Vec::new(), offsets: Vec::new() };
     let mut count = 0;

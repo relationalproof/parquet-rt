@@ -8,6 +8,14 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
             "RowGroup.sorting_columns", "SchemaElement.field_id"]
 
 [read]
+"ColumnOrder.TYPE_ORDER" = "test_footer_details"
+"ColumnOrder.IEEE_754_TOTAL_ORDER" = "test_column_orders"
+"ColumnOrder.INT96_TIMESTAMP_ORDER" = "test_column_orders"
+"ColumnMetaData.statistics" = "test_footer_details"
+"ColumnMetaData.bloom_filter_offset" = "test_bloom_location"
+"ColumnChunk.column_index_offset" = "test_footer_details"
+"ColumnChunk.offset_index_offset" = "test_footer_details"
+"RowGroup.sorting_columns" = "test_footer_details"
 "SchemaElement.field_id" = "test_schema_annotations"
 "LogicalType.LIST" = "test_nested"
 "LogicalType.MAP" = "test_nested"

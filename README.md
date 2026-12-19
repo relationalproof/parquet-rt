@@ -40,6 +40,7 @@ fn main() {
 }
 ```
 
+- `metadata(&bytes)` reads the schema, row groups, sort keys, raw statistics, column order tags and index locations without decoding data pages. Missing counts remain absent. Bounds and sort declarations come from the file and are not checked against data values.
 - `decode_physical(&bytes)` returns a table with `rows()` and `columns()`. Each leaf records its path, physical type number, width, level maxima, definition and repetition levels, and dense non-null values. A zero maximum has an empty level vector. BOOLEAN uses one byte per value in memory. Other values use PLAIN bytes, including BYTE_ARRAY length prefixes.
 - `encode_physical(&table)` rewrites an existing table with its original schema, one row group and one page per column for nonempty tables. It drops file metadata such as key-value pairs, statistics and indexes. It is intended for small test files. `encode_physical_as(&table, encoding)` selects `Encoding::Plain`, `Dictionary`, `Delta`, `DeltaLength` or `ByteStreamSplit` with PLAIN fallback for incompatible types.
 - `encode_table(&columns, &fields, group_rows, page_rows)` writes nullable integer tables with checksums. Out-of-range INT32 values are rejected. `encode_table_compressed` takes a final `Compression::Snappy` or `Compression::Lz4Raw` argument and keeps individual pages uncompressed when that is smaller.

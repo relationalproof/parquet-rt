@@ -59,11 +59,60 @@ fn inspect(file: &[u8]) -> Outcome<Vec<u8>> {
     Ok(bytes)
 }
 
+fn put(out: &mut Vec<u8>, v: usize) {
+    out.extend_from_slice(&(v as u64).to_le_bytes());
+}
+
+fn metadata(file: &[u8]) -> Outcome<Vec<u8>> {
+    let m = parquet::metadata(file)?;
+    let mut out = Vec::new();
+    put(&mut out, m.rows);
+    put(&mut out, m.schema.len());
+    put(&mut out, m.groups.len());
+    for i in 0..m.schema.len() {
+        put(&mut out, m.orders.get(i).copied().unwrap_or(0));
+    }
+    for group in m.groups {
+        put(&mut out, group.rows);
+        put(&mut out, group.sorting.len());
+        for key in group.sorting {
+            put(&mut out, key.column);
+            put(&mut out, key.descending as usize);
+            put(&mut out, key.nulls_first as usize);
+        }
+        for c in group.columns {
+            put(&mut out, c.values);
+            put(&mut out, c.data_offset);
+            put(&mut out, c.dictionary_offset.unwrap_or(0));
+            put(&mut out, c.bloom_offset.unwrap_or(0));
+            put(&mut out, c.bloom_length.unwrap_or(0));
+            for range in [c.offset_index, c.column_index] {
+                let (offset, length) = range.unwrap_or((0, 0));
+                put(&mut out, offset);
+                put(&mut out, length);
+            }
+            if let Some(stats) = c.statistics {
+                put(&mut out, 1);
+                put(&mut out, stats.nulls.unwrap_or(usize::MAX));
+                for value in [stats.min, stats.max] {
+                    if let Some(bytes) = value {
+                        put(&mut out, bytes.len());
+                        out.extend_from_slice(&bytes);
+                    } else { put(&mut out, usize::MAX); }
+                }
+            } else { put(&mut out, 0); }
+        }
+    }
+    Ok(out)
+}
+
 fn run() -> Outcome<()> {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() == 4 && (args[1] == "inspect" || args[1] == "rewrite" || args[1].starts_with("physical") || args[1] == "snappy" || args[1] == "lz4") {
+    if args.len() == 4 && (args[1] == "metadata" || args[1] == "inspect" || args[1] == "rewrite" || args[1].starts_with("physical") || args[1] == "snappy" || args[1] == "lz4") {
         let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
-        let bytes = if args[1].starts_with("physical") {
+        let bytes = if args[1] == "metadata" {
+            metadata(&data)?
+        } else if args[1].starts_with("physical") {
             let table = parquet::decode_physical(&data)?;
             match args[1].as_str() {
                 "physical" => parquet::encode_physical(&table)?,

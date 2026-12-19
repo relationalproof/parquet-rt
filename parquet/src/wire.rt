@@ -133,7 +133,7 @@ pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, repeate
 }
 
 pub fn chunk<'a>(meta: &mut Reader, data: &'a [u8], path: &[String], typ: usize,
-                 next: &mut usize, left: usize) -> Outcome<(Reader<'a>, Chunk, usize)> {
+                 next: &mut usize, left: usize, mut info: Option<&mut crate::ColumnInfo>) -> Outcome<(Reader<'a>, Chunk, usize)> {
     let (id, ty) = meta.field(0)?;
     if id != 2 || ty != 6 {
         return Err("external or invalid column chunk");
@@ -173,6 +173,13 @@ pub fn chunk<'a>(meta: &mut Reader, data: &'a [u8], path: &[String], typ: usize,
         if id == 11 {
             if ty != 6 { return Err("invalid dictionary offset"); }
             dict_offset = meta.number()?;
+        } else if let Some(ref mut col) = info {
+            match (id, ty) {
+                (12, 12) => col.statistics = Some(crate::metadata::stats(meta)?),
+                (14, 6) => col.bloom_offset = Some(meta.number()?),
+                (15, 5) => col.bloom_length = Some(meta.number()?),
+                _ => meta.skip(ty, 0)?,
+            }
         } else {
             meta.skip(ty, 0)?;
         }
@@ -188,7 +195,14 @@ pub fn chunk<'a>(meta: &mut Reader, data: &'a [u8], path: &[String], typ: usize,
         data_offset - offset
     };
     let state = Chunk { codec, budget: unpacked, dict: Vec::new(), dictionary_bytes };
-    meta.end(3, 0)?;
+    if let Some(col) = info {
+        col.values = n;
+        col.data_offset = data_offset;
+        if dict_offset != 0 { col.dictionary_offset = Some(dict_offset); }
+        crate::metadata::indexes(meta, data.len(), col)?;
+    } else {
+        meta.end(3, 0)?;
+    }
     if offset < *next || !crate::bounds::contains(data.len(), offset, size) {
         return Err("overlapping or truncated column chunk");
     }

@@ -1,0 +1,170 @@
+//! Footer inspection without decoding values. Bounds and statistics are
+//! metadata supplied by the writer. Never assume they are exact.
+use crate::{Leaf, Outcome, compact::Reader, wire};
+
+#[derive(Default)]
+pub struct Statistics {
+    pub deprecated_max: Option<Vec<u8>>,
+    pub deprecated_min: Option<Vec<u8>>,
+    pub nulls: Option<usize>,
+    pub distinct: Option<usize>,
+    pub max: Option<Vec<u8>>,
+    pub min: Option<Vec<u8>>,
+    pub max_exact: Option<bool>,
+    pub min_exact: Option<bool>,
+}
+
+#[derive(Default)]
+pub struct ColumnInfo {
+    pub values: usize,
+    pub data_offset: usize,
+    pub dictionary_offset: Option<usize>,
+    pub statistics: Option<Statistics>,
+    pub bloom_offset: Option<usize>,
+    pub bloom_length: Option<usize>,
+    pub offset_index: Option<(usize, usize)>,
+    pub column_index: Option<(usize, usize)>,
+}
+
+pub struct SortKey {
+    pub column: usize,
+    pub descending: bool,
+    pub nulls_first: bool,
+}
+
+pub struct GroupInfo {
+    pub rows: usize,
+    pub columns: Vec<ColumnInfo>,
+    pub sorting: Vec<SortKey>,
+}
+
+pub struct Metadata {
+    pub rows: usize,
+    pub schema: Vec<Leaf>,
+    pub groups: Vec<GroupInfo>,
+    /// Thrift ColumnOrder union tags in schema order, empty when absent.
+    pub orders: Vec<usize>,
+}
+
+fn boolean(ty: u8) -> Outcome<bool> {
+    match ty {
+        1 => Ok(true),
+        2 => Ok(false),
+        _ => Err("invalid boolean field"),
+    }
+}
+
+pub fn stats(r: &mut Reader) -> Outcome<Statistics> {
+    let mut stats = Statistics::default();
+    let mut prev = 0;
+    loop {
+        let (id, ty) = r.field(prev)?;
+        if id == 0 { return Ok(stats); }
+        match (id, ty) {
+            (1, 8) => stats.deprecated_max = Some(r.binary()?.to_vec()),
+            (2, 8) => stats.deprecated_min = Some(r.binary()?.to_vec()),
+            (3, 6) => stats.nulls = Some(r.number()?),
+            (4, 6) => stats.distinct = Some(r.number()?),
+            (5, 8) => stats.max = Some(r.binary()?.to_vec()),
+            (6, 8) => stats.min = Some(r.binary()?.to_vec()),
+            (7, _) => stats.max_exact = Some(boolean(ty)?),
+            (8, _) => stats.min_exact = Some(boolean(ty)?),
+            _ if id <= 8 => return Err("wrong statistics type"),
+            _ => r.skip(ty, 0)?,
+        }
+        prev = id;
+    }
+}
+
+fn check_range(limit: usize, start: usize, len: usize) -> Outcome<(usize, usize)> {
+    if start < 4 || len == 0 || !crate::bounds::contains(limit, start, len) {
+        return Err("invalid index range");
+    }
+    Ok((start, len))
+}
+
+pub fn indexes(r: &mut Reader, limit: usize, col: &mut ColumnInfo) -> Outcome<()> {
+    let mut prev = 3;
+    loop {
+        let (id, ty) = r.field(prev)?;
+        if id == 0 { break; }
+        if (id == 4 || id == 6) && ty == 6 {
+            let offset = r.number()?;
+            let len = r.integer(id, id + 1, 5)?;
+            let range = Some(check_range(limit, offset, len)?);
+            if id == 4 { col.offset_index = range; } else { col.column_index = range; }
+            prev = id + 1;
+        } else {
+            if id <= 7 { return Err("incomplete page index"); }
+            r.skip(ty, 0)?;
+            prev = id;
+        }
+    }
+    if let Some(offset) = col.bloom_offset {
+        check_range(limit, offset, col.bloom_length.unwrap_or(1))?;
+    } else if col.bloom_length.is_some() { return Err("missing bloom offset"); }
+    Ok(())
+}
+
+fn sorting(r: &mut Reader, count: usize) -> Outcome<Vec<SortKey>> {
+    let mut sorting = Vec::new();
+    let (id, ty) = r.field(3)?;
+    if id == 0 { return Ok(sorting); }
+    if id == 4 && ty == 9 {
+        for _ in 0..r.list(12)? {
+            let column = r.integer(0, 1, 5)?;
+            let (a, x) = r.field(1)?;
+            let (b, y) = r.field(2)?;
+            if column >= count || a != 2 || b != 3 { return Err("invalid sort key"); }
+            sorting.push(SortKey { column, descending: boolean(x)?, nulls_first: boolean(y)? });
+            r.end(3, 0)?;
+        }
+    } else { r.skip(ty, 0)?; }
+    r.end(id, 0)?;
+    Ok(sorting)
+}
+
+pub fn metadata(file: &[u8]) -> Outcome<Metadata> {
+    let (data, mut r) = wire::footer(file)?;
+    let schema = crate::physical::schema(&mut r)?;
+    let rows = r.integer(2, 3, 6)?;
+    r.required(3, 4, 9)?;
+    let mut left = rows;
+    let mut next = 4;
+    let mut groups = Vec::new();
+    for _ in 0..r.list(12)? {
+        r.required(0, 1, 9)?;
+        if r.list(12)? != schema.len() { return Err("wrong metadata column count"); }
+        let mut columns = Vec::new();
+        for leaf in &schema {
+            let mut info = ColumnInfo::default();
+            wire::chunk(&mut r, data, &leaf.path, leaf.typ, &mut next, usize::MAX, Some(&mut info))?;
+            columns.push(info);
+        }
+        r.integer(1, 2, 6)?;
+        let n = r.integer(2, 3, 6)?;
+        if n > left { return Err("too many metadata rows"); }
+        left -= n;
+        let sorting = sorting(&mut r, columns.len())?;
+        groups.push(GroupInfo { rows: n, columns, sorting });
+    }
+    let mut orders = Vec::new();
+    let mut prev = 4;
+    loop {
+        let (id, ty) = r.field(prev)?;
+        if id == 0 { break; }
+        if id == 7 && ty == 9 {
+            if r.list(12)? != schema.len() { return Err("wrong column order count"); }
+            for _ in 0..schema.len() {
+                let (order, ty) = r.field(0)?;
+                if ty != 12 { return Err("invalid column order"); }
+                r.end(0, 0)?;
+                if r.field(order)?.0 != 0 { return Err("multiple column orders"); }
+                orders.push(order);
+            }
+        } else { r.skip(ty, 0)?; }
+        prev = id;
+    }
+    if left != 0 || r.pos != r.data.len() { return Err("incomplete metadata"); }
+    Ok(Metadata { rows, schema, groups, orders })
+}
