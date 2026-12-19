@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
+import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
@@ -172,6 +173,26 @@ class Scan(unittest.TestCase):
                 src.write_bytes(modify(data, "column_index", change))
                 with self.assertRaisesRegex(ValueError, message):
                     scan(src, 0, 1, 2)
+
+    def test_unsigned_bloom_duckdb(self):
+        with tempfile.TemporaryDirectory() as d, duckdb.connect() as db:
+            src = Path(d) / "unsigned.parquet"
+            types = ("UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT")
+            limits = [(1 << bits) - 1 for bits in (8, 16, 32, 64)]
+            columns = ", ".join(f"(CASE WHEN i < 2048 THEN 1 ELSE {top} END)::{typ} AS u{i}"
+                                for i, (typ, top) in enumerate(zip(types, limits)))
+            db.execute(f"COPY (SELECT {columns} FROM range(4096) t(i)) TO ? "
+                       "(FORMAT parquet, ROW_GROUP_SIZE 2048)", [str(src)])
+            groups = footer(src.read_bytes()).row_groups
+            self.assertEqual([g.num_rows for g in groups], [2048, 2048])
+            for col, top in enumerate(limits):
+                with self.subTest(typ=types[col]):
+                    for g in groups:
+                        self.assertIsNotNone(g.columns[col].meta_data.bloom_filter_offset)
+                    hits = scan(src, col, top, top, bloom=1, kind="scan-unsigned")
+                    self.assertEqual(hits[2], [(i, top) for i in range(2048, 4096)])
+                    self.assertEqual(scan(src, col, 0, 0, bloom=2, kind="scan-unsigned"), (0, 0, []))
+                    self.assertEqual(scan(src, col, top-1, top, bloom=0, kind="scan-unsigned")[2], hits[2])
 
     def test_bloom_group_pruning(self):
         from conformance.idl import parse
