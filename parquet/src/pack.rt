@@ -101,8 +101,8 @@ pub(crate) fn delta(values: &[i64], width: usize, out: &mut Vec<u8>) {
     }
 }
 
-fn byte_arrays(leaf: &Leaf, prefix: bool, out: &mut Vec<u8>) -> Outcome<()> {
-    let mut r = Reader::new(&leaf.values);
+fn byte_arrays(leaf: &Leaf, values: &[u8], prefix: bool, out: &mut Vec<u8>) -> Outcome<()> {
+    let mut r = Reader::new(values);
     let mut prefixes = Vec::new();
     let mut lengths = Vec::new();
     let mut suffixes = Vec::new();
@@ -166,20 +166,20 @@ fn split_bytes(bytes: &[u8], width: usize, out: &mut Vec<u8>) {
     }
 }
 
-pub fn values(leaf: &Leaf, encoding: Encoding, body: &mut Vec<u8>) -> Outcome<usize> {
+pub fn values(leaf: &Leaf, values: &[u8], encoding: Encoding, body: &mut Vec<u8>) -> Outcome<usize> {
     let typ = leaf.typ;
     let width = leaf.width;
     if encoding == Encoding::Alp && (typ == 4 || typ == 5) {
-        crate::alp::encode(&leaf.values, width, body)?;
+        crate::alp::encode(values, width, body)?;
         return Ok(10);
     }
     if encoding == Encoding::ByteStreamSplit && width > 0 && typ != 3 && !leaf.values.is_empty() {
-        split_bytes(&leaf.values, width, body);
+        split_bytes(values, width, body);
         return Ok(9);
     }
     if encoding == Encoding::Delta && (typ == 1 || typ == 2) {
         let mut numbers = Vec::new();
-        for bytes in leaf.values.chunks(width) {
+        for bytes in values.chunks(width) {
             let mut word = [0; 8];
             word[..width].copy_from_slice(bytes);
             numbers.push(narrow(i64::from_le_bytes(word), width));
@@ -188,21 +188,21 @@ pub fn values(leaf: &Leaf, encoding: Encoding, body: &mut Vec<u8>) -> Outcome<us
         return Ok(5);
     }
     if encoding == Encoding::Delta && (typ == 6 || typ == 7) {
-        byte_arrays(leaf, true, body)?;
+        byte_arrays(leaf, values, true, body)?;
         return Ok(7);
     }
     if encoding == Encoding::DeltaLength && typ == 6 {
-        byte_arrays(leaf, false, body)?;
+        byte_arrays(leaf, values, false, body)?;
         return Ok(6);
     }
     if typ == 0 {
-        for group in leaf.values.chunks(8) {
+        for group in values.chunks(8) {
             let mut byte = 0;
             for (i, &v) in group.iter().enumerate() { byte |= v << i; }
             body.push(byte);
         }
     } else {
-        body.extend_from_slice(&leaf.values);
+        body.extend_from_slice(values);
     }
     Ok(0)
 }
@@ -211,20 +211,12 @@ pub fn values(leaf: &Leaf, encoding: Encoding, body: &mut Vec<u8>) -> Outcome<us
 // PLAIN slices so NaN payloads and signed zero remain distinct keys.
 // Return the header plus uncompressed dictionary length. Unlike V2 data
 // pages, a dictionary must use the chunk codec even when it grows.
-pub fn dictionary(leaf: &Leaf, legacy: bool, out: &mut Vec<u8>, body: &mut Vec<u8>,
-                  codec: crate::Compression, crc: bool) -> Outcome<usize> {
+pub fn dictionary<'a>(leaf: &'a Leaf, legacy: bool, out: &mut Vec<u8>,
+                      codec: crate::Compression, crc: bool) -> Outcome<(usize, Vec<&'a [u8]>)> {
     use crate::write::int;
     let mut r = Reader::new(&leaf.values);
-    let mut values = Vec::new();
-    while r.pos != r.data.len() {
-        let start = r.pos;
-        let len = if leaf.typ == 6 {
-            u32::from_le_bytes(r.take(4)?.try_into().unwrap()) as usize
-        } else { leaf.width };
-        r.take(len)?;
-        values.push(&r.data[start..r.pos]);
-    }
-    let mut dict = values.clone();
+    let mut dict = Vec::new();
+    while r.pos != r.data.len() { dict.push(next_value(&mut r, leaf)?); }
     dict.sort_unstable();
     dict.dedup();
     let mut size = 0;
@@ -265,15 +257,36 @@ pub fn dictionary(leaf: &Leaf, legacy: bool, out: &mut Vec<u8>, body: &mut Vec<u
     out.extend_from_slice(&[0, 0]);
     let raw = out.len()-start + size;
     out.extend_from_slice(&stored);
+    Ok((raw, dict))
+}
+
+fn next_value<'a>(r: &mut Reader<'a>, leaf: &Leaf) -> Outcome<&'a [u8]> {
+    let start = r.pos;
+    let len = if leaf.typ == 6 {
+        u32::from_le_bytes(r.take(4)?.try_into().unwrap()) as usize
+    } else { leaf.width };
+    r.take(len)?;
+    Ok(&r.data[start..r.pos])
+}
+
+// Restart the packed run and its padding on each page. The keys span the chunk.
+pub fn dictionary_ids(leaf: &Leaf, dict: &[&[u8]], values: &[u8], count: usize, body: &mut Vec<u8>) -> Outcome<()> {
     let bits = (usize::BITS - (dict.len() - 1).leading_zeros()).max(1) as usize;
     body.push(bits as u8);
-    varint(body, ((values.len() + 7) / 8) * 2 + 1);
-    for group in values.chunks(8) {
+    if count == 0 { return Ok(()); }
+    varint(body, ((count + 7) / 8) * 2 + 1);
+    let mut r = Reader::new(values);
+    let mut left = count;
+    while left > 0 {
         let mut ids = [0u64; 8];
-        for (i, v) in group.iter().enumerate() {
-            ids[i] = dict.binary_search(v).map_err(|_| "missing dictionary entry")? as u64;
+        let n = left.min(8);
+        for id in &mut ids[..n] {
+            let value = next_value(&mut r, leaf)?;
+            *id = dict.binary_search(&value).map_err(|_| "missing dictionary entry")? as u64;
         }
         pack(body, &ids, bits);
+        left -= n;
     }
-    Ok(raw)
+    if r.pos != values.len() { return Err("trailing dictionary values"); }
+    Ok(())
 }

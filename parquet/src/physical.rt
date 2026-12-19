@@ -710,10 +710,15 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
                      (codec == crate::Compression::Snappy && leaf.width > 0 && crate::flat::skip_snappy(&leaf.values)));
         let mut raw_dict = 0;
         let encoding = if direct { 0 } else if (legacy_dict || preferred == crate::Encoding::Dictionary) && leaf.typ != 0 && !leaf.values.is_empty() {
-            raw_dict = crate::pack::dictionary(leaf, legacy_dict, out, &mut body, codec, crc)?;
+            let (raw, keys) = crate::pack::dictionary(leaf, legacy_dict, out, codec, crc)?;
+            raw_dict = raw;
+            let present = if leaf.max_def == 0 { rows } else {
+                leaf.definitions.iter().filter(|&&d| d as usize == leaf.max_def).count()
+            };
+            crate::pack::dictionary_ids(leaf, &keys, &leaf.values, present, &mut body)?;
             if legacy_dict { 2 } else { 8 }
         } else {
-            crate::pack::values(leaf, preferred, &mut body)?
+            crate::pack::values(leaf, &leaf.values, preferred, &mut body)?
         };
         let dict_size = out.len() - offset;
         let raw_size = if direct { leaf.values.len() } else { body.len() };
