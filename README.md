@@ -20,7 +20,7 @@ An experimental, in-memory Apache Parquet library written in [Rattle](https://gi
 | File metadata version | 1 and 2 | 1 |
 | Data pages | V1 and V2, empty pages, optional CRC32 | V1 and V2 |
 | Encoding | PLAIN, hybrid and legacy BIT_PACKED levels, dictionary, delta integers and byte arrays, byte stream split, ALP | PLAIN, hybrid levels, dictionary, delta integers and byte arrays, byte stream split, ALP |
-| Compression | Uncompressed, Snappy, LZ4_RAW, legacy LZ4, GZIP and dictionary-free ZSTD | Uncompressed, Snappy, GZIP, ZSTD, LZ4_RAW on V2 integers |
+| Compression | Uncompressed, Snappy, LZ4_RAW, legacy LZ4, raw LZO1X, GZIP and dictionary-free ZSTD | Uncompressed, Snappy, GZIP, ZSTD, LZ4_RAW on V2 integers |
 
 Use trusted test data. The reader expects increasing Thrift field IDs and non-overlapping in-file chunks in schema order. Limits include 67,108,864 table cells, 512 MiB per decoded page and 32 levels of schema nesting. The typed API accepts unannotated integers and matching legacy signed annotations. The physical API parses common logical annotations, checks physical-type compatibility and preserves the serialized schema. Each leaf exposes annotations along its path. FILE groups are checked for field names, types and optionality. The reader does not fetch referenced files or validate their contents. It does not convert individual logical values or reconstruct shredded Variant objects. Encryption, additional codecs, index-based filtering and full format validation remain open.
 
@@ -59,7 +59,7 @@ Place [Rattle at the pinned revision](conformance/pins.sh) beside this repositor
 # Rattle only
 bazel test //cli:pqrt //parquet:parquet_test
 
-# Full checks, with Cargo, Python 3.12, JDK 21, curl and Git
+# Full checks, with Cargo, liblzo2, Python 3.12, JDK 21, curl and Git
 python3 -m venv .venv
 .venv/bin/pip install -r conformance/requirements.txt
 ./check.sh

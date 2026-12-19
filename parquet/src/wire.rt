@@ -161,7 +161,7 @@ pub fn chunk<'a>(meta: &mut Reader, data: &'a [u8], path: &[String], typ: usize,
         }
     }
     let codec = meta.integer(3, 4, 5)?;
-    if codec != 0 && codec != 1 && codec != 2 && codec != 5 && codec != 6 && codec != 7 {
+    if codec == 4 || codec > 7 {
         return Err("unsupported compression");
     }
     let n = meta.integer(4, 5, 6)?;

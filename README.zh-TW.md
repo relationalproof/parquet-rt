@@ -14,7 +14,7 @@
 - `metadata(&bytes)` 只讀 footer，提供 schema、row group、排序鍵、原始統計、欄位順序標籤及索引位置。缺少的計數保持空缺，未核對統計和排序宣告是否符合實際資料。
 - `decode_physical(&bytes)` 支援八種實體型別和巢狀欄位。用 `rows()` 取得列數，`columns()` 取得各葉節點的路徑、型別、定義和重複層級、非空值。層級上限為零時對應向量為空。BOOLEAN 在記憶體內每值一個 byte，其餘用 PLAIN，BYTE_ARRAY 保留長度前綴。
 - `encode_physical(&table)` 重寫已解碼的資料和原始 schema。非空表只寫一個 row group、每欄一個 V1 頁面，略去自訂 key-value metadata、統計和索引。`encode_physical_as(&table, encoding)` 可指定 PLAIN、字典、Delta、BYTE_STREAM_SPLIT 或 ALP，不適用的欄位會使用 PLAIN。葉節點的 `annotations` 提供沿途各欄的 logical type 註記和 field ID，會檢查常見註記和實體型別的相容性。FILE 群組會檢查欄名、型別和可空性，不會開啟外部檔案。尚未轉換邏輯值或重建 shredded Variant 物件。
-- 讀取支援 metadata version 1 / 2、V1 / V2、CRC32、PLAIN、字典、hybrid levels、Delta 整數與位元組陣列、byte stream split、ALP、Snappy、LZ4_RAW、舊版 LZ4、GZIP 和無外部字典的 ZSTD。讀取器要求遞增的 Thrift field id、檔內按 schema 順序排列且不重疊的 chunks。解壓後每頁上限 512 MiB，schema 深度上限 32。尚缺其他壓縮格式、加密、索引篩選和完整格式驗證。僅用於可信測試資料。
+- 讀取支援 metadata version 1 / 2、V1 / V2、CRC32、PLAIN、字典、hybrid levels、Delta 整數與位元組陣列、byte stream split、ALP、Snappy、LZ4_RAW、舊版 LZ4、原始 LZO1X、GZIP 和無外部字典的 ZSTD。讀取器要求遞增的 Thrift field id、檔內按 schema 順序排列且不重疊的 chunks。解壓後每頁上限 512 MiB，schema 深度上限 32。尚缺其他壓縮格式、加密、索引篩選和完整格式驗證。僅用於可信測試資料。
 - [plain.rt](parquet/src/plain.rt) 用原生 Rattle 處理 PLAIN 整數，`page_size` 有 AnTT 合約，驗證正值與 signed i32 大小上限。[bounds.rt](parquet/src/bounds.rt) 驗證版本判斷與範圍檢查。其餘模組使用 Rattle 的 `dialect(Rust)`，保留執行期邊界與溢位檢查。Bazel 啟用 Rattle 證明檢查，測試涵蓋所列子集，尚無完整 Parquet 語意的端到端形式化證明。
 
 ## 使用
@@ -40,6 +40,8 @@ fn main() {
 需要重用記憶體時可用 `encode_into(&cols, group_rows, page_rows, &mut bytes)` 和 `decode_into(&bytes, &mut cols)`。結果寫入原來的 `Vec`，讀取時依欄位位置重用配置。若操作失敗，輸出可能不完整，請丟棄其內容。
 
 ## 完整測試
+
+LZO 的交叉驗證需要系統提供 `liblzo2.so.2`。
 
 整數與實體欄位兩條路徑各自掃描 261 份 Apache 檔案。[相容性報告](reports/compatibility.md) 分開列出已比對值、只完成重寫及讀取失敗的案例。
 

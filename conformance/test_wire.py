@@ -20,6 +20,27 @@ ONE = bytes.fromhex("""
 """)
 
 
+def number(n):
+    b = bytearray()
+    n *= 2
+    while n >= 128:
+        b.append(128 | (n & 127))
+        n >>= 7
+    return b + bytes([n])
+
+
+def single_page(data, packed, codec):
+    """Adjust counts and sizes in the independent Compact Protocol V1 fixture."""
+    rows = number(len(data) // 8)
+    header = (ONE[4:7] + number(len(data)) + ONE[8:9] + number(len(packed))
+              + ONE[10:12] + rows + ONE[13:21])
+    size = number(len(header) + len(data))
+    footer = (ONE[29:54] + rows + ONE[55:74] + number(codec) + ONE[75:76] + rows
+              + ONE[77:78] + size + ONE[79:80] + number(len(header) + len(packed))
+              + ONE[81:86] + size + ONE[87:88] + rows + ONE[89:-8])
+    return b"PAR1" + header + packed + footer + struct.pack("<I", len(footer)) + b"PAR1"
+
+
 class Wire(unittest.TestCase):
     def test_file_version(self):
         with tempfile.TemporaryDirectory() as d:
