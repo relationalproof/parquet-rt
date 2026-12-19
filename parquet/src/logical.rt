@@ -1,0 +1,117 @@
+//! Checks on the non-null PLAIN values of a decoded physical leaf.
+use crate::{Leaf, LogicalType, Outcome, PhysicalTable, compact::Reader};
+
+fn label(leaf: &Leaf) -> Option<LogicalType> {
+    use LogicalType::*;
+    let a = leaf.annotations.last()?;
+    if a.logical.is_some() { return a.logical; }
+    match a.converted? {
+        0 => Some(String),
+        4 => Some(Enum),
+        5 => Some(Decimal { scale: a.scale.unwrap_or(0), precision: a.precision? }),
+        id @ 7..=8 => Some(Time { adjusted: true, unit: id - 6 }),
+        id @ 11..=18 => Some(Integer { bits: 8 << ((id - 11) % 4), signed: id >= 15 }),
+        19 => Some(Json),
+        _ => None,
+    }
+}
+
+// 10^precision in little-endian base 256. Build once per binary decimal
+// column and compare magnitudes without converting values through floats.
+fn power(precision: usize) -> Outcome<Vec<u8>> {
+    if precision > 4096 { return Err("decimal validation precision limit"); }
+    let mut digits = vec![1u8];
+    for _ in 0..precision {
+        let mut carry = 0u16;
+        for d in &mut digits {
+            let n = *d as u16 * 10 + carry;
+            *d = n as u8;
+            carry = n >> 8;
+        }
+        if carry > 0 { digits.push(carry as u8); }
+    }
+    Ok(digits)
+}
+
+fn binary_decimal(bytes: &[u8], limit: &[u8]) -> Outcome<()> {
+    if bytes.is_empty() { return Err("empty binary decimal"); }
+    let negative = bytes[0] & 128 != 0;
+    let mut carry = negative as u16;
+    let mut less = false;
+    // Compare low to high. Each more significant difference supersedes
+    // the previous one. Two's complement includes any sign-extension bytes.
+    for (i, &v) in bytes.iter().rev().enumerate() {
+        let n = if negative { (!v) as u16 + carry } else { v as u16 };
+        carry = n >> 8;
+        let bound = limit.get(i).copied().unwrap_or(0);
+        if n as u8 != bound { less = (n as u8) < bound; }
+    }
+    if bytes.len() >= limit.len() && !less { return Err("decimal exceeds precision"); }
+    Ok(())
+}
+
+fn integer(bytes: &[u8]) -> i64 {
+    if bytes.len() == 4 { i32::from_le_bytes(bytes.try_into().unwrap()) as i64 }
+    else { i64::from_le_bytes(bytes.try_into().unwrap()) }
+}
+
+impl Leaf {
+    /// Check selected logical values. Layout and annotations were checked
+    /// during decoding. Unrecognized logical types remain opaque.
+    pub(crate) fn validate_logical_values(&self) -> Outcome<()> {
+        use LogicalType::*;
+        let Some(kind) = label(self) else { return Ok(()); };
+        match kind {
+            Null if !self.values.is_empty() => return Err("non-null UNKNOWN value"),
+            Integer { bits, signed } if bits < 32 => {
+                let high = 1i64 << (bits - signed as u8);
+                let low = if signed { -high } else { 0 };
+                for bytes in self.values.chunks_exact(4) {
+                    let v = integer(bytes);
+                    if v < low || v >= high { return Err("integer outside annotated width"); }
+                }
+            }
+            Time { unit, .. } => {
+                let limit = match unit { 1 => 86400000, 2 => 86400000000, _ => 86400000000000 };
+                for bytes in self.values.chunks_exact(self.width) {
+                    let n = integer(bytes);
+                    if n < 0 || n >= limit { return Err("time outside day"); }
+                }
+            }
+            Decimal { precision, .. } if self.typ == 1 || self.typ == 2 => {
+                let mut limit = 1i64;
+                for _ in 0..precision { limit *= 10; }
+                for bytes in self.values.chunks_exact(self.width) {
+                    let n = integer(bytes);
+                    if n <= -limit || n >= limit { return Err("decimal exceeds precision"); }
+                }
+            }
+            String | Enum | Json | Decimal { .. } => {
+                let mut r = Reader::new(&self.values);
+                let mut limit = Vec::new();
+                while r.pos < r.data.len() {
+                    let n = if self.typ == 6 {
+                        u32::from_le_bytes(r.take(4)?.try_into().unwrap()) as usize
+                    } else { self.width };
+                    let bytes = r.take(n)?;
+                    if let Decimal { precision, .. } = kind {
+                        if !bytes.is_empty() && precision >= bytes.len() * 3 { continue; }
+                        if limit.is_empty() { limit = power(precision)?; }
+                        binary_decimal(bytes, &limit)?;
+                    } else {
+                        std::str::from_utf8(bytes).map_err(|_| "invalid text UTF-8")?;
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+impl PhysicalTable {
+    pub fn validate_logical_values(&self) -> Outcome<()> {
+        for leaf in self.columns() { leaf.validate_logical_values()?; }
+        Ok(())
+    }
+}

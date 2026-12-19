@@ -590,6 +590,7 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
     let mut chunks = Vec::new();
     structs(footer, leaves.len());
     for (i, leaf) in leaves.iter().enumerate() {
+        leaf.validate_logical_values()?;
         let info = group.map(|g| &g.columns[i]);
         let offset = out.len();
         let mut body = Vec::new();
