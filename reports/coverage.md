@@ -2,12 +2,12 @@
 
 Reference [parquet-format 2.14.0](https://github.com/apache/parquet-format/blob/04d56f291ff963e98bc37ab8100e2fc133ff583c/src/main/thrift/parquet.thrift).
 The inventory includes every member of 69 Thrift declarations.
-Of 239 enum values, union arms and struct fields, 238 have linked read tests
-and 235 have linked write tests. Each link covers the **tested subset** only.
+Of 239 enum values, union arms and struct fields, 239 have linked read tests
+and 239 have linked write tests. Each link covers the **tested subset** only.
 An empty marker struct contributes no fields. Counts include legacy features and
 do not measure a percentage of the full standard. See [scope](../README.md).
 
-The first 238 rows come from the groups and fields selected in
+The first 239 rows come from the groups and fields selected in
 [features.toml](../conformance/features.toml). Remaining members follow in
 declaration order. A dash means no direct test mapping. Tests may exercise
 those fields indirectly. The inventory includes no behavioral rules from prose.
@@ -25,11 +25,13 @@ filters are omitted. See [provider requirements and limits](../README.md#modular
 The [IDL checks](../conformance/test_idl.py) parse wire fields independently.
 Some read links check the resulting values after decoding. Property rewrites
 copy supported statistics and sorting metadata from trusted row groups.
-The V2 integer writer emits ColumnIndex statistics instead of duplicating
-them in the page header. It omits byte-array lengths and NaN counts.
+The V2 integer writer emits ColumnIndex statistics. The physical V2
+rewriter offers either inline statistics or indexes. The latter test checks
+single-page chunks, byte-array lengths, NaN counts and missing bounds.
 The [scan tests](../conformance/test_scan.py) check signed range pruning,
 skipped CRCs and Bloom false positives. They assume truthful metadata.
-External column chunks remain unsupported.
+File paths are tested only in conventional multi-file summaries. The reader
+does not fetch external data. No entry proves complete behavioral coverage.
 
 | Member | Declaration | Reader evidence | Writer evidence |
 |---|---|---|---|
@@ -161,7 +163,7 @@ External column chunks remain unsupported.
 | `DataPageHeaderV2.repetition_levels_byte_length` | struct | [test_v2_wire_fields](../conformance/test_idl.py) | [test_v2_wire_fields](../conformance/test_idl.py) |
 | `DataPageHeaderV2.is_compressed` | struct | [test_v2_wire_fields](../conformance/test_idl.py) | [test_v2_wire_fields](../conformance/test_idl.py) |
 | `DataPageHeader.statistics` | struct | [test_page_headers](../conformance/test_idl.py) | [test_property_rewrite](../conformance/test_properties.py) |
-| `DataPageHeaderV2.statistics` | struct | [test_page_headers](../conformance/test_idl.py) | — |
+| `DataPageHeaderV2.statistics` | struct | [test_page_headers](../conformance/test_idl.py) | [test_v2_properties](../conformance/test_properties.py) |
 | `BoundaryOrder.UNORDERED` | enum | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
 | `BoundaryOrder.ASCENDING` | enum | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
 | `BoundaryOrder.DESCENDING` | enum | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
@@ -176,8 +178,9 @@ External column chunks remain unsupported.
 | `PageLocation.compressed_page_size` | struct | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
 | `PageLocation.first_row_index` | struct | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
 | `OffsetIndex.page_locations` | struct | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
-| `ColumnIndex.nan_counts` | struct | [test_optional_index_fields](../conformance/test_page_index.py) | — |
-| `OffsetIndex.unencoded_byte_array_data_bytes` | struct | [test_read_page_indexes](../conformance/test_page_index.py) | — |
+| `ColumnIndex.nan_counts` | struct | [test_optional_index_fields](../conformance/test_page_index.py) | [test_physical_indexes](../conformance/test_page_index.py) |
+| `OffsetIndex.unencoded_byte_array_data_bytes` | struct | [test_read_page_indexes](../conformance/test_page_index.py) | [test_physical_indexes](../conformance/test_page_index.py) |
+| `ColumnChunk.file_path` | struct | [summary only · test_summary_files](../conformance/test_summary.py) | [summary only · test_summary_files](../conformance/test_summary.py) |
 | `ColumnChunk.offset_index_length` | struct | [test_footer_details](../conformance/test_metadata.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
 | `ColumnChunk.column_index_length` | struct | [test_footer_details](../conformance/test_metadata.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
 | `RowGroup.file_offset` | struct | [test_footer_properties](../conformance/test_details.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
@@ -271,4 +274,3 @@ External column chunks remain unsupported.
 | `FileMetaData.footer_signing_key_metadata` | struct | [test_crypto_metadata](../conformance/test_crypto.py) | [test_crypto_metadata](../conformance/test_crypto.py) |
 | `FileCryptoMetaData.encryption_algorithm` | struct | [test_crypto_metadata](../conformance/test_crypto.py) | [test_crypto_metadata](../conformance/test_crypto.py) |
 | `FileCryptoMetaData.key_metadata` | struct | [test_crypto_metadata](../conformance/test_crypto.py) | [test_crypto_metadata](../conformance/test_crypto.py) |
-| `ColumnChunk.file_path` | struct | — | — |

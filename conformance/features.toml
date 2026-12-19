@@ -246,6 +246,7 @@ write = "test_property_rewrite"
 [[evidence]]
 members = ["DataPageHeaderV2.statistics"]
 read = "test_page_headers"
+write = "test_v2_properties"
 
 [[evidence]]
 members = ["BoundaryOrder.UNORDERED", "BoundaryOrder.ASCENDING", "BoundaryOrder.DESCENDING",
@@ -260,10 +261,17 @@ write = "test_ordered_index_writer"
 [[evidence]]
 members = ["ColumnIndex.nan_counts"]
 read = "test_optional_index_fields"
+write = "test_physical_indexes"
 
 [[evidence]]
 members = ["OffsetIndex.unencoded_byte_array_data_bytes"]
 read = "test_read_page_indexes"
+write = "test_physical_indexes"
+
+[[evidence]]
+members = ["ColumnChunk.file_path"]
+read = "test_summary_files"
+write = "test_summary_files"
 
 [[evidence]]
 members = ["ColumnChunk.offset_index_length", "ColumnChunk.column_index_length"]

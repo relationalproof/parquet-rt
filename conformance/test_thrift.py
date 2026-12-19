@@ -37,3 +37,16 @@ class Inventory(unittest.TestCase):
         self.assertEqual(catalog["metadata"], ["A.one", "A.two"])
         self.assertEqual(catalog["read"], {"A.one": "test_reader", "A.two": "test_reader"})
         self.assertEqual(catalog["write"], {"A.one": "test_writer"})
+
+    def test_all_members_have_evidence(self):
+        import tomllib
+        from conformance.thrift import expand_evidence
+        root = Path(__file__).resolve().parents[1]
+        spec = root / ".cache/parquet-format/src/main/thrift/parquet.thrift"
+        catalog = expand_evidence(tomllib.loads((root / "conformance/features.toml").read_text()))
+        members = {f"{name}.{key}" for name, (_, fields) in inventory(spec.read_text()).items()
+                   for key in fields}
+        # report.py also checks that each named test actually passed.
+        for direction in ("read", "write"):
+            self.assertEqual(set(catalog[direction]), members)
+            self.assertTrue(all(catalog[direction].values()))

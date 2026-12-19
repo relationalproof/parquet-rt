@@ -60,6 +60,8 @@ def features(passed):
         for direction in ("read", "write"):
             test = FEATURES[direction].get(key)
             scope = "schema only · " if key.startswith(SCHEMA_ONLY) else ""
+            if key == "ColumnChunk.file_path":
+                scope = "summary only · "
             cols.append(f"[{scope}{test}](../{passed[test]})" if test else "—")
         rows.append(f"| `{key}` | {all_members[key]} | {cols[0]} | {cols[1]} |")
     rev = revision(SPEC)
@@ -90,11 +92,13 @@ filters are omitted. See [provider requirements and limits](../README.md#modular
 The [IDL checks](../conformance/test_idl.py) parse wire fields independently.
 Some read links check the resulting values after decoding. Property rewrites
 copy supported statistics and sorting metadata from trusted row groups.
-The V2 integer writer emits ColumnIndex statistics instead of duplicating
-them in the page header. It omits byte-array lengths and NaN counts.
+The V2 integer writer emits ColumnIndex statistics. The physical V2
+rewriter offers either inline statistics or indexes. The latter test checks
+single-page chunks, byte-array lengths, NaN counts and missing bounds.
 The [scan tests](../conformance/test_scan.py) check signed range pruning,
 skipped CRCs and Bloom false positives. They assume truthful metadata.
-External column chunks remain unsupported.
+File paths are tested only in conventional multi-file summaries. The reader
+does not fetch external data. No entry proves complete behavioral coverage.
 
 | Member | Declaration | Reader evidence | Writer evidence |
 |---|---|---|---|
