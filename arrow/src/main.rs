@@ -1,5 +1,6 @@
 //! Independent reference implementation and benchmark driver.
 mod flat;
+mod fp;
 mod list;
 use std::{env, fs, hint::black_box, sync::Arc, time::Instant};
 
@@ -351,6 +352,7 @@ fn main() {
     }
     let n = args[4].parse().unwrap();
     let out = match args[1].as_str() {
+        "fp-read" | "fp-reuse-read" | "fp-write" | "fp-reuse-write" => fp::run(&args, input, n),
         "list-read"
         | "list-write"
         | "list-reuse-read"
