@@ -94,6 +94,7 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
 "PageHeader.crc" = "test_checksum"
 
 [write]
+"CompressionCodec.BROTLI" = "test_write_compressed"
 "CompressionCodec.LZO" = "test_lzo_write"
 "CompressionCodec.ZSTD" = "test_write_compressed"
 "CompressionCodec.GZIP" = "test_write_compressed"

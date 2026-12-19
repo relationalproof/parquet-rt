@@ -421,23 +421,12 @@ pub fn compress(input: &[u8]) -> Vec<u8> {
     if input.is_empty() { header(&mut out, 0, 0, true); }
     let mut history = vec![usize::MAX; 4096];
     let mut start = 0;
-    'blocks: while start < input.len() {
+    while start < input.len() {
         let end = (start + 131072).min(input.len());
-        let mut pos = start;
-        while pos + 24 <= end {
-            let word = u64::from_le_bytes(input[pos..pos + 8].try_into().unwrap());
-            let slot = (word.wrapping_mul(11400714819323198485) >> 52) as usize;
-            let prev = history[slot];
-            history[slot] = pos;
-            if prev >= pos || pos - prev > 131072 || input[prev..prev + 24] != input[pos..pos + 24] {
-                pos += 1;
-                continue;
-            }
-            let mut len = 24;
-            while pos + len < end && input[prev + len] == input[pos + len] { len += 1; }
-            sequence(&mut out, &input[start..pos], len, pos - prev, pos + len == input.len());
+        if let Some((pos, len, offset)) = crate::compress::find_match(input, start, end, 131072, &mut history) {
+            sequence(&mut out, &input[start..pos], len, offset, pos + len == input.len());
             start = pos + len;
-            continue 'blocks;
+            continue;
         }
         header(&mut out, end - start, 0, end == input.len());
         out.extend_from_slice(&input[start..end]);

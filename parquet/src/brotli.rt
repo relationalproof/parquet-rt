@@ -336,3 +336,71 @@ pub fn decompress(bytes: &[u8], size: usize) -> Outcome<Vec<u8>> {
     if out.len() != size || r.r.pos != bytes.len() { return Err("Brotli size mismatch"); }
     Ok(out)
 }
+
+// Page encoder with one insert/copy pair per compressed meta-block.
+// Use a fixed 8-bit literal tree and singleton command/distance trees.
+use crate::compress::BitWriter;
+
+fn length_code(mut len: usize, widths: &[usize]) -> (usize, usize) {
+    let mut s = 0;
+    while len >= (1 << widths[s]) {
+        len -= 1 << widths[s];
+        s += 1;
+    }
+    (s, len)
+}
+
+fn block_header(w: &mut BitWriter, out: &mut Vec<u8>, len: usize, raw: bool) {
+    let n = if len <= 65536 { 0 } else if len <= 1048576 { 1 } else { 2 };
+    w.put(out, 0, 1);
+    w.put(out, n, 2);
+    w.put(out, len - 1, 16 + n * 4);
+    w.put(out, raw as usize, 1);
+}
+
+fn emit(w: &mut BitWriter, out: &mut Vec<u8>, prefix: &[u8], len: usize, offset: usize) {
+    block_header(w, out, prefix.len() + len, false);
+    w.put(out, 0, 13); // one type per category, no postfix or direct codes, no context maps
+    // HSKIP=0. Only the code-length symbol 8 is used, so the 256
+    // lengths are implicit. Symbol 8 is eleventh in the permutation.
+    w.put(out, 0, 22);
+    w.put(out, 7, 4);
+    w.put(out, 0, 14);
+    let (a, x) = length_code(prefix.len(), &INSERT);
+    let (b, y) = length_code(len - 2, &COPY);
+    let cell = [2,3,6,4,5,8,7,9,10][3 * (a >> 3) + (b >> 3)];
+    w.put(out, 1, 4);
+    w.put(out, 64 * cell + 8 * (a & 7) + (b & 7), 10);
+    let value = offset + 3;
+    let bits = (usize::BITS - value.leading_zeros()) as usize - 2;
+    let d = 16 + 2 * (bits - 1) + ((value >> bits) & 1);
+    w.put(out, 1, 4);
+    w.put(out, d, 6);
+    w.put(out, x, INSERT[a]);
+    w.put(out, y, COPY[b]);
+    for &v in prefix { w.code(out, v as usize, 8); }
+    w.put(out, value & ((1 << bits) - 1), bits);
+}
+
+pub fn compress(input: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut w = BitWriter::default();
+    w.put(&mut out, 11, 4); // WBITS = 22
+    let mut history = vec![usize::MAX; 4096];
+    let mut start = 0;
+    while start < input.len() {
+        let end = input.len().min(start + (1 << 24));
+        if let Some((pos, len, offset)) = crate::compress::find_match(input, start, end, (1 << 22) - 16, &mut history) {
+            emit(&mut w, &mut out, &input[start..pos], len, offset);
+            start = pos + len;
+            continue;
+        }
+        block_header(&mut w, &mut out, end - start, true);
+        w.flush(&mut out);
+        out.extend_from_slice(&input[start..end]);
+        start = end;
+    }
+    w.put(&mut out, 3, 2);
+    w.flush(&mut out);
+    out
+}

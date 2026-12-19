@@ -172,6 +172,7 @@ fn run() -> Outcome<()> {
         "snappy" => Some(parquet::Compression::Snappy),
         "zstd" => Some(parquet::Compression::Zstd),
         "lzo" => Some(parquet::Compression::Lzo),
+        "brotli" => Some(parquet::Compression::Brotli),
         "gzip" => Some(parquet::Compression::Gzip),
         "lz4" => Some(parquet::Compression::Lz4Raw),
         _ => None,
