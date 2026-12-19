@@ -262,3 +262,43 @@ class Crypto(unittest.TestCase):
                 self.assertTrue(table.equals(pq.read_table(back)))
                 pairs.extend([dst, plain])
             java("crypto", *pairs)
+
+    def test_crypto_metadata(self):
+        from conformance.idl import exact, parse, spec
+        with tempfile.TemporaryDirectory() as d:
+            src, dst, plain, back = (Path(d) / name for name in ("in", "encrypted", "footer", "out"))
+            table = pa.table({"a": [1, 2], "b": [3, 4]})
+            pq.write_table(table, src)
+            for mode in ("gcm", "ctr"):
+                for cmd in ("encrypt", "encrypt-split", "encrypt-signed"):
+                    with self.subTest(mode=mode, command=cmd):
+                        ring = keys(dst)
+                        crypto(cmd, src, dst, ring, mode, "tester")
+                        crypto("crypto-footer", dst, plain, ring, mode, "tester")
+                        meta = exact(spec.FileMetaData, plain.read_bytes())
+                        data = dst.read_bytes()
+                        a, b = meta.row_groups[0].columns
+                        if cmd == "encrypt-signed":
+                            self.assertEqual(data[-4:], b"PAR1")
+                            self.assertIsNone(a.crypto_metadata)
+                            self.assertEqual(meta.footer_signing_key_metadata, b"kf")
+                            algorithm = meta.encryption_algorithm
+                        else:
+                            self.assertEqual(data[-4:], b"PARE")
+                            size = int.from_bytes(data[-8:-4], "little")
+                            fc, _ = parse(spec.FileCryptoMetaData, data[-8-size:-8])
+                            self.assertEqual(fc.key_metadata, b"kf")
+                            algorithm = fc.encryption_algorithm
+                            self.assertIsNotNone(a.crypto_metadata.ENCRYPTION_WITH_FOOTER_KEY)
+                        params = algorithm.AES_GCM_V1 if mode == "gcm" else algorithm.AES_GCM_CTR_V1
+                        self.assertEqual(len(params.aad_file_unique), 8)
+                        external = cmd == "encrypt-split"
+                        self.assertEqual(params.aad_prefix, None if external else b"tester")
+                        self.assertEqual(params.supply_aad_prefix, external)
+                        if cmd != "encrypt":
+                            key = b.crypto_metadata.ENCRYPTION_WITH_COLUMN_KEY
+                            self.assertEqual(key.path_in_schema, ["b"])
+                            self.assertEqual(key.key_metadata, b"kc1")
+                            self.assertGreater(len(b.encrypted_column_metadata), 32)
+                        crypto("decrypt", dst, back, ring, mode, "tester")
+                        self.assertTrue(pq.read_table(back).equals(table))
