@@ -353,3 +353,57 @@ class Flat(unittest.TestCase):
                             for reader in (PQR, RS):
                                 run(reader, "flat-reuse-batch-read", file, back, "2")
                                 self.assertEqual(back.read_bytes(), raw.read_bytes())
+
+    def test_flat_v2_dictionary_fallback(self):
+        page = 8192
+        values = list(range(65537)) + [None]*page + [1, 2, 3]
+        with tempfile.TemporaryDirectory() as d:
+            raw, file, back = [Path(d)/name for name in ("input", "file", "back")]
+            raw.write_bytes(transport(values, True))
+            for writer in (PQR, RS):
+                for codec in ("none", "snappy"):
+                    run(writer, "flat-v2-nocrc-write", raw, file, "1", "100000", str(page), "dict", codec)
+                    layout(file.read_bytes(), len(values), True, 100000, page, "dict", codec,
+                           prefix=lambda g, i: (8, 65536), v2_columns=[values])
+                    self.assertEqual(pq.read_table(file).column(0).to_pylist(), values)
+                    for reader in (PQR, RS):
+                        run(reader, "flat-read", file, back, "1")
+                        self.assertEqual(raw.read_bytes(), back.read_bytes())
+
+    def test_flat_v2_checksum(self):
+        values = [None, 1, 2, 1, None, 4]*1000
+        with tempfile.TemporaryDirectory() as d:
+            raw, file, back = [Path(d)/name for name in ("input", "file", "back")]
+            raw.write_bytes(transport(values, True))
+            run(PQR, "flat-v2-write", raw, file, "1", "6000", "6000", "dict", "snappy")
+            data = file.read_bytes()
+            self.assertEqual(layout(data, 6000, True, 6000, 6000, "dict", "snappy",
+                                    v2_columns=[values], crc=True), 1)
+            col = footer(data).row_groups[0].columns[0].meta_data
+            pos = col.data_page_offset
+            h, n = parse(spec.PageHeader, data[pos:pos+256])
+            for at in (pos-1, pos+n, pos+n+h.compressed_page_size-1):
+                corrupt = bytearray(data)
+                corrupt[at] ^= 1
+                with self.assertRaisesRegex(ValueError, "CRC"):
+                    layout(corrupt, 6000, True, 6000, 6000, "dict", "snappy", v2_columns=[values], crc=True)
+                file.write_bytes(corrupt)
+                bad = subprocess.run([PQR, "flat-read", file, back, "1"], capture_output=True)
+                self.assertEqual(bad.returncode, 1)
+                self.assertIn(b"checksum mismatch", bad.stderr)
+                self.assertFalse(back.exists())
+
+    def test_flat_v2_codecs(self):
+        values = [None, 9, 9, 3, 0, 1, 4, 9]*200 + [None]
+        with tempfile.TemporaryDirectory() as d:
+            raw, file, back = [Path(d)/name for name in ("input", "file", "back")]
+            for codec in ("lz4", "gzip", "brotli", "zstd", "lzo", "legacy-lz4"):
+                for enc in ("dict", "delta", "split", "plain"):
+                    with self.subTest(codec=codec, encoding=enc):
+                        raw.write_bytes(transport(values, True))
+                        run(PQR, "flat-reuse-v2-write", raw, file, "2", "1100", "500", enc, codec)
+                        run(PQR, "flat-read", file, back, "1")
+                        self.assertEqual(raw.read_bytes(), back.read_bytes())
+                        if codec not in ("lzo", "legacy-lz4"):
+                            table = pq.read_table(file, page_checksum_verification=True)
+                            self.assertEqual(table.column(0).to_pylist(), values)
