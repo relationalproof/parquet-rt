@@ -135,6 +135,20 @@ class Lists(unittest.TestCase):
         self.dst.write_bytes(replace_footer(data, meta))
         run(PQR, "list-read", self.dst, self.out, "1")
         self.assertEqual(self.out.read_bytes(), transport([[3, 4]]))
+        # An empty V1 page with no level prefixes must leave the current
+        # list open and preserve the previous definition level.
+        h.data_page_header.num_values = 0
+        h.compressed_page_size = h.uncompressed_page_size = 0
+        empty = pack(h)
+        extra = footer(replace_footer(data, meta))
+        group = extra.row_groups[0]
+        col = group.columns[0].meta_data
+        col.total_compressed_size += len(empty)
+        col.total_uncompressed_size += len(empty)
+        group.total_byte_size += len(empty)
+        self.dst.write_bytes(replace_footer(data[:page] + empty + data[page:], extra))
+        run(PQR, "list-read", self.dst, self.out, "1")
+        self.assertEqual(self.out.read_bytes(), transport([[3, 4]]))
         # Corrupt the second two-bit stream only, preserving the page length.
         for run_header, bits in [(0, 3), (2, 4), (5, 3), (4, 3)]:
             data[page+n+10:page+n+12] = bytes([run_header, bits])
