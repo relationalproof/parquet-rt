@@ -1014,3 +1014,17 @@ fn homogeneous_flat_levels() {
         }
     }
 }
+
+#[test]
+fn snappy_adjacent_integer_runs() {
+    for step in [-1i64, 1] {
+        let mut raw = Vec::new();
+        for i in 0..1025 {
+            raw.extend_from_slice(&(step * i).to_le_bytes());
+        }
+        raw.extend_from_slice(&[0xff, 0, 42]);
+        let encoded = compress::block(Compression::Snappy, &raw);
+        assert!(encoded.len() < raw.len()*3/4);
+        assert_eq!(codec::decompress(1, &encoded, raw.len()).unwrap(), raw);
+    }
+}

@@ -266,7 +266,20 @@ fn compress(codec: Compression, input: &[u8], size: usize) -> Vec<u8> {
         } else {
             sequence(&mut out, codec, &input[start..pos], (pos - prev) as u16, len);
         }
+        let adjacent = snappy && len == 7 && pos - prev == 8;
         pos += len;
+        if adjacent && pos >= 16 {
+            // A seven-byte match at distance eight often starts a run of
+            // adjacent INT64s. Emit the same literal/copy pairs directly
+            // until a carry or a change of stride requires a new match.
+            let step = input[pos-8] as i16 - input[pos-16] as i16;
+            while step.abs() == 1 && pos + 8 <= end &&
+                input[pos] as i16 - input[pos-8] as i16 == step &&
+                input[pos+1..pos+8] == input[pos-7..pos] {
+                out.extend_from_slice(&[0, input[pos], 13, 8]);
+                pos += 8;
+            }
+        }
         start = pos;
     }
     if gzip {
