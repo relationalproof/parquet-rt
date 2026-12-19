@@ -320,7 +320,7 @@ pub fn find_match(input: &[u8], start: usize, end: usize, window: usize,
 
 /// For PLAIN BYTE_ARRAY pages dominated by short, poorly compressible
 /// strings, use the length prefixes as match candidates. The regular
-/// matcher handles repetitive payloads and large values.
+/// matcher handles repetitive payloads. Long values can stay in literal runs.
 pub(crate) fn snappy_lengths(input: &[u8]) -> Option<Vec<u8>> {
     if input.len() < 65536 { return None; }
     let probe = block(Compression::Snappy, &input[..16384]);
@@ -332,7 +332,11 @@ pub(crate) fn snappy_lengths(input: &[u8]) -> Option<Vec<u8>> {
     let mut pos = 0;
     while pos + 4 <= input.len() {
         let n = u32::from_le_bytes(input[pos..pos+4].try_into().unwrap()) as usize;
-        if n >= last.len() || pos + 4 + n > input.len() { return None; }
+        if pos + 4 + n > input.len() { return None; }
+        if n >= last.len() {
+            pos += 4 + n;
+            continue;
+        }
         let prev = last[n];
         last[n] = pos;
         if prev < pos && pos - prev < 2048 {
@@ -360,4 +364,82 @@ pub(crate) fn skip_fixed_snappy(values: &[u8]) -> bool {
         if block(Compression::Snappy, &values[start..start+span]).len() < span { return false; }
     }
     true
+}
+
+/// Look for a common prefix at known value boundaries. The input to Snappy
+/// may begin with delta-packed lengths instead of a PLAIN stream.
+pub(crate) fn snappy_prefixes(input: &[u8], plain: &[u8], width: usize, count: usize, delta: bool) -> Option<Vec<u8>> {
+    if count < 128 || input.len() < 8192 { return None; }
+    let stride = if width == 0 && !delta { 4 } else { 0 };
+    let mut r = crate::compact::Reader::new(plain);
+    let mut next = || {
+        let len = if width == 0 { u32::from_le_bytes(r.take(4).ok()?.try_into().ok()?) as usize } else { width };
+        r.take(len).ok()
+    };
+    let first = next()?;
+    let mut keep = first.len().min(64);
+    for _ in 1..8 {
+        let item = next()?;
+        keep = keep.min(item.len());
+        let mut i = 0;
+        while i < keep && item[i] == first[i] { i += 1; }
+        if i < 4 { return None; }
+        keep = i;
+    }
+    if keep == width { return None; }
+    let mut pos = if delta { input.len().checked_sub(plain.len().checked_sub(4*count)?)? } else { 0 };
+    let mut prev = pos + stride;
+    let mut hits = 0;
+    let mut start = 0;
+    let mut out = Vec::with_capacity(input.len());
+    crate::write::varint(&mut out, input.len());
+    let mut src = crate::compact::Reader::new(plain);
+    for _ in 0..count {
+        let n = if width == 0 { u32::from_le_bytes(src.take(4).ok()?.try_into().ok()?) as usize } else { width };
+        let value = src.take(n).ok()?;
+        pos += stride;
+        if value.starts_with(&first[..keep]) {
+            let distance = pos - prev;
+            if distance > 0 && distance <= 65535 {
+                // Include shared high bytes of the little-endian PLAIN length.
+                let extra = if stride == 4 && input[pos-3..pos] == input[prev-3..prev] { 3 } else { 0 };
+                sequence(&mut out, Compression::Snappy, &input[start..pos-extra], distance as u16, keep+extra);
+                start = pos + keep;
+                hits += 1;
+            }
+            prev = pos;
+        }
+        pos += n;
+    }
+    if hits < count / 2 { return None; }
+    literal(&mut out, &input[start..]);
+    if out.len() < input.len() { Some(out) } else { None }
+}
+
+/// Hash complete 16-byte records when a short sample already contains
+/// frequent duplicates. Long periodic runs stay on the general matcher.
+pub(crate) fn snappy_records(input: &[u8]) -> Option<Vec<u8>> {
+    let (items, tail) = input.as_chunks::<16>();
+    if items.len() < 256 || items.len() > 65535 || !tail.is_empty() { return None; }
+    let mut last = [u16::MAX; 4096];
+    let mut out = Vec::with_capacity(input.len());
+    crate::write::varint(&mut out, input.len());
+    let mut start = 0;
+    let mut hits = 0;
+    for (i, item) in items.iter().enumerate() {
+        if i == 128 && (hits < 32 || hits == 127) { return None; }
+        let key = u64::from_le_bytes(item[..8].try_into().unwrap());
+        let slot = (key.wrapping_mul(11400714819323198485) >> 52) as usize;
+        let prev = last[slot] as usize;
+        last[slot] = i as u16;
+        if prev < i && i - prev < 4096 && items[prev] == *item {
+            hits += 1;
+            literal(&mut out, &input[start..16*i]);
+            out.push(62);
+            out.extend_from_slice(&(((i-prev)*16) as u16).to_le_bytes());
+            start = 16*(i+1);
+        }
+    }
+    literal(&mut out, &input[start..]);
+    if out.len() < input.len() { Some(out) } else { None }
 }

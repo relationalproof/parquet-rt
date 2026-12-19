@@ -1300,7 +1300,8 @@ fn snappy_short_binary_lengths() {
     assert!(compress::snappy_lengths(&data).is_none());
     data.extend_from_slice(&[1, 0, 1, 0, 0]);
     data.extend_from_slice(&[42; 256]);
-    assert!(compress::snappy_lengths(&data).is_none());
+    let mixed = compress::snappy_lengths(&data).unwrap();
+    assert_eq!(codec::decompress(1, &mixed, data.len()).unwrap(), data);
 }
 
 #[test]
@@ -1345,4 +1346,35 @@ fn snappy_short_commands_and_tails() {
             }
         }
     }
+}
+
+#[test]
+fn snappy_binary_boundaries() {
+    let mut plain = Vec::new();
+    let mut payload = Vec::new();
+    let mut lengths = Vec::new();
+    for i in 0..1024 {
+        let n = match i { 17 => 0, 20 => 66000, 300 => 256, _ => 12 + i%16 };
+        let mut value = vec![i as u8; n];
+        if n >= 8 { value[..8].copy_from_slice(b"example-"); }
+        lengths.push(n as i64);
+        plain.extend_from_slice(&(n as u32).to_le_bytes());
+        plain.extend_from_slice(&value);
+        payload.extend_from_slice(&value);
+    }
+    let mut delta = Vec::new();
+    pack::delta(&lengths, 4, &mut delta);
+    delta.extend_from_slice(&payload);
+    for (bytes, packed) in [(&plain, false), (&delta, true)] {
+        let code = compress::snappy_prefixes(bytes, &plain, 0, 1024, packed).unwrap();
+        assert_eq!(codec::decompress(1, &code, bytes.len()).unwrap(), *bytes);
+    }
+    let mut fixed = Vec::new();
+    for i in 0..4096 {
+        fixed.extend_from_slice(&[if i%11 == 0 { i as u8 } else { (i%17) as u8 }; 16]);
+    }
+    let code = compress::snappy_records(&fixed).unwrap();
+    assert_eq!(codec::decompress(1, &code, fixed.len()).unwrap(), fixed);
+    assert!(compress::snappy_records(&fixed[1..]).is_none());
+    assert!(compress::snappy_records(&[0; 8192]).is_none());
 }

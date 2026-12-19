@@ -805,20 +805,25 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
                 let page = crate::write::V2 {
                     positions: end-first, nulls: missing, rows: n, encoding, definitions: def_bytes, repetitions: rep_bytes, crc,
                 };
-                let short = if codec == crate::Compression::Snappy && leaf.typ == 6 && encoding == 0 {
-                    crate::compress::snappy_lengths(values)
+                let payload = &body[rep_bytes+def_bytes..];
+                let short = if codec != crate::Compression::Snappy { None }
+                else if leaf.typ == 6 && matches!(encoding, 0 | 6) {
+                    crate::compress::snappy_prefixes(payload, values, 0, present, encoding == 6)
+                        .or_else(|| if encoding == 0 { crate::compress::snappy_lengths(values) } else { None })
+                } else if leaf.typ == 7 && leaf.width == 16 && encoding == 0 {
+                    crate::compress::snappy_prefixes(payload, values, 16, present, false)
+                        .or_else(|| crate::compress::snappy_records(values))
                 } else { None };
                 if direct {
                     crate::write::stored_v2(out, values, raw_size, page, stats);
                 } else if let Some(packed) = short {
-                    if packed.len() < values.len() {
+                    if packed.len() < payload.len() {
+                        saved += payload.len() - packed.len();
                         body.truncate(rep_bytes + def_bytes);
                         body.extend_from_slice(&packed);
-                        saved += values.len() - packed.len();
                     }
                     crate::write::stored_v2(out, &body, raw_size, page, stats);
                 } else {
-                    let payload = &body[rep_bytes+def_bytes..];
                     let skip = codec == crate::Compression::Snappy && matches!(encoding, 0 | 9) &&
                         if leaf.typ == 7 { crate::compress::skip_fixed_snappy(payload) }
                         else { sample && crate::flat::skip_snappy(payload) };
