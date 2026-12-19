@@ -12,11 +12,18 @@ pub enum Operation {
     OpenGcm,
     VerifyFooter,
     OpenCtr,
+    FileId,
+    SealGcm,
+    SealCtr,
 }
 
 /// The provider must authenticate before returning any plaintext. OpenGcm
 /// consumes nonce || ciphertext || tag. VerifyFooter consumes nonce ||
 /// plaintext || tag and returns an empty vector only on a valid signature.
+/// FileId supplies eight fresh random bytes. Seal operations must generate
+/// a fresh 12-byte nonce per call and prepend it to ciphertext, appending
+/// a 16-byte tag for GCM. Enforce per-key invocation limits across files.
+/// CTR operations ignore AAD and start at counter 1. They provide no integrity.
 /// Resolve opaque key metadata only against caller-authorized keys.
 pub trait Provider {
     fn apply(&mut self, op: Operation, key: &[u8], aad: &[u8], input: &[u8], expected: usize) -> Outcome<Vec<u8>>;
@@ -268,7 +275,8 @@ fn pages(input: &[u8], out: &mut Vec<u8>, base: &[u8], key: &[u8], provider: &mu
     Ok((unpacked, dictionary))
 }
 
-fn chunks(file: &[u8], footer: &Footer, mode: Algorithm, provider: &mut impl Provider) -> Outcome<Vec<u8>> {
+fn chunks(file: &[u8], footer: &Footer, mode: Algorithm, provider: &mut impl Provider,
+          write: Option<&Encryption>) -> Outcome<Vec<u8>> {
     let mut r = Reader::new(&footer.bytes);
     if !crate::bounds::known_version(r.integer(0, 1, 5)?) { return Err("unsupported file version"); }
     let leaves = crate::physical::schema(&mut r)?;
@@ -277,7 +285,13 @@ fn chunks(file: &[u8], footer: &Footer, mode: Algorithm, provider: &mut impl Pro
     r.required(3, 4, 9)?;
     let groups = r.list(12)?;
     structs(&mut meta, groups);
-    let mut out = b"PAR1".to_vec();
+    let magic = if write.is_some() { b"PARE" } else { b"PAR1" };
+    let mut out = magic.to_vec();
+    if let Some(config) = write {
+        if !config.column_keys.is_empty() && config.column_keys.len() != leaves.len() {
+            return Err("wrong column key count");
+        }
+    }
     let mut next = 4;
     let mut remaining = rows;
     for group in 0..groups {
@@ -310,20 +324,49 @@ fn chunks(file: &[u8], footer: &Footer, mode: Algorithm, provider: &mut impl Pro
             next = start + stored;
             let input = &file[start..next];
             let offset = out.len();
-            let (unpacked, dictionary) = if let Some(kid) = key {
+            let separate = match write {
+                Some(config) if !config.column_keys.is_empty() => config.column_keys[col].as_ref(),
+                _ => None,
+            };
+            let (unpacked, dictionary) = if write.is_some() {
+                if key.is_some() { return Err("already encrypted"); }
+                let kid = separate.unwrap_or(&footer.key);
+                seal_pages(input, &mut out, &footer.aad, kid, provider, mode, group, col, data - start)?
+            } else if let Some(kid) = key {
                 pages(input, &mut out, &footer.aad, &kid, provider, mode, group, col, data - start)?
             } else {
                 out.extend_from_slice(input);
                 (raw, data - start)
             };
             int(&mut meta, 0x26, 0);
-            meta.push(0x1c);
-            meta.extend_from_slice(&bytes[..fields]);
-            int(&mut meta, 0x16, unpacked);
-            int(&mut meta, 0x16, out.len() - offset);
-            int(&mut meta, 0x26, offset + dictionary);
-            if dictionary > 0 { int(&mut meta, 0x26, offset); }
-            meta.extend_from_slice(&[0, 0]);
+            let mut column_meta = bytes[..fields].to_vec();
+            int(&mut column_meta, 0x16, unpacked);
+            int(&mut column_meta, 0x16, out.len() - offset);
+            int(&mut column_meta, 0x26, offset + dictionary);
+            if dictionary > 0 { int(&mut column_meta, 0x26, offset); }
+            column_meta.push(0);
+            if let Some(kid) = separate {
+                meta.extend_from_slice(&[0x6c, 0x2c, 0x19]);
+                if leaf.path.len() < 15 {
+                    meta.push(((leaf.path.len() as u8) << 4) | 8);
+                } else {
+                    meta.push(0xf8);
+                    varint(&mut meta, leaf.path.len());
+                }
+                for name in &leaf.path { binary(&mut meta, name.as_bytes()); }
+                meta.push(0x18);
+                binary(&mut meta, kid);
+                meta.extend_from_slice(&[0, 0, 0x18]);
+                let mut encrypted = Vec::new();
+                let auth = aad(&footer.aad, 1, group, col, 0)?;
+                seal_module(&mut encrypted, provider, kid, &auth, &column_meta, false)?;
+                binary(&mut meta, &encrypted);
+            } else {
+                meta.push(0x1c);
+                meta.extend_from_slice(&column_meta);
+                if write.is_some() { meta.extend_from_slice(&[0x5c, 0x1c, 0, 0]); }
+            }
+            meta.push(0);
             total = total.checked_add(unpacked).ok_or("group length overflow")?;
         }
         r.integer(1, 2, 6)?;
@@ -333,14 +376,24 @@ fn chunks(file: &[u8], footer: &Footer, mode: Algorithm, provider: &mut impl Pro
         r.end(3, 0)?;
         int(&mut meta, 0x16, total);
         int(&mut meta, 0x16, n);
+        if write.is_some() {
+            ordinal(group)?;
+            int(&mut meta, 0x44, group);
+        }
         meta.push(0);
     }
     r.end(4, 0)?;
     if !padded(&r) || remaining != 0 { return Err("incomplete crypto footer"); }
     meta.push(0);
-    out.extend_from_slice(&meta);
-    out.extend_from_slice(&u32::try_from(meta.len()).map_err(|_| "footer too large")?.to_le_bytes());
-    out.extend_from_slice(b"PAR1");
+    let end = out.len();
+    if let Some(config) = write {
+        seal_footer(&mut out, &meta, footer, config, provider)?;
+    } else {
+        out.extend_from_slice(&meta);
+    }
+    let size = u32::try_from(out.len() - end).map_err(|_| "footer too large")?;
+    out.extend_from_slice(&size.to_le_bytes());
+    out.extend_from_slice(magic);
     Ok(out)
 }
 
@@ -348,5 +401,107 @@ fn chunks(file: &[u8], footer: &Footer, mode: Algorithm, provider: &mut impl Pro
 /// only. Plaintext columns in mixed files are also unauthenticated.
 pub fn decode_encrypted(file: &[u8], mode: Algorithm, prefix: &[u8], provider: &mut impl Provider) -> Outcome<crate::PhysicalTable> {
     let footer = decrypt_footer(file, mode, prefix, provider)?;
-    crate::decode_physical(&chunks(file, &footer, mode, provider)?)
+    crate::decode_physical(&chunks(file, &footer, mode, provider, None)?)
+}
+
+/// All columns encrypted. An empty column_keys list uses the footer key
+/// everywhere. Otherwise supply one metadata ID per leaf, with None selecting
+/// the footer key. No secret key bytes belong in this structure.
+pub struct Encryption {
+    pub algorithm: Algorithm,
+    pub prefix: Vec<u8>,
+    pub store_prefix: bool,
+    pub footer_key: Vec<u8>,
+    pub column_keys: Vec<Option<Vec<u8>>>,
+}
+
+fn seal_module(out: &mut Vec<u8>, provider: &mut impl Provider, key: &[u8], auth: &[u8],
+               plain: &[u8], ctr: bool) -> Outcome<()> {
+    let n = plain.len() + if ctr { 12 } else { 28 };
+    if n > 0x7fffffff { return Err("encrypted module too large"); }
+    let op = if ctr { Operation::SealCtr } else { Operation::SealGcm };
+    let data = provider.apply(op, key, auth, plain, n)?;
+    if data.len() != n { return Err("wrong ciphertext length"); }
+    out.extend_from_slice(&(n as u32).to_le_bytes());
+    out.extend_from_slice(&data);
+    Ok(())
+}
+
+fn seal_pages(input: &[u8], out: &mut Vec<u8>, base: &[u8], key: &[u8], provider: &mut impl Provider,
+              mode: Algorithm, group: usize, col: usize, dict: usize) -> Outcome<(usize, usize)> {
+    let mut src = Reader::new(input);
+    let start = out.len();
+    let mut dictionary = 0;
+    let mut unpacked = 0;
+    let mut page = 0;
+    while src.pos < input.len() {
+        let typ = src.integer(0, 1, 5)?;
+        let is_dict = typ == 2;
+        if (is_dict && (out.len() != start || dict == 0)) || (!is_dict && typ != 0 && typ != 3) {
+            return Err("unsupported page for encryption");
+        }
+        let size = src.integer(1, 2, 5)?;
+        let stored = src.integer(2, 3, 5)?;
+        let mut tail = Reader::new(&src.data[src.pos..]);
+        src.end(3, 0)?;
+        let body = src.take(stored)?;
+        let kind = if is_dict { 3 } else { 2 };
+        let auth = aad(base, kind, group, col, page)?;
+        let mut ciphertext = Vec::new();
+        seal_module(&mut ciphertext, provider, key, &auth, body, matches!(mode, Algorithm::GcmCtr))?;
+        let mut header = Vec::new();
+        rewrite_header(&mut header, &mut tail, typ, size, body, &ciphertext)?;
+        let offset = out.len();
+        let auth = aad(base, kind + 2, group, col, page)?;
+        seal_module(out, provider, key, &auth, &header, false)?;
+        unpacked += size + (out.len() - offset);
+        out.extend_from_slice(&ciphertext);
+        if is_dict {
+            if src.pos != dict { return Err("wrong dictionary boundary"); }
+            dictionary = out.len() - start;
+        } else {
+            page += 1;
+        }
+    }
+    Ok((unpacked, dictionary))
+}
+
+fn binary(out: &mut Vec<u8>, bytes: &[u8]) {
+    varint(out, bytes.len());
+    out.extend_from_slice(bytes);
+}
+
+fn seal_footer(out: &mut Vec<u8>, meta: &[u8], footer: &Footer, config: &Encryption,
+               provider: &mut impl Provider) -> Outcome<()> {
+    out.push(0x1c);
+    out.push(match config.algorithm { Algorithm::Gcm => 0x1c, Algorithm::GcmCtr => 0x2c });
+    let external = !config.prefix.is_empty() && !config.store_prefix;
+    if !config.prefix.is_empty() && config.store_prefix {
+        out.push(0x18);
+        binary(out, &config.prefix);
+        out.push(0x18);
+    } else {
+        out.push(0x28);
+    }
+    binary(out, &footer.aad[config.prefix.len()..]);
+    out.extend_from_slice(&[if external { 0x11 } else { 0x12 }, 0, 0, 0x18]);
+    binary(out, &footer.key);
+    out.push(0);
+    let mut auth = footer.aad.clone();
+    auth.push(0);
+    seal_module(out, provider, &footer.key, &auth, meta, false)
+}
+
+/// Encrypt an in-memory plain file using an encrypted footer. Preserve schema,
+/// row groups, codecs and value encodings. Drop auxiliary indexes, statistics,
+/// key-value metadata and sort declarations when rebuilding the footer.
+pub fn encrypt(file: &[u8], config: &Encryption, provider: &mut impl Provider) -> Outcome<Vec<u8>> {
+    let (data, r) = crate::wire::footer(file)?;
+    crate::decode_physical(file)?;
+    let id = provider.apply(Operation::FileId, &[], &[], &[], 8)?;
+    if id.len() != 8 { return Err("wrong file identifier length"); }
+    let mut base = config.prefix.clone();
+    base.extend_from_slice(&id);
+    let footer = Footer { bytes: r.data.to_vec(), aad: base, key: config.footer_key.clone(), start: data.len() };
+    chunks(file, &footer, config.algorithm, provider, Some(config))
 }

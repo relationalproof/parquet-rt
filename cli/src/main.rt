@@ -135,7 +135,10 @@ impl parquet::crypto::Provider for Pipe {
     fn apply(&mut self, op: parquet::crypto::Operation, key: &[u8], aad: &[u8], input: &[u8], expected: usize) -> Outcome<Vec<u8>> {
         use std::io::{Read, Write};
         use parquet::crypto::Operation;
-        let code = match op { Operation::OpenGcm => 1, Operation::VerifyFooter => 2, Operation::OpenCtr => 3 };
+        let code = match op {
+            Operation::OpenGcm => 1, Operation::VerifyFooter => 2, Operation::OpenCtr => 3,
+            Operation::FileId => 4, Operation::SealGcm => 5, Operation::SealCtr => 6,
+        };
         let mut tx = std::io::stdout();
         let mut rx = std::io::stdin();
         let err = "crypto provider failed";
@@ -157,7 +160,7 @@ impl parquet::crypto::Provider for Pipe {
 
 fn run() -> Outcome<()> {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() == 6 && (args[1] == "crypto-footer" || args[1] == "decrypt") {
+    if args.len() == 6 && (args[1] == "crypto-footer" || args[1] == "decrypt" || args[1] == "encrypt" || args[1] == "encrypt-split") {
         use parquet::crypto::{Algorithm, decrypt_footer};
         let mode = match args[4].as_str() {
             "gcm" => Algorithm::Gcm,
@@ -167,6 +170,14 @@ fn run() -> Outcome<()> {
         let input = fs::read(args[2].as_str()).map_err(|_| "cannot read encrypted file")?;
         let output = if args[1] == "decrypt" {
             parquet::encode_physical(&parquet::crypto::decode_encrypted(&input, mode, args[5].as_bytes(), &mut Pipe)?)?
+        } else if args[1] == "encrypt" || args[1] == "encrypt-split" {
+            let split = args[1] == "encrypt-split";
+            let config = parquet::crypto::Encryption {
+                algorithm: mode, prefix: args[5].as_bytes().to_vec(), store_prefix: !split,
+                footer_key: b"kf".to_vec(),
+                column_keys: if split { vec![None, Some(b"kc1".to_vec())] } else { Vec::new() },
+            };
+            parquet::crypto::encrypt(&input, &config, &mut Pipe)?
         } else {
             decrypt_footer(&input, mode, args[5].as_bytes(), &mut Pipe)?.bytes
         };

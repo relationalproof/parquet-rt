@@ -2,6 +2,8 @@
 from base64 import b64decode
 import hmac
 import json
+import os
+import struct
 from pathlib import Path
 import subprocess
 import tempfile
@@ -10,9 +12,12 @@ import unittest
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-from conformance.test_matrix import java
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from conformance.test_matrix import java, run
 from conformance.test_pages import CORPUS, PQR
 
 DATA = CORPUS / "data"
@@ -52,6 +57,12 @@ def apply(op, key, aad, data):
     if op == 3:
         ctx = Cipher(algorithms.AES(key), modes.CTR(data[:12] + b"\0\0\0\1")).decryptor()
         return ctx.update(data[12:]) + ctx.finalize()
+    if op in (5, 6):
+        nonce = os.urandom(12)
+        if op == 5:
+            return nonce + AESGCM(key).encrypt(nonce, data, aad)
+        ctx = Cipher(algorithms.AES(key), modes.CTR(nonce + b"\0\0\0\1")).encryptor()
+        return nonce + ctx.update(data) + ctx.finalize()
     raise AssertionError(op)
 
 
@@ -70,7 +81,7 @@ def crypto(command, src, dst, ring, mode="gcm", prefix=""):
             while code := proc.stdout.read(1):
                 kid, aad, data = [read(int.from_bytes(read(4), "little")) for _ in range(3)]
                 try:
-                    result = apply(code[0], ring[kid], aad, data)
+                    result = os.urandom(8) if code[0] == 4 else apply(code[0], ring[kid], aad, data)
                     proc.stdin.write(b"\x01" + result)
                 except (InvalidTag, KeyError):
                     proc.stdin.write(b"\x00")
@@ -148,3 +159,37 @@ class Crypto(unittest.TestCase):
             src = DATA / "encrypt_columns_plaintext_footer.parquet.encrypted"
             with self.assertRaisesRegex(ValueError, "rejected module"):
                 crypto("decrypt", src, dst, {b"kf": keys(src)[b"kf"]})
+
+    def test_encrypt_columns(self):
+        pairs = []
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "aes256").mkdir()
+            src = root / "plain.parquet"
+            raw = root / "input.raw"
+            raw.write_bytes(struct.pack("<514q", *range(-257, 257)))
+            run(PQR, "write", raw, src, "1", "2", "100", "19")
+            nested = root / "nested.parquet"
+            table = pa.table({"c0": [[1, 2], [], [3], None] * 200,
+                              "c1": [b"\xff\x00", None, b"", b"a"] * 200})
+            pq.write_table(table, nested, row_group_size=311, compression="snappy",
+                           data_page_version="1.0", write_page_checksum=True,
+                           write_batch_size=50, data_page_size=100)
+            for plain in (src, nested):
+                for mode in ("gcm", "ctr"):
+                    for split in (False, True):
+                        with self.subTest(plain=plain.name, mode=mode, split=split):
+                            parent = root / "aes256" if split else root
+                            dst = parent / f"{plain.stem}_{mode}_aad.parquet"
+                            back = root / "back.parquet"
+                            cmd = "encrypt-split" if split else "encrypt"
+                            crypto(cmd, plain, dst, keys(dst), mode, "tester")
+                            sealed = dst.read_bytes()
+                            self.assertEqual(sealed[:4], b"PARE")
+                            self.assertEqual(sealed[-4:], b"PARE")
+                            self.assertEqual(b"tester" in sealed, not split)
+                            crypto("decrypt", dst, back, keys(dst), mode, "tester")
+                            self.assertTrue(pq.read_table(plain).equals(pq.read_table(back)))
+                            pairs.extend([dst, plain])
+            if pairs:
+                java("crypto", *pairs)
