@@ -6,6 +6,10 @@ import subprocess
 import tempfile
 import unittest
 
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from conformance.idl import footer, replace_footer, spec
 from conformance.test_pages import CORPUS, PQR
 
 DATA = CORPUS / "shredded_variant"
@@ -66,3 +70,45 @@ class Shredding(unittest.TestCase):
             self.check(src, records(c), "variants-compatible")
         successful = [v for c in CASES if "error_message" not in c for v in records(c)]
         self.assertEqual((len(successful), successful.count(b"")), (138, 1))
+
+    def test_unshred_writer(self):
+        with tempfile.TemporaryDirectory() as d:
+            dst = Path(d) / "rebuilt"
+            for c in CASES:
+                if "error_message" in c or "INVALID" in c["parquet_file"]:
+                    continue
+                src = DATA / c["parquet_file"]
+                with self.subTest(case=src.name):
+                    subprocess.run([PQR, "unshred", src, dst, "var"], check=True, timeout=5)
+                    schema = footer(dst.read_bytes()).schema
+                    self.assertEqual(schema[1].logicalType.VARIANT.specification_version, 1)
+                    self.assertEqual([(x.name, x.repetition_type, x.type) for x in schema[2:]],
+                                     [("metadata", 0, 6), ("value", 0, 6)])
+                    rows = pq.ParquetFile(dst).read().column(0).to_pylist()
+                    self.assertEqual([v["metadata"] + v["value"] if v else b"" for v in rows], records(c))
+                    self.check(dst, records(c))
+
+    def test_shredded_schema_order(self):
+        # Non-ASCII field names, an optional ancestor, metadata last, and
+        # different row groups. Large text requires the four-byte length.
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "input"
+            typ = pa.struct([("typed_value", pa.string()), ("value", pa.binary()),
+                             pa.field("metadata", pa.binary(), nullable=False)])
+            names = b"\x01\x00\x00"
+            values = [None, {"事件": None}, {"事件": {"metadata": names, "value": b"\0"}}]
+            expected = [b"", b"", names + b"\0"]
+            for n in (0, 63, 64, 65536):
+                text = b"x"*n
+                values.append({"事件": {"metadata": names, "typed_value": text.decode()}})
+                expected.append(names + (bytes([1 + n*4]) if n < 64 else struct.pack("<BI", 64, n)) + text)
+            arr = pa.array(values, pa.struct([("事件", typ)]))
+            pq.write_table(pa.table({"outer": arr}), src, row_group_size=2, store_schema=False)
+            data = src.read_bytes()
+            meta = footer(data)
+            meta.schema[2].logicalType = spec.LogicalType(VARIANT=spec.VariantType(specification_version=1))
+            src.write_bytes(replace_footer(data, meta))
+            self.check(src, expected, path=("outer", "事件"))
+            meta.schema[2].logicalType.VARIANT.specification_version = 2
+            src.write_bytes(replace_footer(data, meta))
+            self.check(src, "expected non-repeated Variant v1", path=("outer", "事件"))

@@ -656,3 +656,20 @@ fn snappy_short_copy() {
     assert_eq!(&packed[6..8], &[13, 4]);
     assert_eq!(codec::decompress(1, &packed, data.len()).unwrap(), data);
 }
+
+#[test]
+fn variant_column_nulls() {
+    let metadata = &[1, 0, 0];
+    let rows = [None, Some(VariantRecord { metadata, value: vec![0] })];
+    let file = encode_variants("v", &rows).unwrap();
+    let table = decode_physical(&file).unwrap();
+    let back = table.variants(&["v"]).unwrap();
+    assert!(back[0].is_none());
+    assert_eq!(back[1].as_ref().unwrap().value, [0]);
+    assert!(table.variants(&["other"]).is_err());
+    assert!(table.variants(&[]).is_err());
+    let empty = encode_variants("v", &[]).unwrap();
+    assert!(decode_physical(&empty).unwrap().variants(&["v"]).unwrap().is_empty());
+    assert!(encode_variants("", &rows).is_err());
+    assert!(encode_variants("v", &[Some(VariantRecord { metadata, value: vec![3] })]).is_err());
+}
