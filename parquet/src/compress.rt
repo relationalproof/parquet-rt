@@ -318,6 +318,21 @@ pub fn find_match(input: &[u8], start: usize, end: usize, window: usize,
     None
 }
 
+// Keep short, variable-length literal runs on a fixed-size copy path.
+// The caller supplies a valid range in the full uncompressed stream.
+fn binary_literal(out: &mut Vec<u8>, input: &[u8], start: usize, end: usize) {
+    let n = end - start;
+    if n == 0 { return; }
+    if n <= 32 && input.len() - start >= 32 {
+        out.push(((n - 1) << 2) as u8);
+        let next = out.len() + n;
+        out.extend_from_slice(&input[start..start+32]);
+        out.truncate(next);
+    } else {
+        literal(out, &input[start..end]);
+    }
+}
+
 /// For PLAIN BYTE_ARRAY pages dominated by short, poorly compressible
 /// strings, use the length prefixes as match candidates. The regular
 /// matcher handles repetitive payloads. Long values can stay in literal runs.
@@ -342,7 +357,7 @@ pub(crate) fn snappy_lengths(input: &[u8]) -> Option<Vec<u8>> {
         if prev < pos && pos - prev < 2048 {
             // A COPY_1 for four bytes costs two bytes plus at most
             // one extra short literal tag. Empty values need no literal.
-            literal(&mut out, &input[start..pos]);
+            binary_literal(&mut out, input, start, pos);
             let distance = pos - prev;
             out.extend_from_slice(&[1 | ((distance >> 8) as u8) << 5, distance as u8]);
             start = pos + 4;
@@ -403,7 +418,8 @@ pub(crate) fn snappy_prefixes(input: &[u8], plain: &[u8], width: usize, count: u
             if distance > 0 && distance <= 65535 {
                 // Include shared high bytes of the little-endian PLAIN length.
                 let extra = if stride == 4 && input[pos-3..pos] == input[prev-3..prev] { 3 } else { 0 };
-                sequence(&mut out, Compression::Snappy, &input[start..pos-extra], distance as u16, keep+extra);
+                binary_literal(&mut out, input, start, pos-extra);
+                sequence(&mut out, Compression::Snappy, &[], distance as u16, keep+extra);
                 start = pos + keep;
                 hits += 1;
             }
