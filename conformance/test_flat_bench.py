@@ -3,6 +3,7 @@ import csv
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import bench
 from perf import flat
@@ -41,6 +42,30 @@ class FlatBench(unittest.TestCase):
                 changed[flat.HEADER.index(field)] = value
                 with self.subTest(field=field), self.assertRaises(ValueError):
                     check([rows[0], changed, *rows[2:]])
+
+    @patch.object(flat, "ROWS", 2048)
+    def test_flat_v2_inputs(self):
+        cases = flat.cases_for(False, False, flat_v2=True)
+        self.assertEqual(len(cases), 32)
+        for kind in ("required", "nullable"):
+            def values(label):
+                return flat.fixture(f"{kind} {label}")
+
+            raw = values("PLAIN random none")
+            self.assertEqual(None in raw, kind == "nullable")
+            self.assertEqual(raw, values("split random snappy"))
+            self.assertEqual(raw, values("delta random none"))
+            self.assertEqual(values("dict random snappy"),
+                             [None if v is None else v % 64 - 32 for v in raw])
+            periodic = values("PLAIN periodic snappy")
+            self.assertEqual([v is None for v in periodic], [v is None for v in raw])
+            dense = [v for v in periodic if v is not None]
+            self.assertEqual(dense, [i % 256 for i in range(len(dense))])
+            increasing = [v for v in values("delta increasing none") if v is not None]
+            self.assertTrue(all(1 <= b-a <= 16 for a, b in zip([0]+increasing, increasing)))
+        for name in cases:
+            self.assertEqual(flat.command("reuse", "write", name=name), "flat-reuse-v2-nocrc-write")
+            self.assertEqual(flat.command("reuse", "read", name=name), "flat-reuse-read")
 
     def test_published_flat_samples(self):
         root = Path(__file__).resolve().parents[1]
