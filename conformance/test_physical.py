@@ -10,8 +10,9 @@ import pyarrow.parquet as pq
 from conformance.test_pages import PQR, CORPUS
 
 SHREDDED = {f"shredded_variant/{p.name}" for p in (CORPUS / "shredded_variant").glob("case-*.parquet")}
+GEO = {p.relative_to(CORPUS).as_posix() for p in (CORPUS / "data/geospatial").glob("*.parquet")}
 ALP = "data/alp_extended.zstd.parquet"
-PHYSICAL = SHREDDED | {ALP} | {f"data/{name}.parquet" for name in (
+PHYSICAL = SHREDDED | GEO | {ALP} | {f"data/{name}.parquet" for name in (
     "delta_byte_array", "delta_encoding_optional_column", "delta_encoding_required_column",
     "alltypes_tiny_pages", "datapage_v2.snappy", "list_columns", "map_no_value",
     "nested_lists.snappy", "nested_maps.snappy", "nonnullable.impala", "null_list",
@@ -42,6 +43,7 @@ def rewrite(src, dst):
 class Physical(unittest.TestCase):
     def test_physical_fixtures(self):
         self.assertEqual(len(SHREDDED), 137)
+        self.assertEqual(len(GEO), 10)
         with tempfile.TemporaryDirectory() as d:
             for name in sorted(PHYSICAL - {ALP}):
                 with self.subTest(file=name):
@@ -49,6 +51,10 @@ class Physical(unittest.TestCase):
                     result = rewrite(path, Path(d) / "out")
                     original = pq.read_table(path)
                     self.assertEqual(result.schema, original.schema)
+                    if name in GEO or name in SHREDDED or name == "data/bson.parquet":
+                        src = pq.ParquetFile(path).schema
+                        dst = pq.ParquetFile(Path(d) / "out").schema
+                        self.assertTrue(src.equals(dst))
                     for a, b in zip(result.columns, original.columns):
                         if pa.types.is_floating(a.type):
                             # NaNs compare unequal. Compare non-null bit patterns instead.

@@ -16,8 +16,8 @@ These cells reflect this fixture only.
 ## Apache corpus
 
 [Pinned corpus](https://github.com/apache/parquet-testing/tree/dd09f3582a7aa86ad6cc6d8445972c845b7b9698). Scanned 261 .parquet and .parquet.encrypted files.
-202 distinct files have passing value checks across the two APIs.
-The integer API scans every file. The physical API rewrites 197 selected files for independent value checks.
+212 distinct files have passing value checks across the two APIs.
+The integer API scans every file. The physical API rewrites 207 selected files for independent value checks.
 The 137 shredded Variant cases check stored fields and values, without reconstructing Variant objects.
 Separately, the [Variant validator](../conformance/test_variant.py) accepts 137 binary reference
 records and rejects all 14 invalid metadata/value pairs extracted from unannotated binary columns.
@@ -103,16 +103,16 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/float16_nonzeros_and_nans.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/float16_zeros_and_nans.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/floating_orders_nan_count.parquet` | rejected — expected flat INT32 or INT64 | values checked |
-| `data/geospatial/crs-arbitrary-value.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/geospatial/crs-default.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/geospatial/crs-geography.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/geospatial/crs-projjson.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/geospatial/crs-srid.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/geospatial/geography-lines.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/geospatial/geography-points.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/geospatial/geography-polygons.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/geospatial/geospatial-with-nan.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/geospatial/geospatial.parquet` | rejected — expected flat INT32 or INT64 | — |
+| `data/geospatial/crs-arbitrary-value.parquet` | rejected — expected flat INT32 or INT64 | values checked |
+| `data/geospatial/crs-default.parquet` | rejected — expected flat INT32 or INT64 | values checked |
+| `data/geospatial/crs-geography.parquet` | rejected — expected flat INT32 or INT64 | values checked |
+| `data/geospatial/crs-projjson.parquet` | rejected — expected flat INT32 or INT64 | values checked |
+| `data/geospatial/crs-srid.parquet` | rejected — expected flat INT32 or INT64 | values checked |
+| `data/geospatial/geography-lines.parquet` | rejected — expected flat INT32 or INT64 | values checked |
+| `data/geospatial/geography-points.parquet` | rejected — expected flat INT32 or INT64 | values checked |
+| `data/geospatial/geography-polygons.parquet` | rejected — expected flat INT32 or INT64 | values checked |
+| `data/geospatial/geospatial-with-nan.parquet` | rejected — expected flat INT32 or INT64 | values checked |
+| `data/geospatial/geospatial.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/hadoop_lz4_compressed.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/hadoop_lz4_compressed_larger.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/incorrect_map_schema.parquet` | rejected — nested schema | — |

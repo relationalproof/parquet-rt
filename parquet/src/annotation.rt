@@ -11,16 +11,20 @@ pub enum LogicalType {
     Timestamp { adjusted: bool, unit: usize },
     Integer { bits: u8, signed: bool },
     Null, Json, Bson, Uuid, Float16,
+    Variant { version: Option<u8> },
+    Geometry,
+    Geography { algorithm: Option<usize> },
     Other(usize),
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Annotation {
     pub field_id: Option<i32>,
     pub converted: Option<usize>,
     pub scale: Option<usize>,
     pub precision: Option<usize>,
     pub logical: Option<LogicalType>,
+    pub crs: Option<String>,
 }
 
 fn boolean(r: &mut Reader, prev: usize) -> Outcome<bool> {
@@ -34,7 +38,7 @@ fn end_union(r: &mut Reader, id: usize) -> Outcome<()> {
     Ok(())
 }
 
-fn logical(r: &mut Reader) -> Outcome<LogicalType> {
+fn logical(r: &mut Reader, crs: &mut Option<String>) -> Outcome<LogicalType> {
     use LogicalType::*;
     let (id, ty) = r.field(0)?;
     if ty != 12 { return Err("invalid logical type union"); }
@@ -63,6 +67,30 @@ fn logical(r: &mut Reader) -> Outcome<LogicalType> {
         13 => Bson,
         14 => Uuid,
         15 => Float16,
+        16..=18 => {
+            let mut version = None;
+            let mut algorithm = None;
+            let mut prev = 0;
+            loop {
+                let (key, kind) = r.field(prev)?;
+                if key == 0 { break; }
+                match (id, key, kind) {
+                    (16, 1, 3) => version = Some(r.take(1)?[0]),
+                    (17 | 18, 1, 8) => {
+                        *crs = Some(std::str::from_utf8(r.binary()?).map_err(|_| "invalid CRS")?.to_string());
+                    }
+                    (18, 2, 5) => algorithm = Some(r.number()?),
+                    _ => r.skip(kind, 0)?,
+                }
+                prev = key;
+            }
+            end_union(r, id)?;
+            return Ok(match id {
+                16 => Variant { version },
+                17 => Geometry,
+                _ => Geography { algorithm },
+            });
+        }
         _ => Other(id),
     };
     r.end(if id == 5 || id == 7 || id == 8 || id == 10 { 2 } else { 0 }, 0)?;
@@ -96,7 +124,7 @@ impl Annotation {
                 if z > 0xffffffff { return Err("field id out of range"); }
                 self.field_id = Some((z >> 1) as i32 ^ -((z & 1) as i32));
             }
-            (10, 12) => self.logical = Some(logical(r)?),
+            (10, 12) => self.logical = Some(logical(r, &mut self.crs)?),
             _ if id <= 10 => return Err("invalid annotation type"),
             _ => r.skip(ty, 0)?,
         }
@@ -106,8 +134,8 @@ impl Annotation {
     pub fn check(&self, typ: Option<usize>, width: usize) -> Outcome<()> {
         use LogicalType::*;
         let valid = match self.logical {
-            Some(String | Enum | Json | Bson) => typ == Some(6),
-            Some(Map | List) => typ.is_none(),
+            Some(String | Enum | Json | Bson | Geometry | Geography { .. }) => typ == Some(6),
+            Some(Map | List | Variant { .. }) => typ.is_none(),
             Some(Decimal { scale, precision }) => {
                 decimal(typ, width, scale, precision) &&
                     self.scale.unwrap_or(scale) == scale && self.precision.unwrap_or(precision) == precision

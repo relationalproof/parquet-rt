@@ -8,6 +8,11 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
             "RowGroup.sorting_columns", "SchemaElement.field_id"]
 
 [read]
+"LogicalType.VARIANT" = "test_physical_fixtures"
+"LogicalType.GEOMETRY" = "test_physical_fixtures"
+"LogicalType.GEOGRAPHY" = "test_physical_fixtures"
+"LogicalType.BSON" = "test_physical_fixtures"
+"ConvertedType.BSON" = "test_physical_fixtures"
 "Encoding.ALP" = "test_apache_alp"
 "CompressionCodec.ZSTD" = "test_zstd"
 "ColumnOrder.TYPE_ORDER" = "test_footer_details"
@@ -76,6 +81,11 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
 "PageHeader.crc" = "test_checksum"
 
 [write]
+"LogicalType.VARIANT" = "test_physical_fixtures"
+"LogicalType.GEOMETRY" = "test_physical_fixtures"
+"LogicalType.GEOGRAPHY" = "test_physical_fixtures"
+"LogicalType.BSON" = "test_physical_fixtures"
+"ConvertedType.BSON" = "test_physical_fixtures"
 "Encoding.ALP" = "test_write_alp"
 "ColumnOrder.TYPE_ORDER" = "test_write_indexes"
 "ColumnMetaData.statistics" = "test_write_indexes"
