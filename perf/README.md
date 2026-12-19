@@ -10,7 +10,8 @@ The script restores the default CLI in bazel-bin.
 
 | Allocation size | Default slots | Retained slots |
 |---|---:|---:|
-| 4 to <8 MiB | 16 | 10 |
+| 2 to <4 MiB | 16 | 10 |
+| 4 to <8 MiB | 16 | 16 |
 | 8 to <16 MiB | 2 | 4 |
 | 16 to <32 MiB | 2 | 4 |
 | 32 to <64 MiB | 1 | 2 |

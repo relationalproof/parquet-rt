@@ -22,8 +22,8 @@ for part in target.parts:
             dest.symlink_to(child)
     parent /= part
 patched = original.decode().replace(
-    "16..32 => 80,\n        32..64 => 82,\n        64..128 => 84,",
-    "16..32 => 74,\n        32..64 => 78,\n        64..128 => 82,\n        128..256 => 84,")
+    "8..16 => 64,\n        16..32 => 80,\n        32..64 => 82,\n        64..128 => 84,",
+    "8..16 => 58,\n        16..32 => 74,\n        32..64 => 78,\n        64..128 => 82,\n        128..256 => 84,")
 if patched == original.decode() or (out / target).is_symlink():
     raise SystemExit("could not safely prepare overlay")
 (out / target).write_text(patched)
