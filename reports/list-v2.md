@@ -1,6 +1,6 @@
 # V2 LIST of INT64 versus typed arrow-rs
 
-[Driver](https://github.com/relationalproof/parquet-rt/tree/19edd860e9eea94f41f2238e5eb73693e3268a00) · [Raw nanoseconds](../results/list-v2.csv) · [Reproduction](../perf/README.md)
+[Driver](https://github.com/relationalproof/parquet-rt/tree/bfb0bbfa61b827a0e171c53e5517e7bdd31125e7) · [Raw nanoseconds](../results/list-v2.csv) · [Reproduction](../perf/README.md)
 
 AMD RYZEN AI MAX+ 395 w/ Radeon 8060S. Four row groups per file and one uncompressed V2 data page per group on CPU 6.
 Both readers use the same arrow-rs file. Both APIs use compact i64 values
@@ -15,36 +15,36 @@ Each engine ran 3 processes per cell with 6 warmups and 12 timed calls each. Rat
 
 | Case | Operation | Default | Reuse | Both tuned | glibc only |
 |---|---|---:|---:|---:|---:|
-| 1–3 items / V2 PLAIN | read | 1.581× | 1.575× | 1.583× | 1.576× |
-| 1–3 items / V2 PLAIN | write | 3.127× | 3.524× | 3.464× | 3.148× |
-| 1–3 items / V2 dict | read | 1.736× | 1.756× | 1.770× | 1.754× |
-| 1–3 items / V2 dict | write | 2.998× | 3.003× | 3.238× | 2.996× |
-| 1–3 items / V2 split | read | 2.145× | 2.138× | 2.192× | 2.134× |
-| 1–3 items / V2 split | write | 2.524× | 2.833× | 2.717× | 2.535× |
-| 1–3 items / V2 delta random | read | 1.474× | 1.482× | 1.493× | 1.481× |
-| 1–3 items / V2 delta random | write | 3.533× | 4.114× | 3.843× | 3.534× |
-| 1–3 items / V2 delta increasing | read | 1.612× | 1.630× | 1.617× | 1.616× |
-| 1–3 items / V2 delta increasing | write | 3.461× | 3.521× | 3.784× | 3.446× |
-| 1–15 items / V2 PLAIN | read | 1.645× | 1.657× | 1.672× | 1.637× |
-| 1–15 items / V2 PLAIN | write | 4.458× | 5.155× | 4.769× | 4.465× |
-| 1–15 items / V2 dict | read | 1.792× | 1.796× | 1.822× | 1.789× |
-| 1–15 items / V2 dict | write | 3.735× | 3.760× | 3.943× | 3.756× |
-| 1–15 items / V2 split | read | 2.061× | 2.025× | 2.063× | 2.044× |
-| 1–15 items / V2 split | write | 2.961× | 3.349× | 3.066× | 2.946× |
-| 1–15 items / V2 delta random | read | 1.571× | 1.579× | 1.618× | 1.574× |
-| 1–15 items / V2 delta random | write | 4.902× | 6.024× | 5.235× | 4.876× |
-| 1–15 items / V2 delta increasing | read | 1.690× | 1.671× | 1.707× | 1.608× |
-| 1–15 items / V2 delta increasing | write | 4.904× | 4.922× | 5.182× | 5.005× |
-| 1–127 items / V2 PLAIN | read | 2.223× | 2.151× | 2.278× | 2.354× |
-| 1–127 items / V2 PLAIN | write | 5.494× | 6.883× | 5.717× | 5.432× |
-| 1–127 items / V2 dict | read | 2.262× | 2.311× | 2.351× | 2.313× |
-| 1–127 items / V2 dict | write | 3.985× | 4.122× | 4.056× | 4.050× |
-| 1–127 items / V2 split | read | 2.758× | 2.734× | 2.757× | 2.727× |
-| 1–127 items / V2 split | write | 2.936× | 3.443× | 2.888× | 3.053× |
-| 1–127 items / V2 delta random | read | 1.939× | 1.916× | 2.000× | 1.930× |
-| 1–127 items / V2 delta random | write | 6.110× | 7.853× | 6.090× | 6.093× |
-| 1–127 items / V2 delta increasing | read | 2.188× | 1.881× | 2.184× | 2.110× |
-| 1–127 items / V2 delta increasing | write | 5.852× | 5.811× | 5.821× | 5.989× |
+| 1–3 items / V2 PLAIN | read | 1.726× | 2.353× | 1.830× | 1.584× |
+| 1–3 items / V2 PLAIN | write | 3.476× | 4.300× | 4.463× | 3.233× |
+| 1–3 items / V2 dict | read | 2.034× | 1.892× | 1.429× | 1.919× |
+| 1–3 items / V2 dict | write | 2.991× | 2.638× | 3.069× | 2.694× |
+| 1–3 items / V2 split | read | 1.906× | 2.313× | 2.942× | 2.738× |
+| 1–3 items / V2 split | write | 2.822× | 3.950× | 3.292× | 3.281× |
+| 1–3 items / V2 delta random | read | 1.506× | 1.776× | 1.510× | 1.280× |
+| 1–3 items / V2 delta random | write | 3.928× | 5.062× | 3.521× | 3.147× |
+| 1–3 items / V2 delta increasing | read | 1.641× | 1.498× | 1.732× | 1.832× |
+| 1–3 items / V2 delta increasing | write | 3.512× | 3.922× | 4.015× | 3.706× |
+| 1–15 items / V2 PLAIN | read | 1.794× | 1.807× | 1.744× | 1.664× |
+| 1–15 items / V2 PLAIN | write | 4.651× | 5.974× | 5.399× | 5.001× |
+| 1–15 items / V2 dict | read | 2.049× | 1.989× | 1.915× | 2.116× |
+| 1–15 items / V2 dict | write | 3.368× | 3.337× | 3.368× | 3.354× |
+| 1–15 items / V2 split | read | 2.518× | 1.896× | 1.722× | 2.571× |
+| 1–15 items / V2 split | write | 3.465× | 3.481× | 3.252× | 3.454× |
+| 1–15 items / V2 delta random | read | 1.708× | 1.691× | 1.708× | 1.649× |
+| 1–15 items / V2 delta random | write | 5.233× | 8.200× | 5.225× | 5.994× |
+| 1–15 items / V2 delta increasing | read | 1.843× | 1.878× | 1.728× | 1.882× |
+| 1–15 items / V2 delta increasing | write | 4.862× | 5.429× | 5.062× | 5.237× |
+| 1–127 items / V2 PLAIN | read | 2.401× | 2.226× | 3.410× | 2.214× |
+| 1–127 items / V2 PLAIN | write | 5.945× | 6.168× | 4.377× | 4.696× |
+| 1–127 items / V2 dict | read | 1.948× | 2.148× | 2.115× | 2.055× |
+| 1–127 items / V2 dict | write | 2.133× | 2.513× | 2.876× | 3.120× |
+| 1–127 items / V2 split | read | 3.954× | 1.899× | 2.697× | 2.704× |
+| 1–127 items / V2 split | write | 2.714× | 3.347× | 3.062× | 2.799× |
+| 1–127 items / V2 delta random | read | 1.716× | 1.883× | 2.122× | 1.709× |
+| 1–127 items / V2 delta random | write | 5.960× | 6.294× | 4.668× | 5.034× |
+| 1–127 items / V2 delta increasing | read | 2.283× | 2.050× | 2.090× | 2.087× |
+| 1–127 items / V2 delta increasing | write | 4.102× | 5.394× | 5.453× | 6.164× |
 
 parquet-rt led in **120/120** pooled cells and in all rounds for **120/120** cells. The strict check requires every pooled cell.
 
@@ -52,36 +52,36 @@ parquet-rt led in **120/120** pooled cells and in all rounds for **120/120** cel
 
 | Case | Operation | parquet-rt | arrow-rs |
 |---|---|---:|---:|
-| 1–3 items / V2 PLAIN | read | 145.8 | 230.4 |
-| 1–3 items / V2 PLAIN | write | 621.3 | 1943.0 |
-| 1–3 items / V2 dict | read | 222.6 | 386.6 |
-| 1–3 items / V2 dict | write | 824.5 | 2471.7 |
-| 1–3 items / V2 split | read | 196.4 | 421.3 |
-| 1–3 items / V2 split | write | 890.0 | 2246.5 |
-| 1–3 items / V2 delta random | read | 213.4 | 314.5 |
-| 1–3 items / V2 delta random | write | 681.7 | 2408.8 |
-| 1–3 items / V2 delta increasing | read | 198.6 | 320.1 |
-| 1–3 items / V2 delta increasing | write | 674.1 | 2333.0 |
-| 1–15 items / V2 PLAIN | read | 244.7 | 402.5 |
-| 1–15 items / V2 PLAIN | write | 332.0 | 1480.0 |
-| 1–15 items / V2 dict | read | 322.8 | 578.4 |
-| 1–15 items / V2 dict | write | 534.0 | 1994.3 |
-| 1–15 items / V2 split | read | 295.1 | 608.2 |
-| 1–15 items / V2 split | write | 602.1 | 1782.8 |
-| 1–15 items / V2 delta random | read | 311.9 | 490.2 |
-| 1–15 items / V2 delta random | write | 394.9 | 1935.7 |
-| 1–15 items / V2 delta increasing | read | 297.6 | 502.9 |
-| 1–15 items / V2 delta increasing | write | 391.2 | 1918.5 |
-| 1–127 items / V2 PLAIN | read | 217.0 | 482.4 |
-| 1–127 items / V2 PLAIN | write | 284.8 | 1564.6 |
-| 1–127 items / V2 dict | read | 216.2 | 489.1 |
-| 1–127 items / V2 dict | write | 384.3 | 1531.3 |
-| 1–127 items / V2 split | read | 188.9 | 520.9 |
-| 1–127 items / V2 split | write | 459.0 | 1347.8 |
-| 1–127 items / V2 delta random | read | 207.2 | 401.9 |
-| 1–127 items / V2 delta random | write | 247.0 | 1509.3 |
-| 1–127 items / V2 delta increasing | read | 185.0 | 404.7 |
-| 1–127 items / V2 delta increasing | write | 244.5 | 1430.8 |
+| 1–3 items / V2 PLAIN | read | 240.5 | 415.1 |
+| 1–3 items / V2 PLAIN | write | 1189.1 | 4133.4 |
+| 1–3 items / V2 dict | read | 395.8 | 805.0 |
+| 1–3 items / V2 dict | write | 1413.2 | 4226.8 |
+| 1–3 items / V2 split | read | 320.3 | 610.5 |
+| 1–3 items / V2 split | write | 1399.5 | 3950.1 |
+| 1–3 items / V2 delta random | read | 427.2 | 643.5 |
+| 1–3 items / V2 delta random | write | 1060.8 | 4166.9 |
+| 1–3 items / V2 delta increasing | read | 345.0 | 566.2 |
+| 1–3 items / V2 delta increasing | write | 904.4 | 3176.5 |
+| 1–15 items / V2 PLAIN | read | 343.6 | 616.5 |
+| 1–15 items / V2 PLAIN | write | 461.5 | 2146.2 |
+| 1–15 items / V2 dict | read | 461.6 | 945.8 |
+| 1–15 items / V2 dict | write | 916.7 | 3087.2 |
+| 1–15 items / V2 split | read | 418.5 | 1054.0 |
+| 1–15 items / V2 split | write | 760.5 | 2635.5 |
+| 1–15 items / V2 delta random | read | 336.8 | 575.1 |
+| 1–15 items / V2 delta random | write | 583.9 | 3055.9 |
+| 1–15 items / V2 delta increasing | read | 408.0 | 752.0 |
+| 1–15 items / V2 delta increasing | write | 600.9 | 2921.6 |
+| 1–127 items / V2 PLAIN | read | 213.4 | 512.5 |
+| 1–127 items / V2 PLAIN | write | 256.5 | 1524.8 |
+| 1–127 items / V2 dict | read | 334.7 | 652.1 |
+| 1–127 items / V2 dict | write | 820.5 | 1750.4 |
+| 1–127 items / V2 split | read | 207.2 | 819.5 |
+| 1–127 items / V2 split | write | 741.2 | 2012.0 |
+| 1–127 items / V2 delta random | read | 268.2 | 460.2 |
+| 1–127 items / V2 delta random | write | 297.0 | 1770.0 |
+| 1–127 items / V2 delta increasing | read | 271.0 | 618.5 |
+| 1–127 items / V2 delta increasing | write | 444.8 | 1824.7 |
 
 ## Output bytes
 
@@ -97,8 +97,8 @@ parquet-rt led in **120/120** pooled cells and in all rounds for **120/120** cel
 | 1–15 items / V2 split | 1,548,314 | 1,558,946 |
 | 1–15 items / V2 delta random | 1,559,338 | 1,569,970 |
 | 1–15 items / V2 delta increasing | 182,475 | 193,106 |
-| 1–127 items / V2 PLAIN | 1,537,370 | 1,523,437 |
-| 1–127 items / V2 dict | 223,838 | 210,290 |
-| 1–127 items / V2 split | 1,537,370 | 1,523,437 |
-| 1–127 items / V2 delta random | 1,547,634 | 1,533,701 |
-| 1–127 items / V2 delta increasing | 179,927 | 165,993 |
+| 1–127 items / V2 PLAIN | 1,522,767 | 1,523,437 |
+| 1–127 items / V2 dict | 209,235 | 210,290 |
+| 1–127 items / V2 split | 1,522,767 | 1,523,437 |
+| 1–127 items / V2 delta random | 1,533,031 | 1,533,701 |
+| 1–127 items / V2 delta increasing | 165,324 | 165,993 |

@@ -152,7 +152,7 @@ class FlatBench(unittest.TestCase):
     def test_published_list_v2_samples(self):
         root = Path(__file__).resolve().parents[1]
         path = root / "results/list-v2.csv"
-        revision = "19edd860e9eea94f41f2238e5eb73693e3268a00"
+        revision = "bfb0bbfa61b827a0e171c53e5517e7bdd31125e7"
         expected, losses = flat.report(path, revision, lists="v2")
         self.assertEqual((root / "reports/list-v2.md").read_text(), expected)
         self.assertEqual(losses, 0)
