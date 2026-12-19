@@ -107,7 +107,7 @@ pub fn page_v2(out: &mut Vec<u8>, values: &[i64], field: &Field, start: usize, c
 pub struct ChunkMeta {
     pub offset: usize,
     pub size: usize,
-    pub saved: usize,
+    pub uncompressed: usize,
     pub codec: Compression,
     pub encoding: usize,
     pub dict_size: usize,
@@ -123,7 +123,7 @@ pub struct ChunkProperties<'a> {
 
 pub fn chunk_meta(out: &mut Vec<u8>, path: &[String], typ: usize, rows: usize, meta: &ChunkMeta,
                   index: Option<&crate::index::Index>, properties: Option<&ChunkProperties>) {
-    let ChunkMeta { offset, size, saved, codec, encoding, dict_size, root_index, level_encoding } = *meta;
+    let ChunkMeta { offset, size, uncompressed, codec, encoding, dict_size, root_index, level_encoding } = *meta;
     int(out, 0x26, 0); // deprecated file_offset
     out.push(0x1c); // ColumnMetaData
     int(out, 0x15, typ);
@@ -142,7 +142,7 @@ pub fn chunk_meta(out: &mut Vec<u8>, path: &[String], typ: usize, rows: usize, m
     for name in path { binary(out, name); }
     int(out, 0x15, codec.id());
     int(out, 0x16, rows);
-    int(out, 0x16, size + saved);
+    int(out, 0x16, uncompressed);
     int(out, 0x16, size);
     if let Some(pairs) = properties.and_then(|p| p.source.key_values.as_ref()) {
         crate::properties::pairs(out, pairs);
@@ -313,7 +313,7 @@ fn write(cols: &[Column], fields: Option<&[Field]>, group_rows: usize, page_rows
                 }
                 let meta = ChunkMeta {
                     root_index,
-                    offset: base + offset, size: out.len() - offset, codec, saved: 0, encoding: 0, dict_size: 0, level_encoding: 3,
+                    offset: base + offset, size: out.len() - offset, codec, uncompressed: out.len() - offset, encoding: 0, dict_size: 0, level_encoding: 3,
                 };
                 chunk_meta(&mut footer, std::slice::from_ref(&col.name), 2, count, &meta, None, None);
             }

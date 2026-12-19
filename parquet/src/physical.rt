@@ -637,7 +637,7 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
         out.extend_from_slice(&body);
         let meta = ChunkMeta {
             offset, size: out.len() - offset, codec: crate::Compression::Uncompressed,
-            saved: 0, encoding, dict_size, level_encoding, root_index: None,
+            uncompressed: out.len() - offset, encoding, dict_size, level_encoding, root_index: None,
         };
         chunks.push((meta, nulls, count));
     }
