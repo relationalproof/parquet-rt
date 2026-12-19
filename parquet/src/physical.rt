@@ -186,7 +186,9 @@ fn bit_width(max: usize) -> usize {
 // both lengths in the page header, outside the compressed values.
 fn read_levels(max: usize, n: usize, v2: bool, bytes: &[u8], r: &mut Reader, out: &mut Vec<u8>) -> Outcome<usize> {
     if max == 0 {
-        if !bytes.is_empty() { return Err("unexpected levels"); }
+        // Some V2 BOOLEAN writers explicitly encode an all-zero repetition
+        // stream at width zero. Validate every run before discarding it.
+        if !bytes.is_empty() { encoding::hybrid(bytes, n, 1, 0)?; }
         return Ok(n);
     }
     let stream = if v2 || (n == 0 && r.data.is_empty()) { bytes } else {

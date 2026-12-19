@@ -11,7 +11,7 @@
 - 整數 API 支援平面 INT32、INT64。原有的 `encode` 寫入必填 INT64、Data Page V1。新增的 `encode_table(&cols, &fields, group_rows, page_rows)` 寫入可含空值的混合整數欄位、V2 和頁面 CRC32。兩者預設使用未壓縮 PLAIN。`encode_table_compressed` 最後一個參數可指定 `Compression::Snappy` 或 `Compression::Lz4Raw`，只壓縮能縮小的 V2 頁面。
 - `decode_physical(&bytes)` 支援八種實體型別和巢狀欄位。用 `rows()` 取得列數，`columns()` 取得各葉節點的路徑、型別、定義和重複層級、非空值。層級上限為零時對應向量為空。BOOLEAN 在記憶體內每值一個 byte，其餘用 PLAIN，BYTE_ARRAY 保留長度前綴。
 - `encode_physical(&table)` 重寫已解碼的資料和原始 schema。非空表只寫一個 row group、每欄一個 V1 頁面，略去自訂 key-value metadata、統計和索引。此 API 保留 logical type 註記，尚未解釋其語意或重建 shredded Variant 物件。
-- 讀取支援 metadata version 1 / 2、V1 / V2、CRC32、PLAIN、字典、hybrid levels、Delta 整數與位元組陣列、byte stream split、Snappy 和 LZ4_RAW。讀取器要求遞增的 Thrift field id、檔內按 schema 順序排列且不重疊的 chunks。解壓後每頁上限 512 MiB，schema 深度上限 32。尚缺其他壓縮格式、加密、索引篩選和完整格式驗證。僅用於可信測試資料。
+- 讀取支援 metadata version 1 / 2、V1 / V2、CRC32、PLAIN、字典、hybrid levels、Delta 整數與位元組陣列、byte stream split、Snappy、LZ4_RAW、舊版 LZ4 和 GZIP。讀取器要求遞增的 Thrift field id、檔內按 schema 順序排列且不重疊的 chunks。解壓後每頁上限 512 MiB，schema 深度上限 32。尚缺其他壓縮格式、加密、索引篩選和完整格式驗證。僅用於可信測試資料。
 - [plain.rt](parquet/src/plain.rt) 用原生 Rattle 處理 PLAIN 整數，`page_size` 有 AnTT 合約，驗證正值與 signed i32 大小上限。[bounds.rt](parquet/src/bounds.rt) 驗證版本判斷與範圍檢查。其餘模組使用 Rattle 的 `dialect(Rust)`，保留執行期邊界與溢位檢查。Bazel 啟用 Rattle 證明檢查，測試涵蓋所列子集，尚無完整 Parquet 語意的端到端形式化證明。
 
 ## 使用

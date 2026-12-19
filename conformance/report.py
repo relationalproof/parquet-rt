@@ -75,7 +75,7 @@ measure a percentage of the full standard. See [scope](../README.md).
 
 The catalog expands the Thrift enums and unions selected in
 [features.toml](../conformance/features.toml) plus explicit metadata fields.
-RLE covers one-bit definition levels. Integer annotations cover the tested
+RLE examples include hybrid repetition and definition levels. Integer annotations cover the tested
 signed legacy representation. No claim is made for all combinations.
 
 | Item | Reader evidence | Writer evidence |

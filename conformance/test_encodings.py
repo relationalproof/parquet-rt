@@ -83,3 +83,7 @@ class Encodings(unittest.TestCase):
             col = pq.ParquetFile(path).metadata.row_group(0).column(0)
             self.assertIn("PLAIN_DICTIONARY", col.encodings)
             self.assertEqual(inspect(path), expected(table))
+
+    def test_gzip(self):
+        self.check_stream("gzip", "PLAIN")
+        self.check_stream("gzip", "DELTA_BINARY_PACKED")

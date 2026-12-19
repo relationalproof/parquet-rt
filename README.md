@@ -20,7 +20,7 @@ An experimental, in-memory Apache Parquet library written in [Rattle](https://gi
 | File metadata version | 1 and 2 | 1 |
 | Data pages | V1 and V2, empty pages, optional CRC32 | V1 and V2 |
 | Encoding | PLAIN, hybrid levels, dictionary, delta integers and byte arrays, byte stream split | PLAIN, hybrid levels |
-| Compression | Uncompressed, Snappy, LZ4_RAW | Uncompressed, Snappy, LZ4_RAW on V2 integers |
+| Compression | Uncompressed, Snappy, LZ4_RAW, legacy LZ4 and GZIP | Uncompressed, Snappy, LZ4_RAW on V2 integers |
 
 Use trusted test data. The reader expects increasing Thrift field IDs and non-overlapping in-file chunks in schema order. Limits include 67,108,864 table cells, 512 MiB per decoded page and 32 levels of schema nesting. The typed API accepts unannotated integers and matching legacy signed annotations. The physical API preserves the serialized schema and exposes physical data. It does not interpret logical annotations or reconstruct shredded Variant objects. Encryption, additional codecs, statistics, index-based filtering and full format validation remain open.
 

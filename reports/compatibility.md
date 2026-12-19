@@ -16,8 +16,8 @@ These cells reflect this fixture only.
 ## Apache corpus
 
 [Pinned corpus](https://github.com/apache/parquet-testing/tree/dd09f3582a7aa86ad6cc6d8445972c845b7b9698). Scanned 261 .parquet and .parquet.encrypted files.
-193 distinct files have passing value checks across the two APIs.
-The integer API scans every file. The physical API rewrites 188 selected files for independent value checks.
+197 distinct files have passing value checks across the two APIs.
+The integer API scans every file. The physical API rewrites 192 selected files for independent value checks.
 The 137 shredded Variant cases check stored fields and values, without reconstructing Variant objects.
 Both APIs have explicit corrupt-page CRC rejection checks.
 All other rejections are observations, including unsupported features and malformed fixtures.
@@ -64,10 +64,10 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/bson.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/byte_array_decimal.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/byte_stream_split.zstd.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/byte_stream_split_extended.gzip.parquet` | rejected — expected flat INT32 or INT64 | — |
+| `data/byte_stream_split_extended.gzip.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/column_chunk_key_value_metadata.parquet` | values checked | — |
-| `data/concatenated_gzip_members.parquet` | rejected — unsupported logical or nested type | — |
-| `data/data_index_bloom_encoding_stats.parquet` | rejected — expected flat INT32 or INT64 | — |
+| `data/concatenated_gzip_members.parquet` | rejected — unsupported logical or nested type | values checked |
+| `data/data_index_bloom_encoding_stats.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/data_index_bloom_encoding_with_length.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/datapage_v1-corrupt-checksum.parquet` | CRC rejection checked | — |
 | `data/datapage_v1-snappy-compressed-checksum.parquet` | values checked | — |
@@ -144,7 +144,7 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/repeated_primitive_no_list.parquet` | rejected — nested schema | values checked |
 | `data/rle-dict-snappy-checksum.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/rle-dict-uncompressed-corrupt-checksum.parquet` | rejected — expected flat INT32 or INT64 | CRC rejection checked |
-| `data/rle_boolean_encoding.parquet` | rejected — expected flat INT32 or INT64 | — |
+| `data/rle_boolean_encoding.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/single_nan.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/sort_columns.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/uniform_encryption.parquet.encrypted` | rejected — invalid Parquet magic | — |

@@ -18,7 +18,7 @@ fn literal(r: &mut Reader, out: &mut Vec<u8>, size: usize, n: usize) -> Outcome<
 }
 
 // LZ back-references can overlap. Double the available prefix each step.
-fn copy(out: &mut Vec<u8>, size: usize, offset: usize, mut n: usize) -> Outcome<()> {
+pub fn copy(out: &mut Vec<u8>, size: usize, offset: usize, mut n: usize) -> Outcome<()> {
     if offset == 0 || offset > out.len() || n > size - out.len() {
         return Err("invalid copy");
     }
@@ -101,6 +101,7 @@ fn legacy(r: &mut Reader, out: &mut Vec<u8>, size: usize) -> Outcome<()> {
 }
 
 pub fn decompress(codec: usize, bytes: &[u8], size: usize) -> Outcome<Vec<u8>> {
+    if codec == 2 { return crate::gzip::decompress(bytes, size); }
     // Bound initial allocation even if the declared length is bogus.
     let mut out = Vec::with_capacity(size.min(1024 * 1024));
     let mut r = Reader::new(bytes);

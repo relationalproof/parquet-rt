@@ -1,14 +1,14 @@
 # Feature evidence
 
 Reference [parquet-format 2.14.0](https://github.com/apache/parquet-format/blob/04d56f291ff963e98bc37ab8100e2fc133ff583c/src/main/thrift/parquet.thrift).
-30 read and 21 write entries have passing examples
+31 read and 21 write entries have passing examples
 among 87 tracked items. Each link covers the **tested subset** only.
 A dash means no positive claim. Counts include legacy features and do not
 measure a percentage of the full standard. See [scope](../README.md).
 
 The catalog expands the Thrift enums and unions selected in
 [features.toml](../conformance/features.toml) plus explicit metadata fields.
-RLE covers one-bit definition levels. Integer annotations cover the tested
+RLE examples include hybrid repetition and definition levels. Integer annotations cover the tested
 signed legacy representation. No claim is made for all combinations.
 
 | Item | Reader evidence | Writer evidence |
@@ -76,7 +76,7 @@ signed legacy representation. No claim is made for all combinations.
 | `Encoding.ALP` | — | — |
 | `CompressionCodec.UNCOMPRESSED` | [test_five_engines](../conformance/test_matrix.py) | [test_five_engines](../conformance/test_matrix.py) |
 | `CompressionCodec.SNAPPY` | [test_apache_snappy](../conformance/test_encodings.py) | [test_write_compressed](../conformance/test_writer.py) |
-| `CompressionCodec.GZIP` | — | — |
+| `CompressionCodec.GZIP` | [test_gzip](../conformance/test_encodings.py) | — |
 | `CompressionCodec.LZO` | — | — |
 | `CompressionCodec.BROTLI` | — | — |
 | `CompressionCodec.LZ4` | [test_physical_fixtures](../conformance/test_physical.py) | — |
