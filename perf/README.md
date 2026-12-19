@@ -185,6 +185,40 @@ parquet-rt files were 0.16–54.73% smaller than the corresponding arrow-rs
 files. The largest difference came from periodic fixed-length PLAIN with
 Snappy.
 
+## Mixed binary distributions
+
+```sh
+python3 -m perf.floats --binary-mixed --measure --strict --cpu 6 .cache/binary-mixed.csv "$(git rev-parse HEAD)"
+```
+
+The [mixed run](../reports/binary-mixed.md) and [repeat](../reports/binary-mixed-repeat.md)
+use the binary setup above, including both buffers and allocator controls.
+The input generator advances only for present values.
+
+- In the skewed case, each BYTE_ARRAY value has a 1/128 chance of a length
+  from 512 to 4,096 and otherwise uses 0 to 23 bytes. Both ranges are
+  uniform. Fixed values draw from a pool of 32 with probability 0.9.
+  The remaining values are fresh random bytes.
+- In the prefix case, all values start with the eight bytes `acct-id/`.
+  Random suffixes are 0 to 31 bytes for variable values or eight bytes
+  for fixed values.
+
+The [baseline](https://github.com/relationalproof/parquet-rt/blob/35d5b39ca2a3f8eceb6114ce296eceafd0b9e222/reports/binary-mixed.md)
+led in 105 of 128 pooled comparisons. All 23 losses used Snappy.
+The updated writer checks for common prefixes and repeated 16-byte
+records at known value boundaries. It can keep long values in literal
+runs when matching length prefixes. The reader handles short Snappy
+commands and delta-length values with bounded fixed-size loads.
+
+After those changes, [one run](https://github.com/relationalproof/parquet-rt/blob/8299792d66690ec8fcc6eb3b638366778986d084/reports/binary-mixed.md)
+led in 126 comparisons and its [repeat](https://github.com/relationalproof/parquet-rt/blob/8299792d66690ec8fcc6eb3b638366778986d084/reports/binary-mixed-repeat.md)
+led in 125. Remaining losses were all on prefix-heavy Snappy reads with
+DELTA_LENGTH_BYTE_ARRAY. The next build reuses decompression scratch within
+each chunk and reserves output for PLAIN and delta-length byte arrays using
+the remaining uncompressed chunk size. The speculative reservation is capped
+at the smaller of 4 MiB and the page limit. A short Snappy literal and its
+following copy can now be decoded in the same iteration.
+
 ## Nullable FLOAT and DOUBLE
 
 ```sh
