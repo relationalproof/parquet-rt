@@ -97,3 +97,18 @@ class Acceptance(unittest.TestCase):
                 bench.check_layout(grown, shape)
                 bench.invoke("rattle", "grow-read", grown, decoded, 1)
                 bench.same(raw, decoded)
+
+    def test_growth_diagnostics(self):
+        from perf.growth import report
+        root = Path(__file__).resolve().parents[1]
+        path = root / "results/growth.csv"
+        actual = (root / "reports/growth.md").read_text()
+        revision = actual.split("/tree/", 1)[1].split(")", 1)[0]
+        self.assertEqual(report(path, revision), actual)
+        with tempfile.TemporaryDirectory() as d:
+            bad = Path(d) / "bad.csv"
+            rows = path.read_text().splitlines()
+            for changed in (rows[:-1], rows + [rows[1]], rows[:1] + [rows[1] + ",1"] + rows[2:]):
+                bad.write_text("\n".join(changed))
+                with self.assertRaises(ValueError):
+                    report(bad, revision)

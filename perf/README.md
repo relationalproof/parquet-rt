@@ -54,3 +54,21 @@ CSVs as Markdown. It validates the same input dimensions and sample counts
 as the strict checks, and requires both archives to use the same logical CPU.
 Per-round wins are diagnostic. The acceptance threshold uses all measured
 iterations, with the original per-process warmup excluded.
+
+## Fresh output diagnostics
+
+`python3 -m perf.growth --measure --cpu 6 samples.csv REVISION` runs
+the two 64 MiB cases with direct reservation, staged growth and the
+low-level arrow-rs driver with tuned glibc. Omit `--measure` to render
+an archive. This separate experiment leaves the original matrices intact.
+Each of three rounds rotates the first engine. All outputs are checked
+byte for byte. Each process handles six warmups and twelve measured calls.
+
+`Reservation::Grow` first requests 2 MiB minus 4 KiB for an empty buffer
+with a final request of at least 16 MiB. The pinned Rattle allocator rounds
+the first mapping to 2 MiB, which triggers a Linux transparent huge page
+hint. Growth before filling may preserve that advice on remap. The final
+capacity request matches direct reservation. Neither mode caches decoded
+results. Memory pressure, fragmentation and host policy can make compaction
+expensive. Inspect the worst sample including warmup alongside the median.
+A low minor fault count alone does not establish huge page usage.
