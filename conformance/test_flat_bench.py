@@ -195,10 +195,10 @@ class FlatBench(unittest.TestCase):
     def test_published_snappy_v2(self):
         root = Path(__file__).resolve().parents[1]
         path = root / "results/list-v2-snappy.csv"
-        revision = "5dad5dbbca78dec7e462e56e935fbae886454025"
+        revision = "ff445cdc93e4fe359476d6055a7e9d21c80fb5ac"
         expected, losses = flat.report(path, revision, lists=flat.V2_SNAPPY)
         self.assertEqual((root / "reports/list-v2-snappy.md").read_text(), expected)
-        self.assertEqual(losses, 12)
+        self.assertEqual(losses, 0)
         with self.assertRaisesRegex(ValueError, "header"):
             flat.load(path, lists="v2")
         with tempfile.TemporaryDirectory() as d:
@@ -217,10 +217,10 @@ class FlatBench(unittest.TestCase):
                 with changed.open("w", newline="") as f:
                     writer = csv.writer(f)
                     writer.writerow(rows[0])
-                    for row in rows[1:]:
+                    for index, row in enumerate(rows[1:]):
                         # Change every periodic page count, or only one read
                         # of the same file. Each should fail independently.
-                        if (row[1].endswith(" periodic") if periodic else row is rows[1]):
+                        if (row[1].endswith(" periodic") if periodic else index == 0):
                             row = ["3", *row[1:]]
                         writer.writerow(row)
                 with self.assertRaisesRegex(ValueError, "compressed page count"):

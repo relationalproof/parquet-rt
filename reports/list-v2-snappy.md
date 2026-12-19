@@ -1,6 +1,6 @@
 # Snappy V2 LIST of INT64 versus typed arrow-rs
 
-[Driver](https://github.com/relationalproof/parquet-rt/tree/5dad5dbbca78dec7e462e56e935fbae886454025) · [Raw nanoseconds](../results/list-v2-snappy.csv) · [Reproduction](../perf/README.md)
+[Driver](https://github.com/relationalproof/parquet-rt/tree/ff445cdc93e4fe359476d6055a7e9d21c80fb5ac) · [Raw nanoseconds](../results/list-v2-snappy.csv) · [Reproduction](../perf/README.md)
 
 AMD RYZEN AI MAX+ 395 w/ Radeon 8060S. Four row groups per file with the Snappy codec and one V2 data page per group on CPU 6.
 Both readers use the same arrow-rs file. Both APIs use compact i64 values
@@ -20,121 +20,121 @@ Each engine ran 3 processes per cell with 6 warmups and 12 timed calls each. Rat
 
 | Case | Operation | Default | Reuse | Both tuned | glibc only |
 |---|---|---:|---:|---:|---:|
-| 1–3 items / V2 PLAIN | read | 1.760× | 1.744× | 1.742× | 1.669× |
-| 1–3 items / V2 PLAIN | write | 1.975× | 2.419× | 1.987× | 1.921× |
-| 1–3 items / V2 dict | read | 1.682× | 1.773× | 1.756× | 1.741× |
-| 1–3 items / V2 dict | write | 2.773× | 2.749× | 2.863× | 2.730× |
-| 1–3 items / V2 split | read | 2.439× | 2.460× | 2.659× | 2.513× |
-| 1–3 items / V2 split | write | 1.916× | 2.197× | 1.964× | 1.902× |
-| 1–3 items / V2 delta random | read | 1.482× | 1.224× | 1.735× | 1.463× |
-| 1–3 items / V2 delta random | write | 1.915× | 2.439× | 1.947× | 2.038× |
-| 1–3 items / V2 delta increasing | read | 1.805× | 1.685× | 1.670× | 1.822× |
-| 1–3 items / V2 delta increasing | write | 2.884× | 2.936× | 2.985× | 2.805× |
-| 1–15 items / V2 PLAIN | read | 2.019× | 1.863× | 1.806× | 1.823× |
-| 1–15 items / V2 PLAIN | write | 2.005× | 2.822× | 2.253× | 2.287× |
-| 1–15 items / V2 dict | read | 1.856× | 1.754× | 1.849× | 1.913× |
-| 1–15 items / V2 dict | write | 3.063× | 3.172× | 3.142× | 3.134× |
-| 1–15 items / V2 split | read | 2.358× | 2.382× | 2.316× | 2.550× |
-| 1–15 items / V2 split | write | 2.020× | 2.417× | 2.156× | 1.998× |
-| 1–15 items / V2 delta random | read | 1.611× | 1.734× | 1.694× | 1.583× |
-| 1–15 items / V2 delta random | write | 2.270× | 2.716× | 2.068× | 2.060× |
-| 1–15 items / V2 delta increasing | read | 2.411× | 2.015× | 1.945× | 1.917× |
-| 1–15 items / V2 delta increasing | write | 3.879× | 3.726× | 3.100× | 3.492× |
-| 1–127 items / V2 PLAIN | read | 2.150× | 2.086× | 2.172× | 2.470× |
-| 1–127 items / V2 PLAIN | write | 2.132× | 2.366× | 1.677× | 1.823× |
-| 1–127 items / V2 dict | read | 2.144× | 2.248× | 2.246× | 3.063× |
-| 1–127 items / V2 dict | write | 2.714× | 2.647× | 2.378× | 2.585× |
-| 1–127 items / V2 split | read | 2.997× | 3.102× | 2.782× | 3.077× |
-| 1–127 items / V2 split | write | 1.596× | 1.934× | 1.482× | 1.676× |
-| 1–127 items / V2 delta random | read | 1.736× | 1.945× | 1.831× | 1.784× |
-| 1–127 items / V2 delta random | write | 1.850× | 3.042× | 1.710× | 1.821× |
-| 1–127 items / V2 delta increasing | read | 2.134× | 2.212× | 1.966× | 2.167× |
-| 1–127 items / V2 delta increasing | write | 3.425× | 3.178× | 2.863× | 2.831× |
-| 1–3 items / V2 PLAIN periodic | read | 1.912× | 1.617× | 1.624× | 1.635× |
-| 1–3 items / V2 PLAIN periodic | write | 3.454× | 5.042× | 3.714× | 3.953× |
-| 1–3 items / V2 dict periodic | read | 1.318× | 2.234× | 1.369× | 1.483× |
-| 1–3 items / V2 dict periodic | write | 2.835× | 2.876× | 2.961× | 2.876× |
-| 1–3 items / V2 split periodic | read | 3.579× | 3.687× | 3.779× | 3.692× |
-| 1–3 items / V2 split periodic | write | 2.778× | 3.484× | 2.912× | 2.822× |
-| 1–3 items / V2 delta periodic | read | 0.702× | 0.701× | 0.693× | 0.704× |
-| 1–3 items / V2 delta periodic | write | 2.400× | 2.774× | 2.555× | 2.457× |
-| 1–15 items / V2 PLAIN periodic | read | 1.727× | 1.818× | 1.614× | 1.865× |
-| 1–15 items / V2 PLAIN periodic | write | 4.731× | 7.123× | 5.250× | 4.863× |
-| 1–15 items / V2 dict periodic | read | 1.650× | 1.629× | 1.592× | 1.683× |
-| 1–15 items / V2 dict periodic | write | 3.274× | 3.297× | 3.425× | 3.271× |
-| 1–15 items / V2 split periodic | read | 3.475× | 3.372× | 3.303× | 3.403× |
-| 1–15 items / V2 split periodic | write | 3.221× | 3.775× | 3.346× | 3.301× |
-| 1–15 items / V2 delta periodic | read | 0.827× | 0.854× | 0.836× | 0.894× |
-| 1–15 items / V2 delta periodic | write | 2.696× | 3.040× | 2.994× | 2.916× |
-| 1–127 items / V2 PLAIN periodic | read | 2.092× | 2.215× | 2.069× | 2.116× |
-| 1–127 items / V2 PLAIN periodic | write | 4.639× | 5.714× | 4.494× | 4.348× |
-| 1–127 items / V2 dict periodic | read | 1.781× | 1.865× | 1.804× | 1.921× |
-| 1–127 items / V2 dict periodic | write | 2.962× | 2.922× | 2.891× | 2.996× |
-| 1–127 items / V2 split periodic | read | 4.389× | 4.378× | 4.474× | 4.383× |
-| 1–127 items / V2 split periodic | write | 2.807× | 3.272× | 2.864× | 2.836× |
-| 1–127 items / V2 delta periodic | read | 0.784× | 0.803× | 0.808× | 0.783× |
-| 1–127 items / V2 delta periodic | write | 2.463× | 2.605× | 2.459× | 2.505× |
+| 1–3 items / V2 PLAIN | read | 2.455× | 1.742× | 1.833× | 1.825× |
+| 1–3 items / V2 PLAIN | write | 2.149× | 2.457× | 2.061× | 2.066× |
+| 1–3 items / V2 dict | read | 1.733× | 1.930× | 1.920× | 1.831× |
+| 1–3 items / V2 dict | write | 2.921× | 2.817× | 2.922× | 2.854× |
+| 1–3 items / V2 split | read | 2.496× | 2.398× | 2.548× | 2.566× |
+| 1–3 items / V2 split | write | 1.983× | 2.193× | 1.864× | 1.974× |
+| 1–3 items / V2 delta random | read | 1.467× | 1.592× | 1.660× | 1.561× |
+| 1–3 items / V2 delta random | write | 2.042× | 2.554× | 2.039× | 2.063× |
+| 1–3 items / V2 delta increasing | read | 1.687× | 1.696× | 1.631× | 1.630× |
+| 1–3 items / V2 delta increasing | write | 2.873× | 2.979× | 2.897× | 2.954× |
+| 1–15 items / V2 PLAIN | read | 2.034× | 2.044× | 1.869× | 1.978× |
+| 1–15 items / V2 PLAIN | write | 2.165× | 2.666× | 2.153× | 2.274× |
+| 1–15 items / V2 dict | read | 1.819× | 1.806× | 1.833× | 1.873× |
+| 1–15 items / V2 dict | write | 3.271× | 3.184× | 3.387× | 3.168× |
+| 1–15 items / V2 split | read | 2.528× | 2.623× | 2.809× | 2.298× |
+| 1–15 items / V2 split | write | 2.017× | 2.398× | 1.984× | 1.853× |
+| 1–15 items / V2 delta random | read | 1.697× | 1.928× | 1.709× | 1.709× |
+| 1–15 items / V2 delta random | write | 2.176× | 2.729× | 2.117× | 2.198× |
+| 1–15 items / V2 delta increasing | read | 1.841× | 1.817× | 1.877× | 1.799× |
+| 1–15 items / V2 delta increasing | write | 3.582× | 3.507× | 3.204× | 3.475× |
+| 1–127 items / V2 PLAIN | read | 2.454× | 2.882× | 2.881× | 2.765× |
+| 1–127 items / V2 PLAIN | write | 1.746× | 2.232× | 1.650× | 1.598× |
+| 1–127 items / V2 dict | read | 2.047× | 2.107× | 2.030× | 2.034× |
+| 1–127 items / V2 dict | write | 2.790× | 2.678× | 2.819× | 2.653× |
+| 1–127 items / V2 split | read | 2.903× | 3.294× | 2.762× | 3.985× |
+| 1–127 items / V2 split | write | 1.591× | 1.969× | 1.558× | 1.560× |
+| 1–127 items / V2 delta random | read | 1.773× | 1.870× | 1.885× | 1.769× |
+| 1–127 items / V2 delta random | write | 1.853× | 2.242× | 1.723× | 1.856× |
+| 1–127 items / V2 delta increasing | read | 2.274× | 2.158× | 2.137× | 2.107× |
+| 1–127 items / V2 delta increasing | write | 2.983× | 3.208× | 2.923× | 3.022× |
+| 1–3 items / V2 PLAIN periodic | read | 1.566× | 1.648× | 1.629× | 1.702× |
+| 1–3 items / V2 PLAIN periodic | write | 3.795× | 4.292× | 3.700× | 3.716× |
+| 1–3 items / V2 dict periodic | read | 1.518× | 1.448× | 1.483× | 1.390× |
+| 1–3 items / V2 dict periodic | write | 2.969× | 2.934× | 3.086× | 2.927× |
+| 1–3 items / V2 split periodic | read | 3.664× | 3.882× | 3.901× | 3.692× |
+| 1–3 items / V2 split periodic | write | 3.279× | 3.877× | 2.863× | 2.838× |
+| 1–3 items / V2 delta periodic | read | 1.552× | 1.523× | 1.519× | 1.556× |
+| 1–3 items / V2 delta periodic | write | 3.226× | 3.720× | 3.245× | 3.388× |
+| 1–15 items / V2 PLAIN periodic | read | 1.733× | 1.661× | 1.658× | 1.676× |
+| 1–15 items / V2 PLAIN periodic | write | 5.169× | 5.860× | 4.932× | 4.979× |
+| 1–15 items / V2 dict periodic | read | 1.577× | 1.563× | 1.613× | 1.538× |
+| 1–15 items / V2 dict periodic | write | 3.259× | 3.267× | 3.455× | 3.325× |
+| 1–15 items / V2 split periodic | read | 3.154× | 3.374× | 3.160× | 3.336× |
+| 1–15 items / V2 split periodic | write | 3.507× | 3.911× | 3.274× | 3.362× |
+| 1–15 items / V2 delta periodic | read | 1.626× | 1.643× | 1.610× | 1.701× |
+| 1–15 items / V2 delta periodic | write | 4.500× | 4.538× | 4.303× | 4.393× |
+| 1–127 items / V2 PLAIN periodic | read | 1.945× | 1.992× | 2.024× | 2.104× |
+| 1–127 items / V2 PLAIN periodic | write | 4.445× | 5.527× | 4.363× | 4.465× |
+| 1–127 items / V2 dict periodic | read | 1.845× | 1.743× | 1.798× | 1.765× |
+| 1–127 items / V2 dict periodic | write | 2.807× | 2.797× | 3.020× | 2.836× |
+| 1–127 items / V2 split periodic | read | 4.377× | 4.299× | 4.470× | 4.255× |
+| 1–127 items / V2 split periodic | write | 2.818× | 3.524× | 2.853× | 2.995× |
+| 1–127 items / V2 delta periodic | read | 1.804× | 1.784× | 2.033× | 1.944× |
+| 1–127 items / V2 delta periodic | write | 3.856× | 4.123× | 4.667× | 3.904× |
 
-parquet-rt led in **204/216** pooled cells and in all rounds for **204/216** cells. The strict check requires every pooled cell.
+parquet-rt led in **216/216** pooled cells and in all rounds for **216/216** cells. The strict check requires every pooled cell.
 
 ## Default median time in microseconds
 
 | Case | Operation | parquet-rt | arrow-rs |
 |---|---|---:|---:|
-| 1–3 items / V2 PLAIN | read | 268.4 | 472.5 |
-| 1–3 items / V2 PLAIN | write | 1434.9 | 2834.2 |
-| 1–3 items / V2 dict | read | 356.3 | 599.4 |
-| 1–3 items / V2 dict | write | 1265.9 | 3510.4 |
-| 1–3 items / V2 split | read | 340.4 | 830.1 |
-| 1–3 items / V2 split | write | 1677.1 | 3213.9 |
-| 1–3 items / V2 delta random | read | 373.5 | 553.5 |
-| 1–3 items / V2 delta random | write | 1599.0 | 3061.6 |
-| 1–3 items / V2 delta increasing | read | 322.1 | 581.6 |
-| 1–3 items / V2 delta increasing | write | 1150.5 | 3318.0 |
-| 1–15 items / V2 PLAIN | read | 310.2 | 626.2 |
-| 1–15 items / V2 PLAIN | write | 1025.8 | 2056.5 |
-| 1–15 items / V2 dict | read | 472.2 | 876.4 |
-| 1–15 items / V2 dict | write | 958.4 | 2936.0 |
-| 1–15 items / V2 split | read | 441.7 | 1041.3 |
-| 1–15 items / V2 split | write | 1368.2 | 2763.0 |
-| 1–15 items / V2 delta random | read | 512.7 | 825.9 |
-| 1–15 items / V2 delta random | write | 1300.9 | 2952.7 |
-| 1–15 items / V2 delta increasing | read | 302.2 | 728.7 |
-| 1–15 items / V2 delta increasing | write | 706.0 | 2738.2 |
-| 1–127 items / V2 PLAIN | read | 225.1 | 483.8 |
-| 1–127 items / V2 PLAIN | write | 914.5 | 1949.8 |
-| 1–127 items / V2 dict | read | 335.5 | 719.1 |
-| 1–127 items / V2 dict | write | 878.0 | 2383.1 |
-| 1–127 items / V2 split | read | 313.3 | 939.0 |
-| 1–127 items / V2 split | write | 1266.2 | 2020.6 |
-| 1–127 items / V2 delta random | read | 371.8 | 645.4 |
-| 1–127 items / V2 delta random | write | 1224.8 | 2265.4 |
-| 1–127 items / V2 delta increasing | read | 302.7 | 646.0 |
-| 1–127 items / V2 delta increasing | write | 721.7 | 2472.2 |
-| 1–3 items / V2 PLAIN periodic | read | 208.6 | 398.9 |
-| 1–3 items / V2 PLAIN periodic | write | 854.9 | 2953.1 |
-| 1–3 items / V2 dict periodic | read | 406.5 | 535.9 |
-| 1–3 items / V2 dict periodic | write | 1341.1 | 3801.9 |
-| 1–3 items / V2 split periodic | read | 355.6 | 1272.6 |
-| 1–3 items / V2 split periodic | write | 1123.7 | 3121.2 |
-| 1–3 items / V2 delta periodic | read | 786.4 | 552.0 |
-| 1–3 items / V2 delta periodic | write | 1387.2 | 3329.0 |
-| 1–15 items / V2 PLAIN periodic | read | 442.3 | 764.1 |
-| 1–15 items / V2 PLAIN periodic | write | 495.5 | 2344.2 |
-| 1–15 items / V2 dict periodic | read | 455.3 | 751.5 |
-| 1–15 items / V2 dict periodic | write | 968.3 | 3170.0 |
-| 1–15 items / V2 split periodic | read | 461.1 | 1602.5 |
-| 1–15 items / V2 split periodic | write | 860.3 | 2771.1 |
-| 1–15 items / V2 delta periodic | read | 951.7 | 786.7 |
-| 1–15 items / V2 delta periodic | write | 1015.1 | 2736.8 |
-| 1–127 items / V2 PLAIN periodic | read | 282.3 | 590.6 |
-| 1–127 items / V2 PLAIN periodic | write | 343.6 | 1593.9 |
-| 1–127 items / V2 dict periodic | read | 309.0 | 550.3 |
-| 1–127 items / V2 dict periodic | write | 781.5 | 2314.9 |
-| 1–127 items / V2 split periodic | read | 288.2 | 1265.0 |
-| 1–127 items / V2 split periodic | write | 687.9 | 1930.7 |
-| 1–127 items / V2 delta periodic | read | 782.5 | 613.6 |
-| 1–127 items / V2 delta periodic | write | 859.7 | 2117.4 |
+| 1–3 items / V2 PLAIN | read | 254.6 | 625.1 |
+| 1–3 items / V2 PLAIN | write | 1878.4 | 4035.9 |
+| 1–3 items / V2 dict | read | 416.1 | 721.0 |
+| 1–3 items / V2 dict | write | 1432.7 | 4184.4 |
+| 1–3 items / V2 split | read | 325.6 | 812.6 |
+| 1–3 items / V2 split | write | 1632.8 | 3237.8 |
+| 1–3 items / V2 delta random | read | 403.6 | 592.1 |
+| 1–3 items / V2 delta random | write | 1719.7 | 3511.1 |
+| 1–3 items / V2 delta increasing | read | 336.3 | 567.3 |
+| 1–3 items / V2 delta increasing | write | 1180.1 | 3390.8 |
+| 1–15 items / V2 PLAIN | read | 344.8 | 701.2 |
+| 1–15 items / V2 PLAIN | write | 1046.4 | 2265.8 |
+| 1–15 items / V2 dict | read | 476.1 | 866.0 |
+| 1–15 items / V2 dict | write | 932.6 | 3050.8 |
+| 1–15 items / V2 split | read | 459.2 | 1160.8 |
+| 1–15 items / V2 split | write | 1331.5 | 2685.1 |
+| 1–15 items / V2 delta random | read | 483.4 | 820.3 |
+| 1–15 items / V2 delta random | write | 1362.3 | 2964.6 |
+| 1–15 items / V2 delta increasing | read | 410.0 | 754.7 |
+| 1–15 items / V2 delta increasing | write | 785.7 | 2814.8 |
+| 1–127 items / V2 PLAIN | read | 222.5 | 545.9 |
+| 1–127 items / V2 PLAIN | write | 953.7 | 1665.4 |
+| 1–127 items / V2 dict | read | 340.1 | 696.2 |
+| 1–127 items / V2 dict | write | 847.7 | 2365.3 |
+| 1–127 items / V2 split | read | 307.8 | 893.6 |
+| 1–127 items / V2 split | write | 1249.4 | 1987.4 |
+| 1–127 items / V2 delta random | read | 354.7 | 629.1 |
+| 1–127 items / V2 delta random | write | 1233.9 | 2286.7 |
+| 1–127 items / V2 delta increasing | read | 273.5 | 622.0 |
+| 1–127 items / V2 delta increasing | write | 702.1 | 2094.2 |
+| 1–3 items / V2 PLAIN periodic | read | 337.2 | 528.1 |
+| 1–3 items / V2 PLAIN periodic | write | 770.7 | 2924.7 |
+| 1–3 items / V2 dict periodic | read | 353.1 | 536.1 |
+| 1–3 items / V2 dict periodic | write | 1199.4 | 3560.9 |
+| 1–3 items / V2 split periodic | read | 342.1 | 1253.6 |
+| 1–3 items / V2 split periodic | write | 1068.0 | 3502.0 |
+| 1–3 items / V2 delta periodic | read | 347.1 | 538.8 |
+| 1–3 items / V2 delta periodic | write | 950.2 | 3065.3 |
+| 1–15 items / V2 PLAIN periodic | read | 433.9 | 752.2 |
+| 1–15 items / V2 PLAIN periodic | write | 480.7 | 2484.6 |
+| 1–15 items / V2 dict periodic | read | 486.3 | 767.1 |
+| 1–15 items / V2 dict periodic | write | 953.8 | 3107.8 |
+| 1–15 items / V2 split periodic | read | 474.8 | 1497.8 |
+| 1–15 items / V2 split periodic | write | 764.5 | 2681.6 |
+| 1–15 items / V2 delta periodic | read | 474.4 | 771.4 |
+| 1–15 items / V2 delta periodic | write | 590.1 | 2655.8 |
+| 1–127 items / V2 PLAIN periodic | read | 310.1 | 603.2 |
+| 1–127 items / V2 PLAIN periodic | write | 372.1 | 1654.2 |
+| 1–127 items / V2 dict periodic | read | 314.7 | 580.4 |
+| 1–127 items / V2 dict periodic | write | 805.7 | 2261.3 |
+| 1–127 items / V2 split periodic | read | 308.8 | 1351.8 |
+| 1–127 items / V2 split periodic | write | 694.4 | 1956.9 |
+| 1–127 items / V2 delta periodic | read | 340.1 | 613.4 |
+| 1–127 items / V2 delta periodic | write | 519.3 | 2002.4 |
 
 ## Output bytes
 
@@ -176,10 +176,10 @@ The median and minimum summarize pooled ratios within each row.
 
 | Inputs | Operation | Pooled wins | Wins in all rounds | Median | Minimum |
 |---|---|---:|---:|---:|---:|
-| Original | read | 60/60 | 60/60 | 1.915× | 1.224× |
-| Original | write | 60/60 | 60/60 | 2.372× | 1.482× |
-| Periodic | read | 36/48 | 36/48 | 1.754× | 0.693× |
-| Periodic | write | 48/48 | 48/48 | 2.995× | 2.400× |
+| Original | read | 60/60 | 60/60 | 1.924× | 1.467× |
+| Original | write | 60/60 | 60/60 | 2.258× | 1.558× |
+| Periodic | read | 48/48 | 48/48 | 1.738× | 1.390× |
+| Periodic | write | 48/48 | 48/48 | 3.516× | 2.797× |
 
 ## Snappy-compressed data pages out of four
 
@@ -212,20 +212,3 @@ The median and minimum summarize pooled ratios within each row.
 | 1–127 items / V2 dict periodic | 4 | 4 |
 | 1–127 items / V2 split periodic | 4 | 4 |
 | 1–127 items / V2 delta periodic | 4 | 4 |
-
-## Cases with a tie or loss in at least one round or overall
-
-| Case | Operation | Profile | Round 1 | Round 2 | Round 3 |
-|---|---|---|---:|---:|---:|
-| 1–3 items / V2 delta periodic | read | default | 0.724× | 0.703× | 0.697× |
-| 1–3 items / V2 delta periodic | read | reuse | 0.693× | 0.694× | 0.700× |
-| 1–3 items / V2 delta periodic | read | both-tuned | 0.448× | 0.655× | 0.728× |
-| 1–3 items / V2 delta periodic | read | glibc-only | 0.694× | 0.721× | 0.713× |
-| 1–15 items / V2 delta periodic | read | default | 0.833× | 0.839× | 0.809× |
-| 1–15 items / V2 delta periodic | read | reuse | 0.888× | 0.864× | 0.826× |
-| 1–15 items / V2 delta periodic | read | both-tuned | 0.831× | 0.866× | 0.774× |
-| 1–15 items / V2 delta periodic | read | glibc-only | 0.900× | 0.886× | 0.876× |
-| 1–127 items / V2 delta periodic | read | default | 0.793× | 0.800× | 0.763× |
-| 1–127 items / V2 delta periodic | read | reuse | 0.822× | 0.794× | 0.799× |
-| 1–127 items / V2 delta periodic | read | both-tuned | 0.801× | 0.829× | 0.802× |
-| 1–127 items / V2 delta periodic | read | glibc-only | 0.770× | 0.811× | 0.749× |
