@@ -19,6 +19,8 @@ pub mod crypto;
 mod gzip;
 mod huffman;
 mod index;
+mod page_index;
+pub use page_index::{PageLocation, ColumnIndex, PageIndex};
 mod encoding;
 mod levels;
 mod metadata;

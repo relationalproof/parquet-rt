@@ -1,0 +1,132 @@
+//! Lazy, bounds-checked page index access. Bounds borrow their encoded
+//! physical bytes. An absent column index carries no null or ordering hints.
+use crate::{Outcome, compact::Reader, ColumnInfo, Leaf};
+
+pub struct PageLocation {
+    pub offset: usize,
+    pub size: usize,
+    pub first_row: usize,
+}
+
+pub struct ColumnIndex<'a> {
+    pub null_pages: Vec<bool>,
+    pub min: Vec<&'a [u8]>,
+    pub max: Vec<&'a [u8]>,
+    pub boundary_order: usize,
+    pub null_counts: Option<Vec<usize>>,
+    pub repetitions: Option<Vec<usize>>,
+    pub definitions: Option<Vec<usize>>,
+    pub nan_counts: Option<Vec<usize>>,
+}
+
+pub struct PageIndex<'a> {
+    pub locations: Vec<PageLocation>,
+    pub byte_counts: Option<Vec<usize>>,
+    pub column: Option<ColumnIndex<'a>>,
+}
+
+fn region(file: &[u8], range: (usize, usize)) -> Outcome<Reader<'_>> {
+    let (start, size) = range;
+    if !crate::bounds::contains(file.len(), start, size) { return Err("truncated page index"); }
+    Ok(Reader::new(&file[start..start + size]))
+}
+
+fn counts(r: &mut Reader, expected: usize) -> Outcome<Vec<usize>> {
+    if r.list(6)? != expected { return Err("wrong index count length"); }
+    let mut values = Vec::new();
+    for _ in 0..expected { values.push(r.number()?); }
+    Ok(values)
+}
+
+fn bounds<'a>(r: &mut Reader<'a>, field: usize, nulls: &[bool]) -> Outcome<Vec<&'a [u8]>> {
+    r.required(field-1, field, 9)?;
+    if r.list(8)? != nulls.len() { return Err("wrong index bounds count"); }
+    let mut values = Vec::new();
+    for &null in nulls {
+        let value = r.binary()?;
+        if null && !value.is_empty() { return Err("bounds on all-null page"); }
+        values.push(value);
+    }
+    Ok(values)
+}
+
+fn column<'a>(mut r: Reader<'a>, n: usize, leaf: &Leaf) -> Outcome<ColumnIndex<'a>> {
+    r.required(0, 1, 9)?;
+    if r.list(1)? != n { return Err("wrong null page count"); }
+    let mut nulls = Vec::new();
+    for &b in r.take(n)? {
+        if b != 1 && b != 2 { return Err("invalid null page flag"); }
+        nulls.push(b == 1);
+    }
+    let min = bounds(&mut r, 2, &nulls)?;
+    let max = bounds(&mut r, 3, &nulls)?;
+    let order = r.integer(3, 4, 5)?;
+    if order > 2 { return Err("invalid boundary order"); }
+    let mut result = ColumnIndex {
+        null_pages: nulls, min, max, boundary_order: order, null_counts: None,
+        repetitions: None, definitions: None, nan_counts: None,
+    };
+    let mut prev = 4;
+    loop {
+        let (id, ty) = r.field(prev)?;
+        if id == 0 { break; }
+        if id <= 8 && ty != 9 { return Err("invalid column index list"); }
+        match id {
+            5 => result.null_counts = Some(counts(&mut r, n)?),
+            6 => result.repetitions = Some(counts(&mut r, n * (leaf.max_rep + 1))?),
+            7 => result.definitions = Some(counts(&mut r, n * (leaf.max_def + 1))?),
+            8 => result.nan_counts = Some(counts(&mut r, n)?),
+            _ => r.skip(ty, 0)?,
+        }
+        prev = id;
+    }
+    if r.pos != r.data.len() { return Err("trailing column index"); }
+    Ok(result)
+}
+
+impl ColumnInfo {
+    /// Pass the same file, leaf and row-group length as the metadata reader.
+    pub fn page_index<'a>(&self, file: &'a [u8], leaf: &Leaf, rows: usize) -> Outcome<Option<PageIndex<'a>>> {
+        let Some(range) = self.offset_index else {
+            if self.column_index.is_some() { return Err("column index without offset index"); }
+            return Ok(None);
+        };
+        let mut r = region(file, range)?;
+        r.required(0, 1, 9)?;
+        let n = r.list(12)?;
+        if (n == 0) != (rows == 0) { return Err("inconsistent offset index"); }
+        let mut locations = Vec::new();
+        let mut next = self.data_offset;
+        let mut prior = 0;
+        for i in 0..n {
+            let offset = r.integer(0, 1, 6)?;
+            let size = r.integer(1, 2, 5)?;
+            let first_row = r.integer(2, 3, 6)?;
+            r.end(3, 0)?;
+            if (i == 0 && (offset != next || first_row != 0)) || (i != 0 && first_row <= prior)
+                || first_row >= rows || offset < next || size == 0
+                || !crate::bounds::contains(self.end.min(file.len()), offset, size) {
+                return Err("invalid page location");
+            }
+            next = offset + size;
+            prior = first_row;
+            locations.push(PageLocation { offset, size, first_row });
+        }
+        let mut byte_counts = None;
+        let (id, ty) = r.field(1)?;
+        if id == 2 {
+            if ty != 9 { return Err("invalid offset byte counts"); }
+            byte_counts = Some(counts(&mut r, n)?);
+            r.end(2, 0)?;
+        } else if id != 0 {
+            r.skip(ty, 0)?;
+            r.end(id, 0)?;
+        }
+        if r.pos != r.data.len() { return Err("trailing offset index"); }
+        let column = match self.column_index {
+            Some(loc) => Some(column(region(file, loc)?, n, leaf)?),
+            None => None,
+        };
+        Ok(Some(PageIndex { locations, byte_counts, column }))
+    }
+}

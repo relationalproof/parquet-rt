@@ -215,6 +215,10 @@ pub fn chunk<'a>(meta: &mut Reader, data: &'a [u8], path: &[String], typ: usize,
         if let Some(root) = col.index_page_offset {
             if root < offset || root - offset >= size { return Err("invalid root index offset"); }
         }
+        col.codec = codec;
+        col.uncompressed_size = unpacked;
+        col.compressed_size = size;
+        col.end = offset.checked_add(size).ok_or("chunk extent overflow")?;
         col.values = n;
         col.data_offset = data_offset;
         if dict_offset != 0 { col.dictionary_offset = Some(dict_offset); }

@@ -16,6 +16,10 @@ pub struct Statistics {
 
 #[derive(Default)]
 pub struct ColumnInfo {
+    pub codec: usize,
+    pub uncompressed_size: usize,
+    pub compressed_size: usize,
+    pub end: usize,
     pub values: usize,
     pub data_offset: usize,
     pub index_page_offset: Option<usize>,

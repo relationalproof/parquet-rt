@@ -63,6 +63,48 @@ fn put(out: &mut Vec<u8>, v: usize) {
     out.extend_from_slice(&(v as u64).to_le_bytes());
 }
 
+fn counts(out: &mut Vec<u8>, list: Option<Vec<usize>>) {
+    if let Some(items) = list {
+        put(out, items.len());
+        for n in items { put(out, n); }
+    } else { put(out, usize::MAX); }
+}
+
+fn page_indexes(file: &[u8]) -> Outcome<Vec<u8>> {
+    let m = parquet::metadata(file)?;
+    let mut out = Vec::new();
+    for group in m.groups {
+        for (info, leaf) in group.columns.iter().zip(&m.schema) {
+            let Some(index) = info.page_index(file, leaf, group.rows)? else {
+                put(&mut out, usize::MAX);
+                continue;
+            };
+            put(&mut out, index.locations.len());
+            for page in &index.locations {
+                put(&mut out, page.offset);
+                put(&mut out, page.size);
+                put(&mut out, page.first_row);
+            }
+            counts(&mut out, index.byte_counts);
+            if let Some(c) = index.column {
+                put(&mut out, c.boundary_order);
+                for i in 0..index.locations.len() {
+                    out.push(c.null_pages[i] as u8);
+                    for b in [c.min[i], c.max[i]] {
+                        put(&mut out, b.len());
+                        out.extend_from_slice(b);
+                    }
+                }
+                counts(&mut out, c.null_counts);
+                counts(&mut out, c.repetitions);
+                counts(&mut out, c.definitions);
+                counts(&mut out, c.nan_counts);
+            } else { put(&mut out, usize::MAX); }
+        }
+    }
+    Ok(out)
+}
+
 fn metadata(file: &[u8]) -> Outcome<Vec<u8>> {
     let m = parquet::metadata(file)?;
     let mut out = Vec::new();
@@ -244,10 +286,12 @@ fn run() -> Outcome<()> {
         "lz4" => Some(parquet::Compression::Lz4Raw),
         _ => None,
     };
-    if (args.len() == 4 && (matches!(command, "metadata" | "inspect" | "rewrite" | "with-bloom")
+    if (args.len() == 4 && (matches!(command, "page-index" | "metadata" | "inspect" | "rewrite" | "with-bloom")
         || command.starts_with("physical"))) || (codec.is_some() && matches!(args.len(), 4 | 6)) {
         let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
-        let bytes = if args[1] == "metadata" {
+        let bytes = if command == "page-index" {
+            page_indexes(&data)?
+        } else if args[1] == "metadata" {
             metadata(&data)?
         } else if command == "physical-compatible" {
             let (table, repairs) = parquet::decode_physical_compatible(&data)?;
