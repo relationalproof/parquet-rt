@@ -290,9 +290,34 @@ fn print_indexes(data: Bytes) {
     }
 }
 
+fn check_bloom(data: Bytes) {
+    use parquet::file::{properties::ReaderProperties, serialized_reader::ReadOptionsBuilder};
+    let props = ReaderProperties::builder()
+        .set_read_bloom_filter(true)
+        .build();
+    let options = ReadOptionsBuilder::new()
+        .with_reader_properties(props)
+        .build();
+    let file = SerializedFileReader::new_with_options(data, options).unwrap();
+    let mut first = 0i64;
+    for g in 0..file.num_row_groups() {
+        let group = file.get_row_group(g).unwrap();
+        let end = first + group.metadata().num_rows();
+        let filter = group.get_column_bloom_filter(0).unwrap();
+        for v in first..end {
+            assert!(filter.check(&v));
+        }
+        assert!((-100..0i64).any(|v| !filter.check(&v)));
+        first = end;
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let input = Bytes::from(fs::read(&args[2]).unwrap());
+    if args[1] == "bloom" {
+        return check_bloom(input);
+    }
     if args[1] == "indexes" {
         return print_indexes(input);
     }

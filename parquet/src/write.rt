@@ -174,7 +174,7 @@ pub fn encode(cols: &[Column], group_rows: usize, page_rows: usize) -> Outcome<V
 
 /// Overwrite an existing buffer. Discard the contents on error.
 pub fn encode_into(cols: &[Column], group_rows: usize, page_rows: usize, out: &mut Vec<u8>) -> Outcome<()> {
-    write(cols, None, group_rows, page_rows, Compression::Uncompressed, out, None)
+    write(cols, None, group_rows, page_rows, Compression::Uncompressed, 0, out, None)
 }
 
 /// Write checked INT32/INT64 data pages (V2) with CRC32, retaining nulls.
@@ -186,6 +186,14 @@ pub fn encode_table(cols: &[Column], fields: &[Field], group_rows: usize, page_r
 /// Compress the non-null V2 value stream only when doing so saves space.
 pub fn encode_table_compressed(cols: &[Column], fields: &[Field], group_rows: usize, page_rows: usize,
                                codec: Compression) -> Outcome<Vec<u8>> {
+    encode_table_with_bloom(cols, fields, group_rows, page_rows, codec, 0)
+}
+
+/// Opt into a split-block Bloom filter per integer chunk. The size in bytes
+/// must be a multiple of 32. Zero disables filters.
+pub fn encode_table_with_bloom(cols: &[Column], fields: &[Field], group_rows: usize, page_rows: usize,
+                               codec: Compression, bloom_bytes: usize) -> Outcome<Vec<u8>> {
+    if bloom_bytes != 0 { crate::bloom::validate(bloom_bytes)?; }
     if cols.len() != fields.len() { return Err("schema length mismatch"); }
     for (col, f) in cols.iter().zip(fields) {
         if (f.width != 4 && f.width != 8) || f.valid.len() != (if f.optional { col.values.len() } else { 0 }) {
@@ -193,7 +201,7 @@ pub fn encode_table_compressed(cols: &[Column], fields: &[Field], group_rows: us
         }
     }
     let mut bytes = Vec::new();
-    write(cols, Some(fields), group_rows, page_rows, codec, &mut bytes, None)?;
+    write(cols, Some(fields), group_rows, page_rows, codec, bloom_bytes, &mut bytes, None)?;
     Ok(bytes)
 }
 
@@ -202,13 +210,13 @@ pub fn encode_table_compressed(cols: &[Column], fields: &[Field], group_rows: us
 pub fn encode_segments(cols: &[Column], group_rows: usize, page_rows: usize) -> Outcome<Vec<Vec<u8>>> {
     let mut parts = Vec::new();
     let mut out = Vec::new();
-    write(cols, None, group_rows, page_rows, Compression::Uncompressed, &mut out, Some(&mut parts))?;
+    write(cols, None, group_rows, page_rows, Compression::Uncompressed, 0, &mut out, Some(&mut parts))?;
     parts.push(out);
     Ok(parts)
 }
 
 fn write(cols: &[Column], fields: Option<&[Field]>, group_rows: usize, page_rows: usize,
-         codec: Compression, out: &mut Vec<u8>, mut parts: Option<&mut Vec<Vec<u8>>>) -> Outcome<()> {
+         codec: Compression, bloom_bytes: usize, out: &mut Vec<u8>, mut parts: Option<&mut Vec<Vec<u8>>>) -> Outcome<()> {
     if cols.is_empty() || group_rows == 0 || crate::plain::page_size(page_rows).is_none() {
         return Err("invalid column count or group/page size");
     }
@@ -239,7 +247,7 @@ fn write(cols: &[Column], fields: Option<&[Field]>, group_rows: usize, page_rows
     int(&mut footer, 0x16, rows);
     structs(&mut footer, groups);
     if let Some(f) = fields {
-        crate::index::write(out, &mut footer, cols, f, group_rows, page_rows, codec)?;
+        crate::index::write(out, &mut footer, cols, f, group_rows, page_rows, codec, bloom_bytes)?;
     } else {
         let mut start = 0;
         while start < rows {

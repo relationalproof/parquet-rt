@@ -4,11 +4,11 @@
 [![Portable line coverage gate](https://img.shields.io/badge/portable%20line%20gate-%E2%89%A595%25-287444)](conformance/lines.py)
 [![Rattle](https://img.shields.io/badge/Rattle-3237c1496-5845a0)](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56)
 [![Parquet specification reference](https://img.shields.io/badge/Parquet%20spec-2.14.0-006b8f)](reports/coverage.md)
-[![arrow-rs benchmark](https://img.shields.io/badge/arrow--rs-60.2.0-orange)](reports/performance.md)
+[![arrow-rs benchmark](https://img.shields.io/badge/arrow--rs-60.2.0-orange)](reports/allocators.md)
 
 An experimental, in-memory Apache Parquet library written in [Rattle](https://github.com/anthropics/rattle) for x86-64 Linux. It provides a typed integer API and a physical column API for inspecting and rewriting nested files. The project tracks interoperability, executable line coverage, and checked contracts separately.
 
-[繁體中文](README.zh-TW.md) · [Feature evidence](reports/coverage.md) · [Compatibility](reports/compatibility.md) · [Proofs](reports/verification.md) · [Benchmarks](reports/performance.md)
+[繁體中文](README.zh-TW.md) · [Feature evidence](reports/coverage.md) · [Compatibility](reports/compatibility.md) · [Proofs](reports/verification.md) · [Benchmarks](reports/allocators.md)
 
 ## Supported files
 
@@ -19,7 +19,7 @@ An experimental, in-memory Apache Parquet library written in [Rattle](https://gi
 | Physical API | All eight physical types, including nested columns | Re-encode a decoded table as V1 |
 | File metadata version | 1 and 2 | 1 |
 | Data pages | V1 and V2, empty pages, optional CRC32 | V1 and V2 |
-| Encoding | PLAIN, hybrid levels, dictionary, delta integers and byte arrays, byte stream split, ALP | PLAIN, hybrid levels, dictionary, delta integers and byte arrays, byte stream split, ALP |
+| Encoding | PLAIN, hybrid and legacy BIT_PACKED levels, dictionary, delta integers and byte arrays, byte stream split, ALP | PLAIN, hybrid levels, dictionary, delta integers and byte arrays, byte stream split, ALP |
 | Compression | Uncompressed, Snappy, LZ4_RAW, legacy LZ4, GZIP and dictionary-free ZSTD | Uncompressed, Snappy, LZ4_RAW on V2 integers |
 
 Use trusted test data. The reader expects increasing Thrift field IDs and non-overlapping in-file chunks in schema order. Limits include 67,108,864 table cells, 512 MiB per decoded page and 32 levels of schema nesting. The typed API accepts unannotated integers and matching legacy signed annotations. The physical API parses common logical annotations, checks physical-type compatibility and preserves the serialized schema. Each leaf exposes annotations along its path. It does not convert individual logical values or reconstruct shredded Variant objects. Encryption, additional codecs, index-based filtering and full format validation remain open.
@@ -41,6 +41,7 @@ fn main() {
 ```
 
 - `validate_variant_parts(metadata, value)` validates the binary structure and dictionary references of an unshredded Variant. `validate_variant(record)` accepts concatenated bytes. The validator limits nesting to 128 and runs separately from column decoding.
+- `encode_table_with_bloom` accepts an additional bitset size in bytes per column chunk. Zero disables filters. Use a multiple of 32, up to 128 MiB. Read filters with `ColumnInfo::bloom_filter` and query physical bytes without a length prefix using `might_contain`.
 - `metadata(&bytes)` reads the schema, row groups, sort keys, raw statistics, column order tags and index locations without decoding data pages. Missing counts remain absent. Bounds and sort declarations come from the file and are not checked against data values.
 - `decode_physical(&bytes)` returns a table with `rows()` and `columns()`. Each leaf records its path, physical type number, width, level maxima, definition and repetition levels, and dense non-null values. A zero maximum has an empty level vector. BOOLEAN uses one byte per value in memory. Other values use PLAIN bytes, including BYTE_ARRAY length prefixes.
 - `encode_physical(&table)` rewrites an existing table with its original schema, one row group and one page per column for nonempty tables. It drops file metadata such as key-value pairs, statistics and indexes. It is intended for small test files. `encode_physical_as(&table, encoding)` selects `Encoding::Plain`, `Dictionary`, `Delta`, `DeltaLength`, `ByteStreamSplit` or `Alp` with PLAIN fallback for incompatible types.
@@ -85,4 +86,4 @@ The [hosted workflow](.github/workflows/ci.yml) runs a **portable** suite. It bl
 ./run.sh --cpu 6 --reuse --csv reuse.csv
 ```
 
-Omit `--cpu` to use the first CPU allowed by the process. Read times use identical arrow-rs files. Write times use identical values and verified page boundaries. Timers exclude process startup and file I/O. See the [allocator matrix](reports/allocators.md) and [reproduction commands](perf/README.md) for stock, reused and tuned runs against low-level arrow-rs. All [timings](reports/performance.md) cover uncompressed required INT64 only.
+Omit `--cpu` to use the first CPU allowed by the process. Read times use identical arrow-rs files. Write times use identical values and verified page boundaries. Timers exclude process startup and file I/O. See the [allocator matrix](reports/allocators.md) and [reproduction commands](perf/README.md) for stock, reused and tuned runs against low-level arrow-rs. All [timings](reports/allocators.md) cover uncompressed required INT64 only.

@@ -35,6 +35,7 @@ struct Chunk {
 
 pub struct Index {
     bounds: Bounds,
+    bloom: Option<(usize, usize)>,
     column: (usize, usize),
     offset: (usize, usize),
 }
@@ -51,6 +52,10 @@ impl Index {
             out.extend_from_slice(&[0x11, 0x11]); // both bounds exact
         }
         out.push(0);
+        if let Some((offset, len)) = self.bloom {
+            int(out, 0x26, offset);
+            int(out, 0x15, len);
+        }
     }
 
     pub fn locations(&self, out: &mut Vec<u8>) {
@@ -97,11 +102,11 @@ fn indexes(out: &mut Vec<u8>, pages: &[Page], width: usize) -> Outcome<Index> {
     if split - start > 0x7fffffff || out.len() - split > 0x7fffffff {
         return Err("page index too large");
     }
-    Ok(Index { bounds, column: (start, split - start), offset: (split, out.len() - split) })
+    Ok(Index { bounds, bloom: None, column: (start, split - start), offset: (split, out.len() - split) })
 }
 
 pub fn write(out: &mut Vec<u8>, footer: &mut Vec<u8>, cols: &[Column], fields: &[Field],
-             group_rows: usize, page_rows: usize, codec: Compression) -> Outcome<()> {
+             group_rows: usize, page_rows: usize, codec: Compression, bloom_bytes: usize) -> Outcome<()> {
     // Keep the indexes together after all column chunks. Their absolute
     // file offsets are known before we serialize each ColumnChunk.
     let rows = cols[0].values.len();
@@ -135,7 +140,18 @@ pub fn write(out: &mut Vec<u8>, footer: &mut Vec<u8>, cols: &[Column], fields: &
         let mut size = 0;
         for (i, chunk) in group.iter().enumerate() {
             let width = fields[i].width;
-            let index = indexes(out, &chunk.pages, width)?;
+            let mut index = indexes(out, &chunk.pages, width)?;
+            if bloom_bytes != 0 {
+                let mut filter = crate::BloomFilter::new(bloom_bytes)?;
+                for row in start..start + count {
+                    if !fields[i].optional || fields[i].valid[row] {
+                        filter.insert(&cols[i].values[row].to_le_bytes()[..width]);
+                    }
+                }
+                let offset = out.len();
+                filter.append(out);
+                index.bloom = Some((offset, out.len() - offset));
+            }
             size += chunk.meta.size + chunk.meta.saved;
             write::chunk_meta(footer, std::slice::from_ref(&cols[i].name), width / 4, count, &chunk.meta, Some(&index));
         }

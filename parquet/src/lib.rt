@@ -5,6 +5,8 @@
 mod alp;
 mod annotation;
 pub use annotation::{Annotation, LogicalType};
+mod bloom;
+pub use bloom::BloomFilter;
 mod bounds;
 mod codec;
 mod compact;
@@ -31,7 +33,7 @@ mod zstd;
 mod write;
 
 pub use read::{decode, decode_batches, decode_into, decode_table, Field};
-pub use write::{encode, encode_segments, encode_into, encode_table, encode_table_compressed};
+pub use write::{encode, encode_segments, encode_into, encode_table, encode_table_compressed, encode_table_with_bloom};
 
 pub type Outcome<T> = Result<T, &'static str>;
 

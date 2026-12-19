@@ -90,3 +90,19 @@ class Footer(unittest.TestCase):
         for name, tag in [("int96_timestamp_order", 3), ("floating_orders_nan_count", 2)]:
             _, orders, _ = metadata(CORPUS / f"data/{name}.parquet")
             self.assertIn(tag, orders)
+
+    def test_bloom_bitset(self):
+        from bench import RS
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "input", Path(d) / "output"
+            apache = CORPUS / "data/bloom_filter.xxhash.bin"
+            subprocess.run([PQR, "bloom", apache, dst, "hello", "parquet", "bloom", "filter"],
+                           check=True, timeout=5)
+            self.assertEqual(dst.read_bytes(), apache.read_bytes())
+            table = pa.table({"id": list(range(2600))})
+            pq.write_table(table, src)
+            subprocess.run([PQR, "with-bloom", src, dst], check=True, timeout=5)
+            self.assertTrue(pq.read_table(dst).equals(table))
+            for _, _, chunks in metadata(dst)[2]:
+                self.assertGreater(chunks[0]["length"], 1024)
+            subprocess.run([RS, "bloom", dst], check=True, timeout=5)

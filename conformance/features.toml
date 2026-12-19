@@ -82,6 +82,7 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
 "PageHeader.crc" = "test_checksum"
 
 [write]
+"ColumnMetaData.bloom_filter_offset" = "test_bloom_bitset"
 "LogicalType.VARIANT" = "test_physical_fixtures"
 "LogicalType.GEOMETRY" = "test_physical_fixtures"
 "LogicalType.GEOGRAPHY" = "test_physical_fixtures"

@@ -426,3 +426,24 @@ fn legacy_packing_reference() {
     assert!(levels::legacy(&mut compact::Reader::new(&bytes), 8, 6).is_err());
     assert!(levels::legacy(&mut compact::Reader::new(&bytes), 9, 7).is_err());
 }
+
+#[test]
+fn bloom_filters() {
+    for size in [0, 31, 33, 134217760] { assert!(BloomFilter::new(size).is_err()); }
+    let mut filter = BloomFilter::new(96).unwrap();
+    assert!(!filter.might_contain(b"hello"));
+    filter.insert(b"hello");
+    let mut bytes = Vec::new();
+    filter.append(&mut bytes);
+    for i in 0..bytes.len() { assert!(BloomFilter::decode(&bytes[..i]).is_err()); }
+    assert!(BloomFilter::decode(&bytes).unwrap().might_contain(b"hello"));
+    let cols = [col("a", &[15, 0, -56])];
+    let fields = [Field { width: 4, optional: true, valid: vec![true, false, true] }];
+    let data = encode_table_with_bloom(&cols, &fields, 2, 1, Compression::Uncompressed, 128).unwrap();
+    let meta = metadata(&data).unwrap();
+    let b = meta.groups[1].columns[0].bloom_filter(&data).unwrap().unwrap();
+    assert!(b.might_contain(&(-56i32).to_le_bytes()));
+    assert!(!b.might_contain(&0i32.to_le_bytes()));
+    assert!(meta.groups[0].columns[0].bloom_filter(&[]).is_err());
+    assert!(ColumnInfo::default().bloom_filter(&[]).unwrap().is_none());
+}

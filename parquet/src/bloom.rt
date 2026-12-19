@@ -1,0 +1,76 @@
+//! Parquet split-block Bloom filters with zero-seed XXH64.
+use crate::{ColumnInfo, Outcome, compact::Reader};
+
+const SALT: [u32; 8] = [0x47b6137b, 0x44974d91, 0x8824ad5b, 0xa2b7289d,
+                       0x705495c7, 0x2df1424b, 0x9efc4947, 0x5c6bfb31];
+
+pub struct BloomFilter {
+    bytes: Vec<u8>,
+}
+
+pub fn validate(size: usize) -> Outcome<()> {
+    if size == 0 || size % 32 != 0 || size > 134217728 { return Err("invalid Bloom bitset size"); }
+    Ok(())
+}
+
+impl BloomFilter {
+    pub fn new(size: usize) -> Outcome<Self> {
+        validate(size)?;
+        Ok(Self { bytes: vec![0; size] })
+    }
+
+    pub fn decode(input: &[u8]) -> Outcome<Self> {
+        let mut r = Reader::new(input);
+        let size = r.integer(0, 1, 5)?;
+        validate(size)?;
+        for field in 2..=4 {
+            r.required(field - 1, field, 12)?;
+            r.required(0, 1, 12)?;
+            r.end(0, 0)?;
+            if r.field(1)?.0 != 0 { return Err("invalid Bloom union"); }
+        }
+        r.end(4, 0)?;
+        Ok(Self { bytes: r.take(size)?.to_vec() })
+    }
+
+    pub fn append(&self, out: &mut Vec<u8>) {
+        crate::write::int(out, 0x15, self.bytes.len());
+        for _ in 0..3 { out.extend_from_slice(&[0x1c, 0x1c, 0, 0]); }
+        out.push(0);
+        out.extend_from_slice(&self.bytes);
+    }
+
+    fn positions(&self, value: &[u8]) -> [usize; 8] {
+        let hash = crate::xxhash::hash(value);
+        let index = ((hash >> 32) * (self.bytes.len() as u64 / 32)) >> 32;
+        let mut positions = [0; 8];
+        for (i, &salt) in SALT.iter().enumerate() {
+            let bit = (hash as u32).wrapping_mul(salt) >> 27;
+            positions[i] = index as usize * 256 + i * 32 + bit as usize;
+        }
+        positions
+    }
+
+    /// Use physical little-endian bytes, with no length prefix for BYTE_ARRAY.
+    pub fn insert(&mut self, value: &[u8]) {
+        for pos in self.positions(value) { self.bytes[pos / 8] |= 1 << (pos % 8); }
+    }
+
+    /// False excludes a value from a valid filter. True can be a false positive.
+    pub fn might_contain(&self, value: &[u8]) -> bool {
+        for pos in self.positions(value) {
+            if self.bytes[pos / 8] & (1 << (pos % 8)) == 0 { return false; }
+        }
+        true
+    }
+}
+
+impl ColumnInfo {
+    pub fn bloom_filter(&self, file: &[u8]) -> Outcome<Option<BloomFilter>> {
+        let Some(offset) = self.bloom_offset else { return Ok(None); };
+        let mut r = Reader::new(file);
+        r.take(offset)?;
+        let bytes = r.take(self.bloom_length.unwrap_or(file.len() - offset))?;
+        Ok(Some(BloomFilter::decode(bytes)?))
+    }
+}

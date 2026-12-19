@@ -1,7 +1,7 @@
 # Feature evidence
 
 Reference [parquet-format 2.14.0](https://github.com/apache/parquet-format/blob/04d56f291ff963e98bc37ab8100e2fc133ff583c/src/main/thrift/parquet.thrift).
-72 read and 62 write entries have passing examples
+72 read and 63 write entries have passing examples
 among 87 tracked items. Each link covers the **tested subset** only.
 A dash means no positive claim. Counts include legacy features and do not
 measure a percentage of the full standard. See [scope](../README.md).
@@ -12,9 +12,10 @@ RLE examples include hybrid repetition and definition levels. Annotation links
 cover schema parsing, physical-type checks and preservation during rewrite.
 They do not establish logical value conversion, validation of individual
 values, all container layouts, or all combinations.
-Column orders are parsed as tags. Reader checks for Bloom and page indexes cover
+Column orders are parsed as tags. Reader checks for page indexes cover
 locations and bounds. The V2 integer writer test verifies page bounds, counts and
-offsets with arrow-rs. Neither direction tests pruning or ordering comparisons.
+offsets with arrow-rs. Split-block Bloom filters are checked against Apache bytes
+and arrow-rs membership queries. Neither direction tests pruning or ordering comparisons.
 
 | Item | Reader evidence | Writer evidence |
 |---|---|---|
@@ -100,7 +101,7 @@ offsets with arrow-rs. Neither direction tests pruning or ordering comparisons.
 | `FileMetaData.row_groups` | [test_generated_tables](../conformance/test_wire.py) | [test_generated_tables](../conformance/test_wire.py) |
 | `PageHeader.crc` | [test_checksum](../conformance/test_pages.py) | [test_write_table](../conformance/test_writer.py) |
 | `ColumnMetaData.statistics` | [test_footer_details](../conformance/test_metadata.py) | [test_write_indexes](../conformance/test_writer.py) |
-| `ColumnMetaData.bloom_filter_offset` | [test_bloom_location](../conformance/test_metadata.py) | — |
+| `ColumnMetaData.bloom_filter_offset` | [test_bloom_location](../conformance/test_metadata.py) | [test_bloom_bitset](../conformance/test_metadata.py) |
 | `ColumnChunk.column_index_offset` | [test_footer_details](../conformance/test_metadata.py) | [test_write_indexes](../conformance/test_writer.py) |
 | `ColumnChunk.offset_index_offset` | [test_footer_details](../conformance/test_metadata.py) | [test_write_indexes](../conformance/test_writer.py) |
 | `RowGroup.sorting_columns` | [test_footer_details](../conformance/test_metadata.py) | — |
