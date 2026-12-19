@@ -13,93 +13,93 @@ with 6 warmups and 12 timed calls each. Above 1 favors parquet-rt.
 
 | Input | Operation | Default | Reuse | Both tuned | glibc only |
 |---|---|---:|---:|---:|---:|
-| BYTE_ARRAY random plain none | read | 10.911× | 14.111× | 15.851× | 11.406× |
-| BYTE_ARRAY random plain none | write | 5.960× | 6.270× | 5.735× | 6.196× |
-| BYTE_ARRAY random plain snappy | read | 2.756× | 3.739× | 2.689× | 2.643× |
-| BYTE_ARRAY random plain snappy | write | 2.063× | 1.927× | 1.773× | 1.675× |
-| BYTE_ARRAY random length none | read | 1.728× | 2.722× | 1.829× | 1.782× |
-| BYTE_ARRAY random length none | write | 4.265× | 4.666× | 4.211× | 4.407× |
-| BYTE_ARRAY random length snappy | read | 1.867× | 2.567× | 1.861× | 1.867× |
-| BYTE_ARRAY random length snappy | write | 2.265× | 2.376× | 2.335× | 2.304× |
-| BYTE_ARRAY periodic plain none | read | 10.395× | 13.874× | 10.223× | 10.317× |
-| BYTE_ARRAY periodic plain none | write | 5.189× | 5.462× | 5.277× | 5.287× |
-| BYTE_ARRAY periodic plain snappy | read | 8.704× | 11.768× | 8.960× | 8.722× |
-| BYTE_ARRAY periodic plain snappy | write | 2.362× | 2.619× | 2.536× | 2.386× |
-| BYTE_ARRAY periodic length none | read | 1.650× | 2.371× | 1.790× | 1.705× |
-| BYTE_ARRAY periodic length none | write | 4.475× | 4.729× | 4.960× | 4.745× |
-| BYTE_ARRAY periodic length snappy | read | 1.849× | 2.580× | 1.931× | 1.876× |
-| BYTE_ARRAY periodic length snappy | write | 4.256× | 4.661× | 5.101× | 4.397× |
-| FIXED_LEN_BYTE_ARRAY random plain none | read | 13.170× | 20.478× | 13.054× | 11.141× |
-| FIXED_LEN_BYTE_ARRAY random plain none | write | 13.343× | 16.881× | 9.104× | 12.732× |
-| FIXED_LEN_BYTE_ARRAY random plain snappy | read | 9.910× | 17.065× | 11.549× | 11.433× |
-| FIXED_LEN_BYTE_ARRAY random plain snappy | write | 1.489× | 1.658× | 1.702× | 1.673× |
-| FIXED_LEN_BYTE_ARRAY random split none | read | 5.437× | 5.840× | 4.161× | 3.810× |
-| FIXED_LEN_BYTE_ARRAY random split none | write | 2.971× | 3.201× | 1.623× | 2.747× |
-| FIXED_LEN_BYTE_ARRAY random split snappy | read | 4.281× | 6.178× | 4.117× | 4.029× |
-| FIXED_LEN_BYTE_ARRAY random split snappy | write | 1.387× | 1.585× | 1.031× | 1.417× |
-| FIXED_LEN_BYTE_ARRAY periodic plain none | read | 11.192× | 20.677× | 12.385× | 12.074× |
-| FIXED_LEN_BYTE_ARRAY periodic plain none | write | 12.611× | 18.652× | 13.794× | 12.882× |
-| FIXED_LEN_BYTE_ARRAY periodic plain snappy | read | 9.929× | 16.522× | 9.958× | 10.257× |
-| FIXED_LEN_BYTE_ARRAY periodic plain snappy | write | 9.777× | 9.995× | 9.703× | 9.197× |
-| FIXED_LEN_BYTE_ARRAY periodic split none | read | 3.844× | 5.768× | 4.036× | 3.929× |
-| FIXED_LEN_BYTE_ARRAY periodic split none | write | 2.438× | 3.649× | 1.572× | 2.640× |
-| FIXED_LEN_BYTE_ARRAY periodic split snappy | read | 4.121× | 5.856× | 4.227× | 3.915× |
-| FIXED_LEN_BYTE_ARRAY periodic split snappy | write | 2.176× | 2.311× | 1.378× | 2.386× |
+| BYTE_ARRAY random plain none | read | 10.383× | 14.223× | 10.400× | 10.234× |
+| BYTE_ARRAY random plain none | write | 5.313× | 5.429× | 5.129× | 5.243× |
+| BYTE_ARRAY random plain snappy | read | 2.650× | 3.164× | 2.692× | 2.624× |
+| BYTE_ARRAY random plain snappy | write | 1.656× | 2.225× | 2.965× | 1.733× |
+| BYTE_ARRAY random length none | read | 1.788× | 4.341× | 1.763× | 1.782× |
+| BYTE_ARRAY random length none | write | 4.555× | 5.169× | 4.522× | 6.792× |
+| BYTE_ARRAY random length snappy | read | 1.784× | 2.678× | 1.982× | 2.381× |
+| BYTE_ARRAY random length snappy | write | 2.626× | 2.780× | 2.225× | 2.406× |
+| BYTE_ARRAY periodic plain none | read | 10.916× | 14.775× | 10.425× | 12.343× |
+| BYTE_ARRAY periodic plain none | write | 5.852× | 5.937× | 5.516× | 6.131× |
+| BYTE_ARRAY periodic plain snappy | read | 8.675× | 10.710× | 8.521× | 8.648× |
+| BYTE_ARRAY periodic plain snappy | write | 2.547× | 2.632× | 2.486× | 2.438× |
+| BYTE_ARRAY periodic length none | read | 1.670× | 2.573× | 1.825× | 1.716× |
+| BYTE_ARRAY periodic length none | write | 4.334× | 4.637× | 4.200× | 4.400× |
+| BYTE_ARRAY periodic length snappy | read | 2.972× | 2.798× | 1.873× | 1.780× |
+| BYTE_ARRAY periodic length snappy | write | 4.436× | 4.638× | 4.092× | 4.204× |
+| FIXED_LEN_BYTE_ARRAY random plain none | read | 12.145× | 19.426× | 11.733× | 11.156× |
+| FIXED_LEN_BYTE_ARRAY random plain none | write | 12.589× | 18.390× | 11.999× | 11.925× |
+| FIXED_LEN_BYTE_ARRAY random plain snappy | read | 9.804× | 17.776× | 11.502× | 10.016× |
+| FIXED_LEN_BYTE_ARRAY random plain snappy | write | 1.441× | 1.849× | 1.625× | 1.530× |
+| FIXED_LEN_BYTE_ARRAY random split none | read | 4.657× | 6.571× | 4.694× | 4.731× |
+| FIXED_LEN_BYTE_ARRAY random split none | write | 2.233× | 3.791× | 1.593× | 3.175× |
+| FIXED_LEN_BYTE_ARRAY random split snappy | read | 4.880× | 6.162× | 4.026× | 6.164× |
+| FIXED_LEN_BYTE_ARRAY random split snappy | write | 1.442× | 1.577× | 0.984× | 1.345× |
+| FIXED_LEN_BYTE_ARRAY periodic plain none | read | 12.218× | 19.123× | 16.991× | 11.953× |
+| FIXED_LEN_BYTE_ARRAY periodic plain none | write | 12.997× | 18.751× | 9.139× | 12.292× |
+| FIXED_LEN_BYTE_ARRAY periodic plain snappy | read | 10.101× | 15.236× | 10.072× | 11.053× |
+| FIXED_LEN_BYTE_ARRAY periodic plain snappy | write | 9.955× | 12.684× | 10.009× | 9.720× |
+| FIXED_LEN_BYTE_ARRAY periodic split none | read | 4.499× | 5.852× | 4.373× | 4.187× |
+| FIXED_LEN_BYTE_ARRAY periodic split none | write | 2.795× | 3.577× | 1.565× | 2.726× |
+| FIXED_LEN_BYTE_ARRAY periodic split snappy | read | 3.975× | 5.848× | 4.319× | 4.140× |
+| FIXED_LEN_BYTE_ARRAY periodic split snappy | write | 2.045× | 2.485× | 1.690× | 2.257× |
 
-parquet-rt led in **128/128** pooled cells and in every round for **128/128** cells.
+parquet-rt led in **127/128** pooled cells and in every round for **127/128** cells.
 The strict check requires every pooled ratio to exceed 1.
 
 ## Ratios by operation and allocation policy
 
 | Operation | Profile | Pooled wins | Median | Minimum |
 |---|---|---:|---:|---:|
-| read | default | 16/16 | 4.859× | 1.650× |
-| read | reuse | 16/16 | 6.017× | 2.371× |
-| read | both-tuned | 16/16 | 4.194× | 1.790× |
-| read | glibc-only | 16/16 | 3.979× | 1.705× |
-| read | all | 64/64 | 5.602× | 1.650× |
-| write | default | 16/16 | 3.613× | 1.387× |
-| write | reuse | 16/16 | 4.155× | 1.585× |
-| write | both-tuned | 16/16 | 3.374× | 1.031× |
-| write | glibc-only | 16/16 | 3.572× | 1.417× |
-| write | all | 64/64 | 3.930× | 1.031× |
+| read | default | 16/16 | 4.768× | 1.670× |
+| read | reuse | 16/16 | 6.367× | 2.573× |
+| read | both-tuned | 16/16 | 4.533× | 1.763× |
+| read | glibc-only | 16/16 | 5.448× | 1.716× |
+| read | all | 64/64 | 5.850× | 1.670× |
+| write | default | 16/16 | 3.565× | 1.441× |
+| write | reuse | 16/16 | 4.214× | 1.577× |
+| write | both-tuned | 15/16 | 3.529× | 0.984× |
+| write | glibc-only | 16/16 | 3.689× | 1.345× |
+| write | all | 63/64 | 3.941× | 0.984× |
 
 ## Default median time in microseconds
 
 | Input | Operation | parquet-rt | arrow-rs |
 |---|---|---:|---:|
-| BYTE_ARRAY random plain none | read | 121.6 | 1327.0 |
-| BYTE_ARRAY random plain none | write | 108.1 | 644.4 |
-| BYTE_ARRAY random plain snappy | read | 631.1 | 1739.5 |
-| BYTE_ARRAY random plain snappy | write | 1034.4 | 2134.1 |
-| BYTE_ARRAY random length none | read | 408.7 | 706.2 |
-| BYTE_ARRAY random length none | write | 339.8 | 1449.3 |
-| BYTE_ARRAY random length snappy | read | 411.5 | 768.1 |
-| BYTE_ARRAY random length snappy | write | 645.1 | 1460.9 |
-| BYTE_ARRAY periodic plain none | read | 120.4 | 1251.4 |
-| BYTE_ARRAY periodic plain none | write | 102.9 | 534.1 |
-| BYTE_ARRAY periodic plain snappy | read | 161.5 | 1405.3 |
-| BYTE_ARRAY periodic plain snappy | write | 268.0 | 633.0 |
-| BYTE_ARRAY periodic length none | read | 395.1 | 652.2 |
-| BYTE_ARRAY periodic length none | write | 328.5 | 1470.1 |
-| BYTE_ARRAY periodic length snappy | read | 415.9 | 769.0 |
-| BYTE_ARRAY periodic length snappy | write | 349.2 | 1486.3 |
-| FIXED_LEN_BYTE_ARRAY random plain none | read | 51.8 | 682.0 |
-| FIXED_LEN_BYTE_ARRAY random plain none | write | 36.1 | 482.3 |
-| FIXED_LEN_BYTE_ARRAY random plain snappy | read | 69.1 | 685.2 |
-| FIXED_LEN_BYTE_ARRAY random plain snappy | write | 298.5 | 444.4 |
-| FIXED_LEN_BYTE_ARRAY random split none | read | 236.3 | 1284.6 |
-| FIXED_LEN_BYTE_ARRAY random split none | write | 295.2 | 876.9 |
-| FIXED_LEN_BYTE_ARRAY random split snappy | read | 243.4 | 1041.9 |
-| FIXED_LEN_BYTE_ARRAY random split snappy | write | 583.7 | 809.7 |
-| FIXED_LEN_BYTE_ARRAY periodic plain none | read | 57.7 | 645.6 |
-| FIXED_LEN_BYTE_ARRAY periodic plain none | write | 35.2 | 444.2 |
-| FIXED_LEN_BYTE_ARRAY periodic plain snappy | read | 74.0 | 734.9 |
-| FIXED_LEN_BYTE_ARRAY periodic plain snappy | write | 51.4 | 502.3 |
-| FIXED_LEN_BYTE_ARRAY periodic split none | read | 243.6 | 936.4 |
-| FIXED_LEN_BYTE_ARRAY periodic split none | write | 347.3 | 846.5 |
-| FIXED_LEN_BYTE_ARRAY periodic split snappy | read | 247.0 | 1018.1 |
-| FIXED_LEN_BYTE_ARRAY periodic split snappy | write | 423.5 | 921.5 |
+| BYTE_ARRAY random plain none | read | 124.3 | 1290.8 |
+| BYTE_ARRAY random plain none | write | 103.8 | 551.2 |
+| BYTE_ARRAY random plain snappy | read | 607.9 | 1610.7 |
+| BYTE_ARRAY random plain snappy | write | 1039.8 | 1722.1 |
+| BYTE_ARRAY random length none | read | 404.0 | 722.3 |
+| BYTE_ARRAY random length none | write | 344.3 | 1568.3 |
+| BYTE_ARRAY random length snappy | read | 425.9 | 760.0 |
+| BYTE_ARRAY random length snappy | write | 690.9 | 1813.9 |
+| BYTE_ARRAY periodic plain none | read | 121.5 | 1326.7 |
+| BYTE_ARRAY periodic plain none | write | 105.2 | 615.9 |
+| BYTE_ARRAY periodic plain snappy | read | 159.9 | 1387.0 |
+| BYTE_ARRAY periodic plain snappy | write | 269.1 | 685.3 |
+| BYTE_ARRAY periodic length none | read | 427.3 | 713.3 |
+| BYTE_ARRAY periodic length none | write | 344.7 | 1493.7 |
+| BYTE_ARRAY periodic length snappy | read | 247.5 | 735.4 |
+| BYTE_ARRAY periodic length snappy | write | 361.2 | 1602.3 |
+| FIXED_LEN_BYTE_ARRAY random plain none | read | 53.3 | 647.7 |
+| FIXED_LEN_BYTE_ARRAY random plain none | write | 36.5 | 459.2 |
+| FIXED_LEN_BYTE_ARRAY random plain snappy | read | 69.5 | 681.7 |
+| FIXED_LEN_BYTE_ARRAY random plain snappy | write | 304.3 | 438.5 |
+| FIXED_LEN_BYTE_ARRAY random split none | read | 249.2 | 1160.5 |
+| FIXED_LEN_BYTE_ARRAY random split none | write | 349.5 | 780.3 |
+| FIXED_LEN_BYTE_ARRAY random split snappy | read | 212.4 | 1036.4 |
+| FIXED_LEN_BYTE_ARRAY random split snappy | write | 679.5 | 979.6 |
+| FIXED_LEN_BYTE_ARRAY periodic plain none | read | 59.4 | 725.3 |
+| FIXED_LEN_BYTE_ARRAY periodic plain none | write | 36.4 | 472.9 |
+| FIXED_LEN_BYTE_ARRAY periodic plain snappy | read | 73.1 | 738.1 |
+| FIXED_LEN_BYTE_ARRAY periodic plain snappy | write | 55.7 | 554.4 |
+| FIXED_LEN_BYTE_ARRAY periodic split none | read | 240.4 | 1081.5 |
+| FIXED_LEN_BYTE_ARRAY periodic split none | write | 317.8 | 888.3 |
+| FIXED_LEN_BYTE_ARRAY periodic split snappy | read | 249.6 | 992.1 |
+| FIXED_LEN_BYTE_ARRAY periodic split snappy | write | 429.8 | 878.8 |
 
 ## File size and actual compression
 
@@ -121,3 +121,9 @@ The strict check requires every pooled ratio to exceed 1.
 | FIXED_LEN_BYTE_ARRAY periodic plain snappy | 79,053 | 174,636 | 8 | 8 |
 | FIXED_LEN_BYTE_ARRAY periodic split none | 842,742 | 844,403 | 0 | 0 |
 | FIXED_LEN_BYTE_ARRAY periodic split snappy | 79,786 | 83,350 | 8 | 8 |
+
+## Ties or losses in any round or overall
+
+| Input | Operation | Profile | Round 1 | Round 2 | Round 3 |
+|---|---|---|---:|---:|---:|
+| FIXED_LEN_BYTE_ARRAY random split snappy | write | both-tuned | 0.966× | 1.002× | 0.992× |

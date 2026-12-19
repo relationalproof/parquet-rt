@@ -156,10 +156,12 @@ must be compressed. Every timed process also returns its last output for
 byte comparison. Drop `--measure` and pass the archived CSV and driver
 revision to replay the strict check.
 
-On the shared host, all 128 comparisons favored parquet-rt in all three
-rounds. Each table entry below is the median of 16 pooled throughput
-ratios against the typed API. The narrowest lead was 1.031× for random
-fixed-width split writes with Snappy and both allocators tuned.
+In the [first run](https://github.com/relationalproof/parquet-rt/blob/16980f9880956b8d877f78cdbe8019a9ed1a29b5/reports/binary.md)
+all 128 comparisons favored parquet-rt in all three rounds. The repeat on
+the same build led in 127. Random fixed-width split writes with Snappy
+and both allocators tuned fell from 1.031× to 0.984×. The table below
+shows the first run. Each table entry below is the median of 16 pooled throughput
+ratios against the typed API.
 
 | Policy | Read | Write |
 |---|---:|---:|

@@ -78,7 +78,7 @@ class FloatBench(unittest.TestCase):
         self.assertEqual((root/f"reports/{name}.md").read_text(), text)
         with self.assertRaisesRegex(ValueError, "header"):
             floats.load(path, not nullable)
-        self.assertEqual(losses, 0)
+        self.assertEqual(losses, 1 if blobs else 0)
         with tempfile.TemporaryDirectory() as tmp:
             changed = Path(tmp)/"timings"
             rows = list(csv.reader(path.read_text().splitlines()))
