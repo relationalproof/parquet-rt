@@ -129,7 +129,7 @@ fn run() -> Outcome<()> {
         let v = fs::read(args[3].as_str()).map_err(|_| "cannot read Variant value")?;
         return parquet::validate_variant_parts(&m, &v);
     }
-    if args.len() == 4 && (args[1] == "metadata" || args[1] == "inspect" || args[1] == "rewrite" || args[1] == "with-bloom" || args[1].starts_with("physical") || args[1] == "snappy" || args[1] == "lz4" || args[1] == "gzip") {
+    if args.len() == 4 && (args[1] == "metadata" || args[1] == "inspect" || args[1] == "rewrite" || args[1] == "with-bloom" || args[1].starts_with("physical") || args[1] == "snappy" || args[1] == "lz4" || args[1] == "gzip" || args[1] == "zstd") {
         let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
         let bytes = if args[1] == "metadata" {
             metadata(&data)?
@@ -156,6 +156,7 @@ fn run() -> Outcome<()> {
             let (cols, fields) = parquet::decode_table(&data)?;
             let codec = match args[1].as_str() {
                 "snappy" => parquet::Compression::Snappy,
+                "zstd" => parquet::Compression::Zstd,
                 "gzip" => parquet::Compression::Gzip,
                 _ => parquet::Compression::Lz4Raw,
             };

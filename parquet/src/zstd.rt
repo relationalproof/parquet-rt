@@ -246,18 +246,22 @@ fn mode(r: &mut Reader, m: usize, fse: &mut Fse, preset: &[i32], limit: usize) -
     Ok(())
 }
 
-fn length(input: &mut Reverse, code: usize, matched: bool) -> Outcome<usize> {
-    let (direct, start) = if matched { (32, 3) } else { (16, 0) };
-    if code < direct { return Ok(code + start); }
+fn width(code: usize, matched: bool) -> usize {
+    let direct = if matched { 32 } else { 16 };
+    if code < direct { return 0; }
     let widths = if matched {
         &[1,1,1,1,2,2,3,3,4,4,5,7,8,9,10,11,12,13,14,15,16][..]
     } else {
         &[1,1,1,1,2,2,3,3,4,6,7,8,9,10,11,12,13,14,15,16][..]
     };
-    let i = code - direct;
-    let mut value = direct + start;
-    for &n in &widths[..i] { value += 1 << n; }
-    Ok(value + input.get(widths[i])?)
+    widths[code - direct]
+}
+
+fn length(input: &mut Reverse, code: usize, matched: bool) -> Outcome<usize> {
+    let direct = if matched { 32 } else { 16 };
+    let mut value = code.min(direct) + if matched { 3 } else { 0 };
+    for i in direct..code { value += 1 << width(i, matched); }
+    Ok(value + input.get(width(code, matched))?)
 }
 
 struct Frame {
@@ -375,4 +379,69 @@ pub fn decompress(bytes: &[u8], size: usize) -> Outcome<Vec<u8>> {
     }
     if out.len() != size { return Err("incorrect Zstd output size"); }
     Ok(out)
+}
+
+// Encode short independent sequences. Each compressed block has raw
+// literals and one match. RLE symbol tables need no FSE state bits.
+fn encode_len(n: usize, matched: bool) -> (u8, usize, usize) {
+    let mut base = 0;
+    let mut code = 0;
+    loop {
+        let width = width(code, matched);
+        if n < base + (1 << width) { return (code as u8, n - base, width); }
+        base += 1 << width;
+        code += 1;
+    }
+}
+
+fn header(out: &mut Vec<u8>, n: usize, kind: usize, last: bool) {
+    let tag = (n << 3) | (kind << 1) | last as usize;
+    out.extend_from_slice(&tag.to_le_bytes()[..3]);
+}
+
+fn sequence(out: &mut Vec<u8>, prefix: &[u8], len: usize, offset: usize, last: bool) {
+    let (ll, l, lb) = encode_len(prefix.len(), false);
+    let (ml, m, mb) = encode_len(len - 3, true);
+    let of = log(offset + 3);
+    let distance = offset + 3 - (1 << of);
+    let stream = (((1 << of) | distance) << (lb + mb)) | (m << lb) | l;
+    let bytes = (lb + mb + of) / 8 + 1;
+    // Three-byte literal header and five bytes of sequence headers.
+    header(out, 8 + prefix.len() + bytes, 2, last);
+    let tag = (prefix.len() << 4) | 12;
+    out.extend_from_slice(&tag.to_le_bytes()[..3]);
+    out.extend_from_slice(prefix);
+    out.extend_from_slice(&[1, 0x54, ll, of as u8, ml]);
+    out.extend_from_slice(&stream.to_le_bytes()[..bytes]);
+}
+
+pub fn compress(input: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x28, 0xb5, 0x2f, 0xfd, 0xa0];
+    out.extend_from_slice(&(input.len() as u32).to_le_bytes());
+    if input.is_empty() { header(&mut out, 0, 0, true); }
+    let mut history = vec![usize::MAX; 4096];
+    let mut start = 0;
+    'blocks: while start < input.len() {
+        let end = (start + 131072).min(input.len());
+        let mut pos = start;
+        while pos + 24 <= end {
+            let word = u64::from_le_bytes(input[pos..pos + 8].try_into().unwrap());
+            let slot = (word.wrapping_mul(11400714819323198485) >> 52) as usize;
+            let prev = history[slot];
+            history[slot] = pos;
+            if prev >= pos || pos - prev > 131072 || input[prev..prev + 24] != input[pos..pos + 24] {
+                pos += 1;
+                continue;
+            }
+            let mut len = 24;
+            while pos + len < end && input[prev + len] == input[pos + len] { len += 1; }
+            sequence(&mut out, &input[start..pos], len, pos - prev, pos + len == input.len());
+            start = pos + len;
+            continue 'blocks;
+        }
+        header(&mut out, end - start, 0, end == input.len());
+        out.extend_from_slice(&input[start..end]);
+        start = end;
+    }
+    out
 }

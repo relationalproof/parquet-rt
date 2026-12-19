@@ -5,6 +5,7 @@ pub enum Compression {
     Snappy,
     Lz4Raw,
     Gzip,
+    Zstd,
 }
 
 impl Compression {
@@ -14,6 +15,7 @@ impl Compression {
             Self::Snappy => 1,
             Self::Lz4Raw => 7,
             Self::Gzip => 2,
+            Self::Zstd => 6,
         }
     }
 }
@@ -121,6 +123,7 @@ impl Deflate {
 }
 
 pub fn block(codec: Compression, input: &[u8]) -> Vec<u8> {
+    if codec == Compression::Zstd { return crate::zstd::compress(input); }
     let mut out = Vec::new();
     if codec == Compression::Snappy { crate::write::varint(&mut out, input.len()); }
     let gzip = codec == Compression::Gzip;
