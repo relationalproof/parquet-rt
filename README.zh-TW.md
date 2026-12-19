@@ -156,6 +156,8 @@ cmp input.raw decoded.raw
 
 固定 8 MiB、2 至 128 欄的必填 INT64 測試中，[每欄獨立配置](reports/widths.md) 有 28/32 組領先。調整 glibc 後，32 及 128 欄的新配置讀取仍落後。兩邊都用[單一連續向量](reports/matrix.md) 讀取時，三輪均為 32/32 組領先。兩次使用同一套寫入 API。這些本機測量未涵蓋巢狀欄位和 Variant。
 
+[混合二進位測試](reports/binary-mixed.md)與[重測](reports/binary-mixed-repeat.md)在高負載共用主機上使用偏態分布和共用前綴資料，涵蓋四種[緩衝區與配置器設定](perf/README.md#mixed-binary-distributions)。合併三輪樣本後，兩次均有 128/128 組領先 arrow-rs 低階 API。讀取倍率中位數為 5.51 倍與 5.84 倍，寫入為 3.34 倍與 3.52 倍。首次測量有兩組各落後一輪。雙方讀取時各自回傳原生格式，寫入的 16 個檔案中有 3 個比 arrow-rs 大，最多增加 3.26%。
+
 [可空二進位欄位比較](reports/binary.md) 與[重測](reports/binary-repeat.md) 使用 BYTE_ARRAY 與 16 位元組的 FIXED_LEN_BYTE_ARRAY，每個檔案含 8 個 V2 頁面。高負載共用主機上，兩次測量各有 128 組比較，三輪合併後全數領先 arrow-rs 低階 API。兩次讀取倍率中位數為 5.59 倍與 5.40 倍，寫入為 3.67 倍與 3.97 倍。分開看各輪，有一組在其中一輪落後，為 0.959 倍。[測量方法](perf/README.md#nullable-binary-columns) 說明原生結果格式、配置器對照和 Snappy 壓縮決策。
 
 [可空 FLOAT 與 DOUBLE 比較](reports/nullable-floats.md) 使用單一選填欄位、32 個 V2 頁面及 20% 空值機率。雙方均關閉 CRC。高負載共用主機上，四種配置共 128 組比較，三輪合併後全數領先 arrow-rs 低階 API，127 組每輪都領先。讀取與寫入各 64 組的倍率中位數分別為 1.91 倍與 13.21 倍。僅調校 glibc 時，未壓縮的週期 DOUBLE 分流讀取最接近平手，合併後為 1.003 倍。[測量方法](perf/README.md#nullable-float-and-double) 說明記憶體中的層級格式、重用輸出、配置器調校與 Snappy 壓縮決策。

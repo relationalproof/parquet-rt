@@ -219,6 +219,38 @@ the remaining uncompressed chunk size. The speculative reservation is capped
 at the smaller of 4 MiB and the page limit. A short Snappy literal and its
 following copy can now be decoded in the same iteration.
 
+With scratch reuse, both the [next measurement](https://github.com/relationalproof/parquet-rt/blob/0b495f59854ca49d66041d631ebdfa862bb2e0a4/reports/binary-mixed.md)
+and its [repeat](https://github.com/relationalproof/parquet-rt/blob/0b495f59854ca49d66041d631ebdfa862bb2e0a4/reports/binary-mixed-repeat.md)
+led in 126 of 128 comparisons. The two losses in each run were still
+prefix-heavy Snappy reads with DELTA_LENGTH_BYTE_ARRAY. The reader now
+uses a mask to select the copy offset for short literal and copy pairs.
+It checks the available history before copying.
+
+On the shared host, the updated reader and writer led in all 128 pooled
+comparisons in both runs. Each entry below is the median of 16 ratios
+for one policy and operation. Both readers produce their native results
+as described above.
+
+| Policy | Read | Read repeat | Write | Write repeat |
+|---|---:|---:|---:|---:|
+| Default | 4.828× | 5.200× | 2.950× | 3.431× |
+| Reuse | 6.636× | 8.340× | 3.748× | 3.791× |
+| Both tuned | 4.013× | 4.984× | 3.304× | 4.282× |
+| glibc only | 5.514× | 5.812× | 3.217× | 3.189× |
+
+The narrowest pooled lead was 1.038× in the first run and 1.253× in
+the repeat. In the first run, 126 comparisons led in all three rounds.
+Two Snappy cases with DELTA_LENGTH_BYTE_ARRAY fell behind for one round
+each. Skewed writes with default allocation measured 0.896× in round two
+and prefix reads with only glibc tuned measured 0.993× in round three.
+All 128 comparisons led in every round of the repeat.
+
+Both runs produced identical file sizes and compressed page counts per
+engine. Of 64 Snappy pages, parquet-rt compressed 49 and arrow-rs compressed
+all 64. Of 16 files, 13 were smaller with parquet-rt by up to 1.89%.
+The three larger files used shared prefixes and Snappy. The largest increase
+was 3.26% on fixed-width PLAIN, at 582,134 bytes versus 563,774.
+
 ## Nullable FLOAT and DOUBLE
 
 ```sh
