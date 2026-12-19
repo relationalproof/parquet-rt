@@ -288,6 +288,7 @@ fn read_levels(max: usize, n: usize, v2: bool, packed: bool, bytes: &[u8], r: &m
         let len = u32::from_le_bytes(r.take(4)?.try_into().unwrap()) as usize;
         r.take(len)?
     };
+    if max == 1 { return levels::append_to(stream, n, out, 0, 1); }
     let mut hits = 0;
     for level in encoding::hybrid(stream, n, max + 1, bit_width(max))? {
         if level == max { hits += 1; }
@@ -320,7 +321,18 @@ fn write_levels(body: &mut Vec<u8>, max: usize, levels: &[u8], legacy: bool, v2:
     if !v2 { body.extend_from_slice(&[0; 4]); }
     let bits = bit_width(max);
     crate::write::varint(body, ((levels.len() + 7) / 8) * 2 + 1);
-    for group in levels.chunks(8) {
+    let tail = if bits == 1 {
+        // Each byte of an already validated level vector is 0 or 1.
+        // Gather the low bits into one little-endian hybrid group.
+        let (groups, tail) = levels.as_chunks::<8>();
+        body.reserve(groups.len()+1);
+        for &group in groups {
+            let packed = u64::from_le_bytes(group).wrapping_mul(0x0102040810204080);
+            body.push((packed >> 56) as u8);
+        }
+        tail
+    } else { levels };
+    for group in tail.chunks(8) {
         let mut word = 0u64;
         for (i, &level) in group.iter().enumerate() {
             word |= (level as u64) << (bits * i);

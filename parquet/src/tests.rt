@@ -1242,3 +1242,21 @@ fn physical_page_limits_and_offsets() {
         }
     }
 }
+
+#[test]
+fn physical_v2_optional_bit_groups() {
+    let mut valid = Vec::new();
+    for bits in 0..=255 {
+        for shift in 0..8 { valid.push((bits >> shift) & 1 != 0); }
+    }
+    let values: Vec<i64> = (0..2048).collect();
+    let fields = [Field { width: 8, optional: true, valid }];
+    let src = encode_table(&[col("x", &values)], &fields, 2048, 256).unwrap();
+    let expected = decode_physical(&src).unwrap();
+    for page in [7, 8, 9, 2048] {
+        let raw = rewrite_v2_pages(&src, PhysicalV2::default(), page, true).unwrap();
+        let actual = decode_physical(&raw).unwrap();
+        assert_eq!(actual.columns()[0].definitions, expected.columns()[0].definitions);
+        assert_eq!(actual.columns()[0].values, expected.columns()[0].values);
+    }
+}
