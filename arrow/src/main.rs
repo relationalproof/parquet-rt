@@ -364,7 +364,11 @@ fn main() {
         | "flat-batch-read"
         | "flat-batch-write"
         | "flat-reuse-batch-read"
-        | "flat-reuse-batch-write" => flat::run(&args, input, n),
+        | "flat-reuse-batch-write"
+        | "flat-v2-nocrc-write"
+        | "flat-reuse-v2-nocrc-write"
+        | "flat-batch-v2-nocrc-write"
+        | "flat-reuse-batch-v2-nocrc-write" => flat::run(&args, input, n),
         op @ ("read" | "reuse-read") => {
             let cols = timed_output(n, op == "reuse-read", |out| decode(input.clone(), out));
             raw(&cols)

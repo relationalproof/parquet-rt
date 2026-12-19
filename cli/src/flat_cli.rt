@@ -83,19 +83,27 @@ pub fn run(args: &[String], input: &[u8]) -> Outcome<Vec<u8>> {
             }
             Ok(bytes)
         }
-        "flat-write" | "flat-reuse-write" | "flat-batch-write" | "flat-reuse-batch-write" if args.len() == 9 => {
-            let columns = if args[1].ends_with("batch-write") { batch(input)? } else { vec![parse(input)?] };
+        "flat-write" | "flat-reuse-write" | "flat-batch-write" | "flat-reuse-batch-write" |
+        "flat-v2-write" | "flat-reuse-v2-write" | "flat-batch-v2-write" | "flat-reuse-batch-v2-write" |
+        "flat-v2-nocrc-write" | "flat-reuse-v2-nocrc-write" |
+        "flat-batch-v2-nocrc-write" | "flat-reuse-batch-v2-nocrc-write" if args.len() == 9 => {
+            let columns = if args[1].contains("-batch-") { batch(input)? } else { vec![parse(input)?] };
             let group = number(&args[5])?;
             let page = number(&args[6])?;
             let enc = match args[7].as_str() {
                 "plain" => Encoding::Plain, "dict" => Encoding::Dictionary,
+                "delta" => Encoding::Delta, "split" => Encoding::ByteStreamSplit,
                 _ => return Err("unknown flat encoding"),
             };
-            let codec = match args[8].as_str() {
-                "none" => Compression::Uncompressed, "snappy" => Compression::Snappy,
-                _ => return Err("unknown flat codec"),
-            };
-            output(n, reuse, |out| parquet::write_flat_i64(&columns, out, group, page, enc, codec))
+            let codec = if args[8] == "none" { Compression::Uncompressed }
+                        else { super::compression(&args[8]).ok_or("unknown flat codec")? };
+            if args[1].ends_with("v2-nocrc-write") {
+                output(n, reuse, |out| parquet::write_flat_i64_v2_without_crc(&columns, out, group, page, enc, codec))
+            } else if args[1].ends_with("v2-write") {
+                output(n, reuse, |out| parquet::write_flat_i64_v2(&columns, out, group, page, enc, codec))
+            } else {
+                output(n, reuse, |out| parquet::write_flat_i64(&columns, out, group, page, enc, codec))
+            }
         }
         _ => Err("unknown flat command"),
     }
