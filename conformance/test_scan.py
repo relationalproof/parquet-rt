@@ -353,3 +353,22 @@ class Scan(unittest.TestCase):
                 self.assertEqual(scan(dst, 0, 6, 8, bloom=0)[2], [(1024, 7), (1026, 7)])
                 dst.write_bytes(data)
                 self.assertEqual(scan(dst, 0, 0, 0, bloom=0), (5, 0, []))
+
+    def test_unsigned_delta_wrap(self):
+        top, mid = 2**64 - 1, 2**63
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "wrap"
+            schema = pa.schema([pa.field("u", pa.uint64(), nullable=False)])
+            for version in ("1.0", "2.0"):
+                for start, step in ((top-5, 1), (5, -1), (mid-10, 3), (mid+10, -3), (7, mid)):
+                    values = [(start+step*i) & top for i in range(513)]
+                    table = pa.Table.from_arrays([pa.array(values, pa.uint64())], schema=schema)
+                    pq.write_table(table, src, data_page_version=version, write_page_index=True,
+                                   write_page_checksum=True, use_dictionary=False, compression="snappy",
+                                   column_encoding="DELTA_BINARY_PACKED", row_group_size=261,
+                                   max_rows_per_page=131, write_batch_size=131)
+                    self.assertTrue(pq.read_table(src, page_checksum_verification=True).equals(table))
+                    for lo, hi in ((0, 7), (mid-1, mid+8), (top-7, top), (0, top)):
+                        with self.subTest(version=version, step=step, lo=lo):
+                            self.assertEqual(scan(src, 0, lo, hi, kind="scan-unsigned")[2],
+                                             [(i, v) for i, v in enumerate(values) if lo <= v <= hi])
