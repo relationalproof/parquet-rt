@@ -459,3 +459,24 @@ class Lists(unittest.TestCase):
             run(PQR, cmd, self.src, self.dst, "1", "4", "4", "plain", "none")
             with self.assertRaisesRegex(ValueError, "unexpected LIST page"):
                 layout(self.dst.read_bytes(), rows, 4, 4, "plain", "none", v2=True)
+
+    def test_list_delta_widths(self):
+        # One page per width. The first 128 differences span [0, 2**bits-1]
+        # after subtracting the minimum, then end with a partial miniblock.
+        rows = []
+        for bits in range(65):
+            row = [0]
+            for i in range(145):
+                step = (1 << bits)-1 if i % 32 else 0
+                if bits == 64:
+                    step -= 1 << 63
+                row.append((row[-1] + step + 2**63) % 2**64 - 2**63)
+            rows.append(row)
+        self.src.write_bytes(transport(rows))
+        for writer in (PQR, RS):
+            run(writer, "list-v2-nocrc-write", self.src, self.dst, "1", "1", "1", "delta", "none")
+            layout(self.dst.read_bytes(), rows, 1, 1, "delta", "none", v2=True)
+            self.assertEqual(pq.read_table(self.dst).column(0).to_pylist(), rows)
+            for reader in (PQR, RS):
+                run(reader, "list-read", self.dst, self.out, "1")
+                self.assertEqual(self.src.read_bytes(), self.out.read_bytes())
