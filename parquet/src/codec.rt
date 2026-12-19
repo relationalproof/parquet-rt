@@ -56,7 +56,7 @@ fn snappy(r: &mut Reader, out: &mut Vec<u8>, size: usize) -> Outcome<()> {
         return Err("Snappy length mismatch");
     }
     while r.pos < r.data.len() {
-        let tag = r.data[r.pos] as usize;
+        let mut tag = r.data[r.pos] as usize;
         // Consecutive little-endian integers often differ in one byte.
         // LITERAL(1), COPY_1(7, distance=8) preserves the upper seven
         // bytes of the previous word, even across a long run of pairs.
@@ -78,14 +78,20 @@ fn snappy(r: &mut Reader, out: &mut Vec<u8>, size: usize) -> Outcome<()> {
         // Bound each full-width load, then discard padding before the
         // next command can use it as history. Variable strings commonly
         // alternate short literals with copies of their shared prefixes.
-        let end = out.len();
-        let kind = tag & 3;
+        let mut end = out.len();
+        let mut kind = tag & 3;
         if kind == 0 && tag < 128 && r.data.len()-r.pos >= 32 && size-end >= 32 {
             let n = (tag >> 2) + 1;
             out.extend_from_slice(&r.data[r.pos..r.pos+32]);
             out.truncate(end+n);
             r.pos += n;
-            continue;
+            // A shared string prefix often follows each literal. Consume
+            // the next copy directly, keeping all distance and size checks.
+            if r.pos == r.data.len() || r.data[r.pos] & 3 == 0 { continue; }
+            end += n;
+            tag = r.data[r.pos] as usize;
+            kind = tag & 3;
+            r.pos += 1;
         }
         if (kind == 1 || kind == 2) && r.data.len()-r.pos >= 2 && size-end >= 16 {
             let (n, distance) = if kind == 1 {
