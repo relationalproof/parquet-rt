@@ -424,6 +424,22 @@ fn run() -> Outcome<()> {
         let out = scan_output(hits, u64::to_le_bytes);
         return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write scan");
     }
+    if args.len() == 7 && args[1] == "scan-binary" {
+        let file = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
+        let low = fs::read(args[5].as_str()).map_err(|_| "cannot read lower bound")?;
+        let high = fs::read(args[6].as_str()).map_err(|_| "cannot read upper bound")?;
+        let hits = parquet::scan_binary_range(&file, number(&args[4])?, &low, &high)?;
+        let mut out = Vec::new();
+        put(&mut out, hits.bloom_skipped_groups);
+        put(&mut out, hits.decoded_pages);
+        put(&mut out, hits.skipped_pages);
+        for (row, value) in hits.rows.into_iter().zip(hits.values) {
+            put(&mut out, row);
+            put(&mut out, value.len());
+            out.extend_from_slice(&value);
+        }
+        return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write scan");
+    }
     if args.len() == 7 && matches!(args[1].as_str(), "scan" | "scan-unsigned" | "scan-temporal" | "scan-unscaled") {
         let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
         let column = number(&args[4])?;

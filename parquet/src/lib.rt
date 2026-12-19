@@ -45,7 +45,7 @@ mod read;
 mod scan;
 mod summary;
 pub use summary::{SummaryGroup, summary_groups, summarize_files};
-pub use scan::{Matches, scan_range, scan_range_into, scan_temporal_range, scan_unscaled_range, scan_unsigned_range, scan_unsigned_range_into};
+pub use scan::{Matches, scan_binary_range, scan_range, scan_range_into, scan_temporal_range, scan_unscaled_range, scan_unsigned_range, scan_unsigned_range_into};
 mod variant;
 mod shred;
 mod shred_write;

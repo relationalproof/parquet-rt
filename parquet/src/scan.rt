@@ -364,3 +364,65 @@ fn walk<T>(file: &[u8], mut meta: crate::Metadata, column: usize, ordered: bool,
     }
     Ok(())
 }
+
+// Decode a single selected leaf, including its optional definition levels.
+// Keep only one page of values and carry the dictionary within its chunk.
+fn physical<T: Default>(file: &[u8], meta: crate::Metadata, column: usize, ordered: bool,
+                        probe: Option<&[u8]>, exclude: impl Fn(&ColumnIndex, usize, usize) -> Outcome<bool>,
+                        select: impl Fn(&[u8]) -> Outcome<Option<T>>) -> Outcome<Matches<T>> {
+    let mut decoder = crate::physical::PageDecoder::default();
+    let mut result = Matches::default();
+    walk(file, meta, column, ordered, probe, &mut result, exclude,
+         |data, n, state, hits, base, leaf| {
+        leaf.values.clear();
+        leaf.definitions.clear();
+        let (count, _) = decoder.read(data, n, false, state, leaf, crate::PhysicalLimits::default())?;
+        if count == 0 { return Ok(0); }
+        hits.decoded_pages += 1;
+        let mut input = Reader::new(&leaf.values);
+        for i in 0..count {
+            if leaf.max_def > 0 && leaf.definitions[i] == 0 { continue; }
+            let width = if leaf.typ == 6 {
+                u32::from_le_bytes(input.take(4)?.try_into().unwrap()) as usize
+            } else { leaf.width };
+            if let Some(value) = select(input.take(width)?)? {
+                hits.rows.push(base+i);
+                hits.values.push(value);
+            }
+        }
+        if input.pos != leaf.values.len() { return Err("inconsistent scan payload"); }
+        Ok(count)
+    })?;
+    Ok(result)
+}
+
+/// Flat BYTE_ARRAY and FIXED_LEN_BYTE_ARRAY range, without length prefixes.
+/// DECIMAL bounds are unscaled big-endian two's complement. Other supported
+/// annotations use unsigned byte order. Returns the original value bytes.
+pub fn scan_binary_range(file: &[u8], column: usize, low: &[u8], high: &[u8]) -> Outcome<Matches<Vec<u8>>> {
+    use crate::page_index::{binary_order, ValueOrder};
+    let meta = crate::metadata(file)?;
+    let leaf = meta.schema.get(column).ok_or("unknown scan column")?;
+    let order = binary_order(leaf).ok_or("unsupported binary order")?;
+    let decimal = matches!(order, ValueOrder::Decimal);
+    if decimal && (low.is_empty() || high.is_empty()) { return Err("empty decimal bound"); }
+    if order.less(high, low) { return Err("reversed range"); }
+    let ordered = meta.orders.get(column).copied() == Some(1);
+    // Equivalent decimals can differ in sign extension and therefore hash
+    // differently. Only probe filters for bytewise equality.
+    let probe = if !decimal && low == high { Some(low) } else { None };
+    let width = leaf.width;
+    physical(file, meta, column, ordered, probe, |index, i, _| {
+        let (min, max) = (index.min[i], index.max[i]);
+        if decimal && (min.is_empty() || max.is_empty() ||
+                (width != 0 && (min.len() != width || max.len() != width))) {
+            return Err("invalid decimal page bounds");
+        }
+        if order.less(max, min) { return Err("reversed page bounds"); }
+        Ok(order.less(high, min) || order.less(max, low))
+    }, |value| {
+        if decimal && value.is_empty() { return Err("empty binary decimal"); }
+        if order.less(value, low) || order.less(high, value) { return Ok(None); }
+        Ok(Some(value.to_vec()))
+    })
+}

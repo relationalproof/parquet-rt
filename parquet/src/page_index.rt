@@ -280,7 +280,7 @@ fn float_bounds(data: &[u8], nulls: usize, width: usize, infinity: u64, total: b
     Some(Bounds { pair, nulls, nan: Some(nan) })
 }
 
-enum ValueOrder {
+pub(crate) enum ValueOrder {
     Bytes,
     // Flip the high bit of signed values before comparing unsigned words.
     Integer(u64),
@@ -309,7 +309,7 @@ fn timestamp96(bytes: &[u8]) -> (i32, i64) {
 }
 
 impl ValueOrder {
-    fn less(&self, a: &[u8], b: &[u8]) -> bool {
+    pub(crate) fn less(&self, a: &[u8], b: &[u8]) -> bool {
         match self {
             Self::Bytes => a < b,
             Self::Decimal => decimal_less(a, b),
@@ -319,8 +319,19 @@ impl ValueOrder {
     }
 }
 
-pub(crate) fn bounds_for_page<'a>(leaf: &Leaf, data: &'a [u8], nulls: usize, order: usize) -> Outcome<Option<Bounds<'a>>> {
+pub(crate) fn binary_order(leaf: &Leaf) -> Option<ValueOrder> {
     use crate::LogicalType::{String, Enum, Json, Bson, Uuid, Decimal};
+    let tag = leaf.annotations.last()?.converted;
+    match (leaf.typ, crate::logical::label(leaf)) {
+        (6 | 7, None | Some(String | Enum | Json | Bson | Uuid))
+            if matches!(tag, None | Some(0 | 4 | 19 | 20)) => Some(ValueOrder::Bytes),
+        (6 | 7, Some(Decimal { .. })) if matches!(tag, None | Some(5)) => Some(ValueOrder::Decimal),
+        _ => None,
+    }
+}
+
+pub(crate) fn bounds_for_page<'a>(leaf: &Leaf, data: &'a [u8], nulls: usize, order: usize) -> Outcome<Option<Bounds<'a>>> {
+    use crate::LogicalType::Decimal;
     let Some(annotation) = leaf.annotations.last() else { return Ok(None); };
     if let Some((width, infinity)) = float_format(leaf) {
         if !matches!(order, 1 | 2) { return Ok(None); }
@@ -330,9 +341,10 @@ pub(crate) fn bounds_for_page<'a>(leaf: &Leaf, data: &'a [u8], nulls: usize, ord
     let order = match (leaf.typ, crate::logical::label(leaf)) {
         (3, None) if annotation.converted.is_none() => ValueOrder::Timestamp96,
         (0, None) if annotation.converted.is_none() => ValueOrder::Bytes,
-        (6 | 7, None | Some(String | Enum | Json | Bson | Uuid))
-            if matches!(annotation.converted, None | Some(0 | 4 | 19 | 20)) => ValueOrder::Bytes,
-        (6 | 7, Some(Decimal { .. })) if matches!(annotation.converted, None | Some(5)) => ValueOrder::Decimal,
+        (6 | 7, _) => match binary_order(leaf) {
+            Some(order) => order,
+            None => return Ok(None),
+        },
         (1 | 2, Some(Decimal { .. })) if matches!(annotation.converted, None | Some(5)) =>
             ValueOrder::Integer(1 << (8*leaf.width-1)),
         (1 | 2, _) if crate::logical::unsigned(leaf) => ValueOrder::Integer(0),
