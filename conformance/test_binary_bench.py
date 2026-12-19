@@ -11,7 +11,7 @@ class BinaryBench(unittest.TestCase):
     def test_binary_v2_interop(self):
         with tempfile.TemporaryDirectory() as tmp:
             src, dst, back = (Path(tmp)/name for name in ("seed", "file", "back"))
-            rows, page = 8251, 4096
+            rows, page = 16507, 8192
             for case in binary.CASES:
                 kind, shape, enc, codec = case
                 raw = binary.seed(src, kind, shape, rows)

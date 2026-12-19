@@ -161,7 +161,21 @@ fn plain(bytes: &[u8], n: usize, typ: usize, width: usize, out: &mut Vec<u8>) ->
 fn unsplit(bytes: &[u8], width: usize, n: usize, out: &mut Vec<u8>) {
     out.reserve(bytes.len());
     let mut pos = 0;
-    if width == 4 || width == 8 {
+    if width == 16 {
+        let mut tile = [0u8; 2048];
+        while pos + 128 <= n {
+            for half in [0, 8] {
+                let lane = |j: usize| &bytes[(half+j)*n+pos..(half+j)*n+pos+128];
+                let (a,b,c,d) = (lane(0),lane(1),lane(2),lane(3));
+                let (e,f,g,h) = (lane(4),lane(5),lane(6),lane(7));
+                for (i, dst) in tile.as_chunks_mut::<16>().0.iter_mut().enumerate() {
+                    dst[half..half+8].copy_from_slice(&[a[i], b[i], c[i], d[i], e[i], f[i], g[i], h[i]]);
+                }
+            }
+            out.extend_from_slice(&tile);
+            pos += 128;
+        }
+    } else if width == 4 || width == 8 {
         let mut tile = [0u8; 1024];
         while pos + 128 <= n {
             let lane = |j: usize| &bytes[j*n+pos..j*n+pos+128];

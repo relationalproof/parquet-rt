@@ -161,6 +161,14 @@ fn split_bytes(bytes: &[u8], width: usize, out: &mut Vec<u8>) {
                 out.extend_from_slice(&tile);
             }
             tail
+        } else if width == 16 {
+            let (blocks, tail) = bytes.as_chunks::<2048>();
+            for block in blocks {
+                let words = block.as_chunks::<16>().0;
+                for i in 0..128 { tile[i] = words[i][j]; }
+                out.extend_from_slice(&tile);
+            }
+            tail
         } else { bytes };
         for v in tail.chunks_exact(width) { out.push(v[j]); }
     }
