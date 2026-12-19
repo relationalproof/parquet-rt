@@ -61,3 +61,76 @@ pub fn decode(bytes: &[u8], n: usize, width: usize, out: &mut Vec<u8>) -> Outcom
     if r.pos != bytes.len() { return Err("trailing ALP data"); }
     Ok(())
 }
+
+fn candidate(bytes: &[u8], e: usize) -> Option<i64> {
+    if bytes.len() == 4 {
+        let x = f32::from_le_bytes(bytes.try_into().unwrap());
+        let y = (x * POS32[e]).round();
+        if !y.is_finite() || y < -2147483648.0 || y >= 2147483648.0 { return None; }
+        let v = y as i32;
+        if (v as f32 * NEG32[e]).to_bits() == x.to_bits() { return Some(v as i64); }
+    } else {
+        let x = f64::from_le_bytes(bytes.try_into().unwrap());
+        let y = (x * POS64[e]).round();
+        if !y.is_finite() || y < -9223372036854775808.0 || y >= 9223372036854775808.0 { return None; }
+        let v = y as i64;
+        if (v as f64 * NEG64[e]).to_bits() == x.to_bits() { return Some(v); }
+    }
+    None
+}
+
+fn vector(input: &[u8], width: usize, e: usize) -> Vec<u8> {
+    let mut base = i64::MAX;
+    let mut first = None;
+    let mut positions = Vec::new();
+    let mut exceptions = Vec::new();
+    let mut numbers = Vec::new();
+    for (i, bytes) in input.chunks(width).enumerate() {
+        let number = candidate(bytes, e);
+        if let Some(v) = number {
+            base = base.min(v);
+            if first.is_none() { first = Some(v); }
+        } else {
+            positions.extend_from_slice(&(i as u16).to_le_bytes());
+            exceptions.extend_from_slice(bytes);
+        }
+        numbers.push(number);
+    }
+    if first.is_none() { base = 0; }
+    let mut deltas = Vec::new();
+    let mut union = 0u64;
+    for v in numbers {
+        let d = v.unwrap_or(first.unwrap_or(0)).wrapping_sub(base) as u64;
+        union |= d;
+        deltas.push(d);
+    }
+    let bits = (64 - union.leading_zeros()) as usize;
+    let mut out = vec![e as u8, 0];
+    out.extend_from_slice(&((positions.len() / 2) as u16).to_le_bytes());
+    out.extend_from_slice(&base.to_le_bytes()[..width]);
+    out.push(bits as u8);
+    crate::pack::pack(&mut out, &deltas, bits);
+    out.extend_from_slice(&positions);
+    out.extend_from_slice(&exceptions);
+    out
+}
+
+pub fn encode(input: &[u8], width: usize, out: &mut Vec<u8>) -> Outcome<()> {
+    let n = input.len() / width;
+    out.extend_from_slice(&[0, 0, 10]);
+    out.extend_from_slice(&(n as u32).to_le_bytes());
+    let start = out.len();
+    out.resize(start + ((n + 1023) / 1024) * 4, 0);
+    for (i, block) in input.chunks(1024 * width).enumerate() {
+        let offset = u32::try_from(out.len() - start).map_err(|_| "ALP offset overflow")?;
+        out[start + i * 4..start + i * 4 + 4].copy_from_slice(&offset.to_le_bytes());
+        // Compare actual byte sizes for a small set of decimal scales.
+        let mut best = vector(block, width, 0);
+        for e in [1, 2, 3, 4, 6] {
+            let encoded = vector(block, width, e);
+            if encoded.len() < best.len() { best = encoded; }
+        }
+        out.extend_from_slice(&best);
+    }
+    Ok(())
+}

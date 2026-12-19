@@ -76,6 +76,7 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
 "PageHeader.crc" = "test_checksum"
 
 [write]
+"Encoding.ALP" = "test_write_alp"
 "ColumnOrder.TYPE_ORDER" = "test_write_indexes"
 "ColumnMetaData.statistics" = "test_write_indexes"
 "ColumnChunk.column_index_offset" = "test_write_indexes"

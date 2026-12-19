@@ -5,6 +5,7 @@ use crate::{Leaf, Outcome, compact::Reader, write::varint};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoding {
     Plain,
+    Alp,
     Dictionary,
     ByteStreamSplit,
     Delta,
@@ -19,7 +20,7 @@ fn narrow(v: i64, width: usize) -> i64 {
     if width == 4 { v as i32 as i64 } else { v }
 }
 
-fn pack(out: &mut Vec<u8>, values: &[u64], bits: usize) {
+pub fn pack(out: &mut Vec<u8>, values: &[u64], bits: usize) {
     let mut byte = 0;
     let mut used = 0;
     for &v in values {
@@ -101,6 +102,10 @@ fn byte_arrays(leaf: &Leaf, prefix: bool, out: &mut Vec<u8>) -> Outcome<()> {
 pub fn values(leaf: &Leaf, encoding: Encoding, body: &mut Vec<u8>) -> Outcome<usize> {
     let typ = leaf.typ;
     let width = leaf.width;
+    if encoding == Encoding::Alp && (typ == 4 || typ == 5) {
+        crate::alp::encode(&leaf.values, width, body)?;
+        return Ok(10);
+    }
     if encoding == Encoding::ByteStreamSplit && width > 0 && typ != 3 && !leaf.values.is_empty() {
         for j in 0..width {
             for v in leaf.values.chunks(width) { body.push(v[j]); }
