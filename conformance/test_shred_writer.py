@@ -101,3 +101,28 @@ class ShredWriter(unittest.TestCase):
                          [None, rows[2][1], rows[2][1], None, None, b"\0"])
         self.assertIsNone(values[5]["typed_value"])
         self.assertIsNone(values[6])
+
+    def test_shred_lists(self):
+        m = b"\1\0\0"
+        empty = bytes([3, 0, 0])
+        mixed = bytes([3, 3, 0, 1, 3, 5, 0, 12, 7, 5, 120])
+        values = self.inferred([(m, empty), None, (m, b"\0"), (m, mixed)])
+        self.assertEqual(values[0]["typed_value"], [])
+        self.assertIsNone(values[1])
+        self.assertEqual(values[2], {"metadata": m, "value": b"\0", "typed_value": None})
+        self.assertEqual(values[3]["typed_value"], [
+            {"value": b"\0", "typed_value": None},
+            {"value": None, "typed_value": 7},
+            {"value": b"\x05x", "typed_value": None},
+        ])
+        deep = b"\0"
+        for _ in range(16):
+            deep = bytes([3, 1, 0, len(deep)]) + deep
+        self.inferred([(m, deep)])
+
+    def test_shred_key_bound(self):
+        m = bytes([17, 17, *range(18)]) + b"abcdefghijklmnopq"
+        obj = bytes([2, 17, *range(17), *range(18), *([4]*17)])
+        result, = self.inferred([(m, obj)])
+        self.assertEqual(list(result["typed_value"]), list("abcdefghijklmnop"))
+        self.assertEqual(result["value"], bytes([2, 1, 16, 0, 1, 4]))
