@@ -17,3 +17,11 @@ class Widths(unittest.TestCase):
             self.assertEqual(rows//page*columns, 1024)
         with self.assertRaisesRegex(ValueError, "invalid sample"):
             summary(ROOT / "results/allocator-matrix.csv", cases=WIDTHS)
+
+    def test_published_widths(self):
+        from perf.report import widths
+        path = ROOT / "results/widths.csv"
+        report = widths(path, "aa6739e16dedc0879ea4f9c55cc3b106f1f1d14d", "Ryzen AI MAX+ 395")
+        self.assertEqual((ROOT / "reports/widths.md").read_text(), report)
+        with self.assertRaisesRegex(ValueError, "invalid sample"):
+            summary(path)
