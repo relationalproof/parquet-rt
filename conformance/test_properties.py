@@ -112,7 +112,12 @@ class Properties(unittest.TestCase):
                         page = header.data_page_header_v2
                         self.assertEqual(header.type, spec.PageType.DATA_PAGE_V2)
                         self.assertEqual(col.total_compressed_size, size + header.compressed_page_size)
-                        self.assertEqual(page.statistics, before.meta_data.statistics)
+                        original = before.meta_data.statistics
+                        if col.type == spec.Type.DOUBLE:
+                            original = original or spec.Statistics()
+                            original.nan_count = 0
+                        self.assertEqual(page.statistics, original)
+                        self.assertEqual(page.statistics, col.statistics)
                         self.assertEqual(page.num_rows, new.num_rows)
                         self.assertEqual(page.num_values, col.num_values)
                         self.assertFalse(page.is_compressed)

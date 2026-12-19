@@ -168,3 +168,51 @@ class PageIndexes(unittest.TestCase):
                                      [(spec.PageType.DATA_PAGE_V2, spec.Encoding.PLAIN, len(pages))])
                     self.assertTrue(col.statistics.is_min_value_exact)
                     self.assertTrue(col.statistics.is_max_value_exact)
+
+    def test_physical_indexes(self):
+        from conformance.idl import parse
+        from conformance.test_scan import scan
+        with tempfile.TemporaryDirectory() as d:
+            src, dst, back = [Path(d) / name for name in ("input", "out", "back")]
+            nan = float("nan")
+            values = [nan, 1., 4., None, -3., nan, nan, nan, nan, nan] + [None] * 5
+            table = pa.table({"s": ["一", "一", "", None, "y"] * 3,
+                              "list": [["a", "ab"], [], ["aaa"], None, ["b"]] * 3,
+                              "n": range(15),
+                              **{str(t): pa.array(values, t) for t in (pa.float16(), pa.float32(), pa.float64())}})
+            for stats in (True, False):
+                pq.write_table(table, src, row_group_size=5, write_statistics=stats)
+                run(PQR, "physical-indexed", src, dst)
+                self.check_indexes(dst)
+                run(PQR, "physical", dst, back)
+                for path in (dst, back):
+                    result = pq.read_table(path)
+                    for i, col in enumerate(table.columns):
+                        if i < 3:
+                            self.assertTrue(result[i].equals(col))
+                        else:
+                            self.assertEqual(str(result[i].to_pylist()), str(col.to_pylist()))
+                self.assertEqual(scan(dst, 2, 8, 8), (1, 2, [(8, 8)]) if stats else (3, 0, [(8, 8)]))
+                data = dst.read_bytes()
+                for g, group in enumerate(footer(data).row_groups):
+                    self.assertEqual(group.total_byte_size,
+                                     sum(c.meta_data.total_uncompressed_size for c in group.columns))
+                    for i, chunk in enumerate(group.columns):
+                        col = chunk.meta_data
+                        offsets = exact(spec.OffsetIndex, region(data, chunk, "offset_index"))
+                        location, = offsets.page_locations
+                        self.assertEqual(location.offset, col.data_page_offset)
+                        self.assertEqual(location.compressed_page_size, col.total_compressed_size)
+                        header, _ = parse(spec.PageHeader, data[location.offset:])
+                        self.assertIsNone(header.data_page_header_v2.statistics)
+                        self.assertEqual(offsets.unencoded_byte_array_data_bytes, [7] if i < 2 else None)
+                        if i >= 3:
+                            self.assertEqual(col.statistics.nan_count, (1, 5, 0)[g])
+                            if g == 1 or (g == 0 and not stats):
+                                self.assertIsNone(chunk.column_index_offset)
+                            elif chunk.column_index_offset is not None:
+                                index = exact(spec.ColumnIndex, region(data, chunk, "column_index"))
+                                self.assertEqual(index.nan_counts, [(1, 5, 0)[g]])
+                                self.assertEqual(index.null_pages, [g == 2])
+                            elif i > 3 or g == 2:
+                                self.fail("missing floating point index")

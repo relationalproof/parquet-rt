@@ -427,6 +427,8 @@ fn run() -> Outcome<()> {
             page_indexes(&data)?
         } else if args[1] == "metadata" {
             metadata(&data)?
+        } else if command == "physical-indexed" {
+            parquet::rewrite_v2_indexed(&data)?
         } else if command == "physical-v2" {
             parquet::rewrite_v2(&data)?
         } else if command == "physical-properties" {

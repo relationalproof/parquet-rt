@@ -32,7 +32,7 @@ mod pack;
 pub use pack::Encoding;
 mod properties;
 mod physical;
-pub use physical::{rewrite_v2, rewrite_with_properties, Repairs, decode_physical_compatible, PhysicalLimits, decode_physical_with_limits, decode_physical, encode_physical, encode_physical_as, PhysicalTable, Leaf};
+pub use physical::{rewrite_v2_indexed, rewrite_v2, rewrite_with_properties, Repairs, decode_physical_compatible, PhysicalLimits, decode_physical_with_limits, decode_physical, encode_physical, encode_physical_as, PhysicalTable, Leaf};
 mod read;
 mod scan;
 mod summary;

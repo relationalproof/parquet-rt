@@ -130,3 +130,90 @@ impl ColumnInfo {
         Ok(Some(PageIndex { locations, byte_counts, column }))
     }
 }
+
+pub struct Locations {
+    offset: (usize, usize),
+    column: Option<(usize, usize)>,
+}
+
+impl Locations {
+    pub fn write(&self, footer: &mut Vec<u8>) {
+        use crate::write::int;
+        int(footer, 0x16, self.offset.0);
+        int(footer, 0x15, self.offset.1);
+        if let Some((pos, len)) = self.column {
+            int(footer, 0x16, pos);
+            int(footer, 0x15, len);
+        }
+    }
+}
+
+// Inspect the original bits, including signaling NaNs and FLOAT16 values.
+pub fn nan_count(leaf: &Leaf) -> Option<usize> {
+    let (width, infinity) = match leaf.typ {
+        4 => (4, 0x7f800000u64),
+        5 => (8, 0x7ff0000000000000),
+        7 if matches!(leaf.annotations.last()?.logical, Some(crate::LogicalType::Float16)) => (2, 0x7c00),
+        _ => return None,
+    };
+    let mask = (1u64 << (width * 8 - 1)) - 1;
+    let mut count = 0;
+    for bytes in leaf.values.chunks_exact(width) {
+        let mut word = [0; 8];
+        word[..width].copy_from_slice(bytes);
+        if (u64::from_le_bytes(word) & mask) > infinity { count += 1; }
+    }
+    Some(count)
+}
+
+/// One data page spans the whole chunk. Only reuse trusted TYPE_ORDER bounds.
+/// OffsetIndex is independent of the presence of meaningful value bounds.
+pub fn single(out: &mut Vec<u8>, meta: &crate::write::ChunkMeta, leaf: &Leaf,
+              info: &ColumnInfo, nulls: usize, count: usize, ordered: bool) -> Outcome<Locations> {
+    use crate::write::{int, structs, varint};
+    if meta.size > 0x7fffffff { return Err("page location too large"); }
+    let pos = out.len();
+    structs(out, 1);
+    int(out, 0x16, meta.offset);
+    int(out, 0x15, meta.size);
+    int(out, 0x16, 0);
+    out.push(0);
+    let present = count - nulls;
+    if leaf.typ == 6 {
+        // PLAIN BYTE_ARRAY stores one four-byte length per non-null value.
+        out.extend_from_slice(&[0x19, 0x16]);
+        varint(out, 2 * (leaf.values.len() - 4 * present));
+    }
+    out.push(0);
+    let mut locations = Locations { offset: (pos, out.len() - pos), column: None };
+    if !ordered { return Ok(locations); }
+    let stats = info.statistics.as_ref();
+    let nan = stats.and_then(|s| s.nan_count);
+    let (low, high): (&[u8], &[u8]) = if present == 0 {
+        (&[], &[])
+    } else {
+        if nan == Some(present) { return Ok(locations); }
+        let Some((min, max)) = stats.and_then(|s| s.min.as_ref().zip(s.max.as_ref())) else {
+            return Ok(locations);
+        };
+        (min, max)
+    };
+    let start = out.len();
+    out.extend_from_slice(&[0x19, 0x11, if present == 0 { 1 } else { 2 }]);
+    for bound in [low, high] {
+        out.extend_from_slice(&[0x19, 0x18]);
+        varint(out, bound.len());
+        out.extend_from_slice(bound);
+    }
+    int(out, 0x15, 0); // UNORDERED
+    out.extend_from_slice(&[0x19, 0x16]);
+    varint(out, nulls * 2);
+    if let Some(n) = nan {
+        out.extend_from_slice(&[0x39, 0x16]);
+        varint(out, n * 2);
+    }
+    out.push(0);
+    if out.len() - start > 0x7fffffff { return Err("column index too large"); }
+    locations.column = Some((start, out.len() - start));
+    Ok(locations)
+}
