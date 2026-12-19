@@ -14,6 +14,7 @@ mod compress;
 pub use compress::Compression;
 mod crc;
 mod gzip;
+mod huffman;
 mod index;
 mod encoding;
 mod levels;

@@ -1,0 +1,63 @@
+//! LSB-first bit input and canonical prefix codes.
+use crate::{Outcome, compact::Reader};
+
+pub struct Bits<'a> {
+    pub r: Reader<'a>,
+    pub pending: usize,
+    pub count: usize,
+}
+
+impl<'a> Bits<'a> {
+    pub fn get(&mut self, n: usize) -> Outcome<usize> {
+        while self.count < n {
+            self.pending |= (self.r.take(1)?[0] as usize) << self.count;
+            self.count += 8;
+        }
+        let value = self.pending & ((1 << n) - 1);
+        self.pending >>= n;
+        self.count -= n;
+        Ok(value)
+    }
+
+    pub fn align(&mut self) {
+        self.pending = 0;
+        self.count = 0;
+    }
+}
+
+// Canonical symbols ordered by (length, symbol number).
+pub struct Tree {
+    count: [usize; 16],
+    symbols: Vec<usize>,
+}
+
+pub fn tree(lengths: &[u8], allow_single: bool) -> Outcome<Tree> {
+    let mut count = [0; 16];
+    for &len in lengths { count[len as usize] += 1; }
+    let mut slots = 1;
+    let mut symbols = Vec::new();
+    for len in 1..16 {
+        slots *= 2;
+        if count[len] > slots { return Err("oversubscribed Huffman alphabet"); }
+        slots -= count[len];
+        for (i, &bits) in lengths.iter().enumerate() {
+            if bits as usize == len { symbols.push(i); }
+        }
+    }
+    if slots != 0 && !(allow_single && symbols.len() == count[1]) {
+        return Err("incomplete Huffman alphabet");
+    }
+    Ok(Tree { count, symbols })
+}
+
+pub fn symbol(input: &mut Bits, t: &Tree) -> Outcome<usize> {
+    let mut code = 0;
+    let mut index = 0;
+    for &n in &t.count[1..] {
+        code = 2 * code + input.get(1)?;
+        if code < n { return Ok(t.symbols[index + code]); }
+        index += n;
+        code -= n;
+    }
+    Err("invalid Huffman code")
+}
