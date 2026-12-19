@@ -312,3 +312,33 @@ class FlatBench(unittest.TestCase):
                     for reader in (PQR, RS):
                         run(reader, "list-read", dst, back, "1")
                         self.assertEqual(src.read_bytes(), back.read_bytes())
+
+    def test_published_mixed_lists(self):
+        root = Path(__file__).resolve().parents[1]
+        revision = "c055493d50e21849660ad154d92f6efd38457127"
+        path = root / "results/list-fallback.csv"
+        expected, losses = flat.report(path, revision, lists=flat.MIXED_LIST)
+        self.assertEqual((root / "reports/list-fallback.md").read_text(), expected)
+        self.assertEqual(losses, 0)
+        with self.assertRaises(ValueError):
+            flat.load(path, lists=flat.V2_SNAPPY)
+        with tempfile.TemporaryDirectory() as d:
+            rows = list(csv.reader(path.read_text().splitlines()))
+            self.assertEqual(len(rows), 1 + 192 * 2 * bench.ROUNDS)
+            changed = Path(d) / "raw.csv"
+            for name, field, value in [
+                ("short V1 ordered none", "compressed_data_pages", "1"),
+                ("long V1 random snappy", "compressed_data_pages", "31"),
+                ("medium V2 ordered snappy", "compressed_data_pages", "33"),
+                ("short V2 random snappy", "command", "list-write"),
+                ("medium V1 random none", "page_rows", "4096"),
+                ("long V1 ordered none", "encoding", "plain"),
+            ]:
+                i = next(i for i, row in enumerate(rows) if row[rows[0].index("case")] == name
+                         and row[rows[0].index("command")].endswith("write"))
+                row = rows[i].copy()
+                row[rows[0].index(field)] = value
+                with changed.open("w", newline="") as f:
+                    csv.writer(f).writerows([*rows[:i], row, *rows[i+1:]])
+                with self.subTest(name=name, field=field), self.assertRaises(ValueError):
+                    flat.load(changed, lists=flat.MIXED_LIST)
