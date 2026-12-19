@@ -165,3 +165,18 @@ class Shredding(unittest.TestCase):
                 footer_data.schema[1].logicalType = spec.LogicalType(VARIANT=spec.VariantType())
                 src.write_bytes(replace_footer(data, footer_data))
                 self.check(src, result)
+
+    def test_shredded_reject_wrong_children(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "modified"
+            data = (DATA / "case-001.parquet").read_bytes()
+            for name, tag, error in [
+                ("metadata", spec.LogicalType(STRING=spec.StringType()), "invalid Variant child"),
+                ("typed_value", spec.LogicalType(MAP=spec.MapType()), "unsupported shredded group"),
+            ]:
+                m = footer(data)
+                child = next(f for f in m.schema if f.name == name)
+                child.logicalType, child.converted_type = tag, None
+                src.write_bytes(replace_footer(data, m))
+                for command in ("variants", "variants-compatible"):
+                    self.check(src, error, command)
