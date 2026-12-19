@@ -94,8 +94,11 @@ copy supported statistics and sorting metadata from trusted row groups.
 The V2 integer writer emits ColumnIndex statistics. The physical V2
 rewriter offers either inline statistics or indexes. The latter test checks
 single-page chunks, byte-array lengths, NaN counts and missing bounds.
-The [scan tests](../conformance/test_scan.py) check signed range pruning,
-skipped CRCs and Bloom false positives. They assume truthful metadata.
+The [scan tests](../conformance/test_scan.py) check signed and unsigned
+integers, temporal values and integer-backed decimals, skipped CRCs and
+Bloom false positives. The [UINT64 comparison](../conformance/test_scan_bench.py)
+checks decoded and skipped page counts and exact rows against typed arrow-rs.
+Pruning assumes truthful metadata.
 File paths are tested only in conventional multi-file summaries. The reader
 does not fetch external data. No entry proves complete behavioral coverage.
 
