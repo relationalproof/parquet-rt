@@ -122,6 +122,11 @@ impl<T> Matches<T> {
         if n == 0 && payload.is_empty() { return Ok(()); }
         let mut reader = Reader::new(payload);
         let mut prev = 0i64;
+        // Ordered keys turn the inclusive interval into [0, span].
+        // Subtraction wraps keys below the lower bound past the span,
+        // including when the original signed interval straddles zero.
+        let origin = low.key();
+        let span = high.key() - origin;
         delta_blocks(&mut reader, n, 8, |min, count, bits, bytes| {
             if bits == 0 {
                 if let Some(last) = self.progression(base, prev, min, count, low, high) {
@@ -136,7 +141,7 @@ impl<T> Matches<T> {
                 let visit = |batch: [i64; 8]| {
                     for (j, raw) in batch.into_iter().enumerate() {
                         let v = T::decode(raw, 8);
-                        if low <= v && v <= high {
+                        if v.key().wrapping_sub(origin) <= span {
                             self.rows.push(base+j);
                             self.values.push(v);
                         }
