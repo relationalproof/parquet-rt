@@ -1498,3 +1498,43 @@ fn snappy_word_pairs_and_history_limits() {
         assert!(codec::decompress(1, &encoded, expected.len()).is_err());
     }
 }
+
+#[test]
+fn scan_delta_miniblocks_and_wrapping_progressions() {
+    let mut file = Vec::new();
+    let mut hits = Matches::default();
+    let mut input = Vec::new();
+    for (start, step) in [(0i64, 0i64), (-35, 1), (80, -2), (i64::MAX-7, 3),
+                          (i64::MIN+4, -3), (12, i64::MAX), (42, i64::MIN)] {
+        for i in 0..257 {
+            input.push(start.wrapping_add(step.wrapping_mul(i)));
+        }
+    }
+    for bits in 1..=64 {
+        let mask = u64::MAX >> (64-bits);
+        let min = if bits == 64 { i64::MIN } else { -1 };
+        let mut x = -123i64;
+        input.push(x);
+        for i in 0..256 {
+            let residual = match i % 64 {
+                0 => 0,
+                1 => mask,
+                _ => (i as u64).wrapping_mul(0x91548134cd91ae39) & mask,
+            };
+            x = x.wrapping_add(min).wrapping_add(residual as i64);
+            input.push(x);
+        }
+    }
+    let col = FlatI64 { name: "delta".to_string(), definitions: None, values: input };
+    for rows in [257, 127, 1 + 64*3] {
+        col.write_v2(&mut file, rows*11, rows, Encoding::Delta, Compression::Snappy).unwrap();
+        for (lo, hi) in [(i64::MIN, i64::MAX), (0, 0), (i64::MIN, i64::MIN+7),
+                         (i64::MAX-7, i64::MAX), (-4, 219), (99, 10000)] {
+            scan_range_into(&file, 0, lo, hi, &mut hits).unwrap();
+            let (expected_rows, expected_values): (Vec<_>, Vec<_>) = col.values.iter().copied()
+                .enumerate().filter(|&(_, v)| lo <= v && v <= hi).unzip();
+            assert_eq!(hits.rows, expected_rows);
+            assert_eq!(hits.values, expected_values);
+        }
+    }
+}

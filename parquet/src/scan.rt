@@ -17,14 +17,17 @@ pub struct Matches<T = i64> {
 trait Value: Copy + Ord + Default {
     fn decode(raw: i64, width: usize) -> Self;
     fn bytes(self) -> [u8; 8];
+    fn key(self) -> u64;
 }
 
 impl Value for i64 {
+    fn key(self) -> u64 { (self as u64) ^ (1 << 63) }
     fn decode(raw: i64, _: usize) -> Self { raw }
     fn bytes(self) -> [u8; 8] { self.to_le_bytes() }
 }
 
 impl Value for u64 {
+    fn key(self) -> u64 { self }
     fn decode(raw: i64, width: usize) -> Self {
         if width == 4 { raw as u32 as u64 } else { raw as u64 }
     }
@@ -94,6 +97,64 @@ impl<T> Matches<T> {
         }
     }
 
+    // A zero-width miniblock is an arithmetic progression. Check that
+    // its endpoints cannot wrap in the declared order before using them
+    // to accept or reject a whole run. Mixed and wrapping runs fall back.
+    fn progression(&mut self, base: usize, prev: i64, step: i64, count: usize,
+                   low: T, high: T) -> Option<i64> where T: Value {
+        let first = prev.wrapping_add(step);
+        let start = T::decode(first, 8).key();
+        let end = start.checked_add_signed(step.checked_mul(count as i64 - 1)?)?;
+        let last = prev.wrapping_add(step.wrapping_mul(count as i64));
+        if start.max(end) < low.key() || start.min(end) > high.key() { return Some(last); }
+        if start.min(end) < low.key() || start.max(end) > high.key() { return None; }
+        self.rows.extend(base..base+count);
+        self.values.extend((0..count).map(|i| T::decode(first.wrapping_add(step.wrapping_mul(i as i64)), 8)));
+        Some(last)
+    }
+
+    fn delta64(&mut self, payload: &[u8], n: usize, mut base: usize, low: T, high: T,
+               temp: &mut Vec<i64>) -> Outcome<()> where T: Value {
+        use crate::encoding::{delta_blocks, decode_miniblock, pairs};
+        if n == 0 && payload.is_empty() { return Ok(()); }
+        let mut reader = Reader::new(payload);
+        let mut prev = 0i64;
+        delta_blocks(&mut reader, n, 8, |min, count, bits, bytes| {
+            if bits == 0 {
+                if let Some(last) = self.progression(base, prev, min, count, low, high) {
+                    prev = last;
+                    base += count;
+                    return;
+                }
+            }
+            // A complete paired miniblock can filter each batch directly.
+            if count % 8 == 0 {
+                let groups = &bytes[..count/8 * bits];
+                let visit = |batch: [i64; 8]| {
+                    for (j, raw) in batch.into_iter().enumerate() {
+                        let v = T::decode(raw, 8);
+                        if low <= v && v <= high {
+                            self.rows.push(base+j);
+                            self.values.push(v);
+                        }
+                    }
+                    base += 8;
+                };
+                if let Some(last) = pairs(groups, 8, min, prev, bits, visit) {
+                    prev = last;
+                    return;
+                }
+            }
+            temp.clear();
+            prev = decode_miniblock(bytes, 8, min, prev, count, bits, temp);
+            self.required64(temp, base, low, high, |v| v);
+            base += count;
+        })?;
+        if reader.pos != payload.len() { return Err("trailing encoded values"); }
+        if n > 0 { self.decoded_pages += 1; }
+        Ok(())
+    }
+
     fn collect(&mut self, values: &[i64], field: &Field, base: usize, low: T, high: T) where T: Value {
         self.decoded_pages += 1;
         if !field.optional && field.width == 8 {
@@ -122,8 +183,13 @@ impl ScanBuffer {
                                      state, &mut self.scratch.bytes)?;
         // The envelope reader already checked decompression, size and CRC.
         // Borrow unaligned little-endian words for the duration of this scan.
-        if !self.field.optional && self.field.width == 8 && matches!(page.kind, 0 | 3) && page.encoding == 0 {
+        if !self.field.optional && self.field.width == 8 && matches!(page.kind, 0 | 3)
+                && matches!(page.encoding, 0 | 5) {
             if !page.levels.is_empty() || page.nulls != 0 { return Err("inconsistent required levels"); }
+            if page.encoding == 5 {
+                hits.delta64(page.payload, page.n, base, low, high, &mut self.values)?;
+                return Ok(page.n);
+            }
             if page.payload.len() != page.n * 8 { return Err("inconsistent PLAIN page size"); }
             if page.n > 0 {
                 hits.decoded_pages += 1;

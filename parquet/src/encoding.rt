@@ -40,7 +40,7 @@ fn halves(block: &[u8], bits: usize) -> (u64, u64) {
 // width once per miniblock so all offsets and shifts are constants. Read
 // the last pair from the end of the group to stay within its payload.
 fn paired_deltas<const BITS: usize>(bytes: &[u8], width: usize, min: i64, mut prev: i64,
-                                    out: &mut Vec<i64>) -> i64 {
+                                    mut accept: impl FnMut([i64; 8])) -> i64 {
     let pair = BITS / 4;
     let mask = (1u64 << BITS) - 1;
     for group in bytes.as_chunks::<BITS>().0 {
@@ -53,9 +53,20 @@ fn paired_deltas<const BITS: usize>(bytes: &[u8], width: usize, min: i64, mut pr
             prev = narrow(prev.wrapping_add(min).wrapping_add(((packed >> BITS) & mask) as i64), width);
             batch[2*j+1] = prev;
         }
-        out.extend_from_slice(&batch);
+        accept(batch);
     }
     prev
+}
+
+pub(crate) fn pairs(bytes: &[u8], width: usize, min: i64, prev: i64, bits: usize,
+                    accept: impl FnMut([i64; 8])) -> Option<i64> {
+    Some(match bits {
+        20 => paired_deltas::<20>(bytes, width, min, prev, accept),
+        24 => paired_deltas::<24>(bytes, width, min, prev, accept),
+        28 => paired_deltas::<28>(bytes, width, min, prev, accept),
+        32 => paired_deltas::<32>(bytes, width, min, prev, accept),
+        _ => return None,
+    })
 }
 
 // The parser owns the complete padded miniblock. Visitors only consume
@@ -170,15 +181,12 @@ pub(crate) fn decode_miniblock(bytes: &[u8], width: usize, min: i64, mut prev: i
                 out.extend_from_slice(&batch);
                 i += 8;
             }
-        } else if matches!(bits, 20 | 24 | 28 | 32) {
-            i = count / 8 * 8;
-            let groups = &bytes[..i/8 * bits];
-            prev = match bits {
-                20 => paired_deltas::<20>(groups, width, min, prev, out),
-                24 => paired_deltas::<24>(groups, width, min, prev, out),
-                28 => paired_deltas::<28>(groups, width, min, prev, out),
-                _ => paired_deltas::<32>(groups, width, min, prev, out),
-            };
+        } else {
+            let groups = &bytes[..count/8 * bits];
+            if let Some(last) = pairs(groups, width, min, prev, bits, |v| out.extend_from_slice(&v)) {
+                i = count / 8 * 8;
+                prev = last;
+            }
         }
         for j in i..count {
             let d = min.wrapping_add(unpack(bytes, j, bits) as i64);
