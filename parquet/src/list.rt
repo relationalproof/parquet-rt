@@ -209,10 +209,8 @@ impl ListI64 {
 
 use crate::{Compression, Encoding, write::{binary, chunk_meta, int, structs, varint, ChunkMeta}};
 
-// One packed run per stream, with zero padding confined to the final group.
-fn pack(body: &mut Vec<u8>, levels: &[i16], bits: usize, v2: bool) {
-    let start = body.len();
-    if !v2 { body.extend_from_slice(&[0; 4]); }
+// Packed groups have eight positions. Only the last group may be padded.
+fn packed(body: &mut Vec<u8>, levels: &[i16], bits: usize) {
     varint(body, (levels.len()+7)/8 * 2 + 1);
     let (groups, rest) = levels.as_chunks::<8>();
     let mut emit = |g: &[i16; 8]| {
@@ -226,6 +224,47 @@ fn pack(body: &mut Vec<u8>, levels: &[i16], bits: usize, v2: bool) {
         let mut last = [0; 8];
         last[..rest.len()].copy_from_slice(rest);
         emit(&last);
+    }
+}
+
+// Long lists contain many consecutive repetition levels of one. Start
+// each RLE run on a packed boundary and end it at the next row start.
+// The next packed run establishes a fresh boundary, even after an odd run.
+fn repetitions(body: &mut Vec<u8>, levels: &[i16]) {
+    let start = body.len();
+    let mut first = 0;
+    let mut i = 0;
+    while i+24 <= levels.len() {
+        if levels[i..i+24] != [1; 24] {
+            i += 8;
+            continue;
+        }
+        if first < i { packed(body, &levels[first..i], 1); }
+        let mut end = i+24;
+        while end+16 <= levels.len() && levels[end..end+16] == [1; 16] { end += 16; }
+        while end < levels.len() && levels[end] == 1 { end += 1; }
+        varint(body, (end-i)*2);
+        body.push(1);
+        first = end;
+        i = end;
+    }
+    if first < levels.len() { packed(body, &levels[first..], 1); }
+    // Splitting a large packed run can increase the header cost.
+    let groups = (levels.len()+7)/8;
+    let header = (usize::BITS - (groups*2+1).leading_zeros()) as usize;
+    if body.len()-start > groups + (header+6)/7 {
+        body.truncate(start);
+        packed(body, levels, 1);
+    }
+}
+
+fn pack(body: &mut Vec<u8>, levels: &[i16], bits: usize, rows: usize, v2: bool) {
+    let start = body.len();
+    if !v2 { body.extend_from_slice(&[0; 4]); }
+    if bits == 1 && levels.len() >= 24*rows {
+        repetitions(body, levels);
+    } else {
+        packed(body, levels, bits);
     }
     if v2 { return; }
     let len = (body.len()-start-4) as u32;
@@ -349,9 +388,9 @@ impl ListI64 {
                               else { defs.iter().filter(|&&d| d == 3).count() };
                 body.clear();
                 body.reserve(present*8 + defs.len()/2 + 32);
-                pack(&mut body, &self.repetitions[first..end], 1, v2);
+                pack(&mut body, &self.repetitions[first..end], 1, take, v2);
                 let repetitions = body.len();
-                pack(&mut body, defs, 2, v2);
+                pack(&mut body, defs, 2, take, v2);
                 let definitions = body.len() - repetitions;
                 let values = &self.values[pos..pos+present];
                 // Preserve compression of the levels even if sampled INT64

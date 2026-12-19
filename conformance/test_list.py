@@ -497,3 +497,42 @@ class Lists(unittest.TestCase):
             for reader in (PQR, RS):
                 run(reader, "list-read", self.dst, self.out, "1")
                 self.assertEqual(self.src.read_bytes(), self.out.read_bytes())
+
+    def test_list_hybrid_repetitions(self):
+        # After one group of eight positions the first list has 29 more
+        # elements. The next packed group starts at position 37.
+        rows = [list(range(37)), None, [], [None], list(range(70)), [2]*72,
+                [3]*73, list(range(137)), [None, 1]*4100]
+        self.src.write_bytes(transport(rows))
+        for cmd in ("list-write", "list-v2-write"):
+            for page in (1, len(rows)):
+                run(PQR, cmd, self.src, self.dst, "1", str(len(rows)), str(page), "plain", "none")
+                data = self.dst.read_bytes()
+                h, n = parse(spec.PageHeader, data[4:])
+                pos = 4+n
+                if h.type == 0:
+                    size = int.from_bytes(data[pos:pos+4], "little")
+                    pos += 4
+                else:
+                    size = h.data_page_header_v2.repetition_levels_byte_length
+                self.assertEqual(data[pos:pos+4], bytes([3, 254, 58, 1]))
+                if page == 1:
+                    self.assertEqual(size, 4)
+                else:
+                    self.assertLess(size, 64)
+                self.assertEqual(pq.read_table(self.dst, page_checksum_verification=True).column(0).to_pylist(), rows)
+                for reader in (PQR, RS):
+                    run(reader, "list-read", self.dst, self.out, "1")
+                    self.assertEqual(self.src.read_bytes(), self.out.read_bytes())
+
+    def test_list_hybrid_header_cost(self):
+        # One 24-position run between two large packed ranges saves one
+        # byte but needs a second two-byte packed run header.
+        rows = [[3]*24]*22 + [[4]*32] + [[5]*24]*22
+        self.src.write_bytes(transport(rows))
+        run(PQR, "list-v2-write", self.src, self.dst, "1", "45", "45", "plain", "none")
+        data = self.dst.read_bytes()
+        h, n = parse(spec.PageHeader, data[4:])
+        self.assertEqual(h.data_page_header_v2.repetition_levels_byte_length, 138)
+        self.assertEqual(data[4+n:6+n], bytes([145, 2]))  # 136 packed groups
+        self.assertEqual(pq.read_table(self.dst).column(0).to_pylist(), rows)
