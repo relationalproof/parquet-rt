@@ -88,6 +88,16 @@ bit unpacker for 20-bit residuals. The updated decoder reads pairs of
 arithmetic progressions in batches. Required PLAIN scans now read 64-bit
 words from the page payload directly and batch runs of hits or misses.
 
+After these changes, the [first run](https://github.com/relationalproof/parquet-rt/blob/e4007323888c438ddde7a8a5af28187c0c09ccca/reports/uint-scan.md)
+led in 83 of 96 comparisons and the [repeat](https://github.com/relationalproof/parquet-rt/blob/e4007323888c438ddde7a8a5af28187c0c09ccca/reports/uint-scan-repeat.md)
+led in 84. On permuted PLAIN with Snappy, each run lost seven of the
+eight comparisons with matches. Many pairs of commands in those files
+produce eight bytes from a one- or two-byte literal and a back-reference.
+The decoder now combines these commands into one output word when all
+eight source bytes are in the decoded history. Other copies use the
+existing paths. The delta decoder also selects its paired bit width
+once per miniblock.
+
 ## Segmented output
 
 Use `python3 -m perf.compare --measure --segmented --cpu 6 --strict segments.csv`
