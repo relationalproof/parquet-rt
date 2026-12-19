@@ -379,7 +379,9 @@ def report(path, revision, batch=False, lists=False, fallback=False):
         if lists == MIXED_LIST:
             title, archive = "Dictionary fallback on LIST of", "list-fallback.csv"
             shape = "Two groups of 16 data pages with 4,096, 1,024 or 128 lists per page"
-            representation[2:] = [
+            representation[1:] = [
+                "and i16 repetition and definition levels. Both omit value statistics, indexes and CRCs.",
+                "Both writers report page counts by encoding. The harness checks them against page headers.",
                 "Each page contains null and empty lists, 2,048 null elements and 8,192 values.",
                 "Both writers use a 512 KiB dictionary limit. Each group starts with four pages of",
                 "64 recurring keys, then eight pages covering 65,536 keys. Three pages introduce",

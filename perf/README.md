@@ -313,3 +313,33 @@ the minimum and maximum deltas 256, which needs nine bits. The updated
 decoder reads groups of eight residuals from two overlapping words for
 widths 9–16. The PLAIN reader also borrows large Snappy literals after the
 V2 level streams. Other Snappy commands still use the block decoder.
+
+## Dictionary fallback on LIST of INT64
+
+```sh
+python3 -m perf.flat --list-fallback --cpu 6 --strict --measure .cache/list-fallback.csv "$(git rev-parse HEAD)"
+```
+
+The [LIST fallback comparison](../reports/list-fallback.md) uses the same
+ordered and random values as the required flat fallback cases. Each data
+page adds exactly 2,048 null elements to 8,192 present values. A fixed
+seed selects null positions and cuts the resulting stream into lists.
+Every seventeenth row within a page is null, starting with row zero.
+Other rows whose index is divisible by thirteen hold an empty list.
+The three shapes have 4,096, 1,024 and 128 rows per page. Every file has
+two row groups with 16 whole-row data pages per group.
+
+For each shape, both writers use V1 and V2 with and without Snappy, giving
+24 inputs. Four buffer and allocator profiles and two operations yield
+192 comparisons. The typed arrow-rs writer receives one batch per page
+because the batch size counts level positions and the page limit counts
+rows. Page boundaries are located inside the timed write for both engines.
+
+Before timing, the harness checks the declared per-encoding page counts
+against page headers, decodes both hybrid level streams and compares them
+with the expected row boundaries and null positions. Each chunk must have
+a 65,536-entry dictionary and switch to PLAIN on data page 13. Both engines
+read the same arrow-rs file. Both writers omit value statistics, indexes
+and CRCs. The compressed page counts exclude dictionary pages. When Snappy
+is enabled all V1 bodies use it. V2 can leave the value bytes uncompressed
+on individual pages, and the level streams always remain uncompressed.
