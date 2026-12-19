@@ -1,15 +1,16 @@
 """Byte-exact exchange of optional binary values with arrow-rs typed columns."""
 from pathlib import Path
+import random
 import tempfile
 import unittest
 import zlib
 
+import pyarrow as pa
 import pyarrow.parquet as pq
 
 from conformance.idl import exact, footer, parse, spec
-from conformance.test_page_index import region
-
 from conformance.test_matrix import PQR, RS, run
+from conformance.test_page_index import region
 from perf import binary, floats
 
 
@@ -80,3 +81,29 @@ class BinaryBench(unittest.TestCase):
                         total += h.uncompressed_page_size + n
                     self.assertEqual(chunk.meta_data.total_uncompressed_size, total)
                     self.assertTrue(pq.read_table(dst, page_checksum_verification=True).equals(pq.read_table(src)))
+
+    def test_binary_snappy_sampling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = (Path(tmp)/name for name in ("seed", "file"))
+            for rows in (4095, 4096, 4097):
+                for enc in ("plain", "split"):
+                    for region_id in (0, 1, 2):
+                        with self.subTest(rows=rows, enc=enc, region=region_id):
+                            raw = bytearray(random.Random(132).randbytes(16*rows))
+                            if enc == "plain":
+                                start = (len(raw)-8192)*region_id//2
+                                raw[start:start+8192] = bytes(8192)
+                            else:
+                                # Only two of sixteen lanes compress well.
+                                for lane in (7*region_id, 7*region_id+1):
+                                    raw[lane::16] = bytes(rows)
+                            values = pa.Array.from_buffers(pa.binary(16), rows, [None, pa.py_buffer(raw)])
+                            table = pa.table({"x": values})
+                            pq.write_table(table, src, use_dictionary=False)
+                            run(PQR, "physical-v2", src, dst, enc, "snappy")
+                            data = dst.read_bytes()
+                            c = footer(data).row_groups[0].columns[0].meta_data
+                            h, _ = parse(spec.PageHeader, data[c.data_page_offset:])
+                            self.assertTrue(h.data_page_header_v2.is_compressed)
+                            self.assertLess(h.compressed_page_size, h.uncompressed_page_size)
+                            self.assertTrue(pq.read_table(dst, page_checksum_verification=True).equals(table))
