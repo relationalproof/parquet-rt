@@ -1463,3 +1463,38 @@ fn scan_required_words_masks_and_tails() {
         assert!(hits.rows.into_iter().zip(hits.values).eq(expected));
     }
 }
+
+#[test]
+fn snappy_word_pairs_and_history_limits() {
+    let mut expected = Vec::new();
+    for i in 0..512 {
+        expected.push((i * 43 + 17) as u8);
+    }
+    let mut commands = vec![244, 255, 1]; // 512 literal bytes
+    commands.extend_from_slice(&expected);
+    for i in 0..257 {
+        let distance = [8usize, 11, 256, 511][i % 4];
+        let prefix = if i % 3 == 0 {
+            commands.extend_from_slice(&[0, i as u8, 26, distance as u8, (distance >> 8) as u8]);
+            1
+        } else {
+            commands.extend_from_slice(&[4, i as u8, 87, 9 | ((distance >> 8) as u8) << 5, distance as u8]);
+            2
+        };
+        expected.extend_from_slice(&[i as u8, 87][..prefix]);
+        let from = expected.len() - distance;
+        expected.extend_from_within(from..from+8-prefix);
+    }
+    let mut encoded = Vec::new();
+    write::varint(&mut encoded, expected.len());
+    let first = encoded.len() + 515;
+    encoded.extend_from_slice(&commands);
+    assert_eq!(codec::decompress(1, &encoded, expected.len()).unwrap(), expected);
+    for end in encoded.len()-40..encoded.len() {
+        assert!(codec::decompress(1, &encoded[..end], expected.len()).is_err());
+    }
+    for bad in [0u16, 514] {
+        encoded[first+3..first+5].copy_from_slice(&bad.to_le_bytes());
+        assert!(codec::decompress(1, &encoded, expected.len()).is_err());
+    }
+}
