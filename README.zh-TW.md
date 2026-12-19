@@ -8,20 +8,39 @@
 
 ## 範圍
 
-[規格追蹤](reports/coverage.md) 列出固定版 Thrift 的 239 個欄位、列舉值及 union 分支，每個方向各有 87 項連到直接測試。空白標記表示缺少直接對應，可能已有間接測試。規格文字中的行為要求仍需另外驗證。
+[規格追蹤](reports/coverage.md) 列出固定版 Thrift 的 239 個欄位、列舉值及 union 分支，每一項都有讀取與寫入測試連結。測試透過 [thriftpy2](conformance/idl.py) 獨立讀取 Apache IDL，逐項核對指定案例。規格文字中的行為要求仍需另外驗證。
 
 - 整數 API 支援平面 INT32、INT64。原有的 `encode` 寫入必填 INT64、Data Page V1。新增的 `encode_table(&cols, &fields, group_rows, page_rows)` 寫入可含空值的混合整數欄位、V2、頁面 CRC32、欄位統計與頁面索引。兩者預設使用未壓縮 PLAIN。`encode_table_compressed` 最後一個參數可指定 `Compression::Snappy`、`Compression::Gzip`、`Compression::Lzo`、`Compression::Brotli`、`Compression::Zstd` 或 `Compression::Lz4Raw`，只壓縮能縮小的 V2 頁面。
 - `validate_variant_parts(metadata, value)` 驗證未拆欄的 Variant 結構和字典索引，`validate_variant(record)` 接受串接的位元組。這是獨立的檢查，巢狀深度上限為 128。
 - `encode_with_index_pages` 按 row group 和欄位順序接收每個 chunk 的原始位元組，寫入未壓縮的 INDEX_PAGE、CRC 和 `ColumnInfo::index_page_offset`。Thrift 未定義這種頁面的內容。ColumnIndex 與 OffsetIndex 是另外兩種結構。
 - `encode_table_with_bloom` 可指定每個 column chunk 的 Bloom filter 大小，單位為 byte，必須為 32 的倍數，最多 128 MiB，0 代表停用。用 `ColumnInfo::bloom_filter` 讀取，再用 `might_contain` 查詢不含長度前綴的實體位元組。
-- `metadata(&bytes)` 只讀 footer，提供 schema、row group、排序鍵、原始統計、欄位順序標籤及索引位置。缺少的計數保持空缺，未核對統計和排序宣告是否符合實際資料。
+- `metadata(&bytes)` 只讀 footer，提供 schema、row group、排序鍵、原始統計、自訂鍵值、編碼計數、層級直方圖、地理座標範圍及索引位置。缺少的計數保持空缺，未核對統計和排序宣告是否符合實際資料。
 - `decode_physical_compatible(&bytes)` 明確選用相容模式，回傳表格與 `Repairs`。若葉節點沒有舊版標籤或 decimal 資訊，可移除末尾不相容的邏輯註記，並捨棄排序提示。檔案列數為零時，可改用各 row group 的列數總和，仍會核對頁面。FLBA12 時間測資逐值比對完整的 12 個位元組，沒有做日期轉換。
 - `decode_physical(&bytes)` 支援八種實體型別和巢狀欄位。用 `rows()` 取得列數，`columns()` 取得各葉節點的路徑、型別、定義和重複層級、非空值。層級上限為零時對應向量為空。BOOLEAN 在記憶體內每值一個 byte，其餘用 PLAIN，BYTE_ARRAY 保留長度前綴。
 - `encode_physical(&table)` 重寫已解碼的資料和原始 schema。非空表只寫一個 row group、每欄一個 V1 頁面，略去自訂 key-value metadata、統計和索引。`encode_physical_as(&table, encoding)` 可指定 PLAIN、字典、Delta、BYTE_STREAM_SPLIT 或 ALP，不適用的欄位會使用 PLAIN。葉節點的 `annotations` 提供沿途各欄的 logical type 註記和 field ID，會檢查常見註記和實體型別的相容性。實體重寫保留已知 column order 和單一 row group 的排序鍵。合併多個 row group 時會移除局部排序鍵。FILE 群組會檢查欄名、型別和可空性，不會開啟外部檔案。尚未轉換邏輯值或重建 shredded Variant 物件。
-- 讀取支援 metadata version 1 / 2、V1 / V2、CRC32、PLAIN、字典、hybrid levels、Delta 整數與位元組陣列、byte stream split、ALP、Snappy、LZ4_RAW、舊版 LZ4、原始 LZO1X、Brotli、GZIP 和無外部字典的 ZSTD。讀取器要求遞增的 Thrift field id、檔內按 schema 順序排列且不重疊的 chunks。解壓後每頁預設上限 512 MiB，schema 深度上限 32。尚缺加密索引與 Bloom filter、索引篩選和完整格式驗證。僅用於可信測試資料。
+- 讀取支援 metadata version 1 / 2、V1 / V2、CRC32、PLAIN、字典、hybrid levels、Delta 整數與位元組陣列、byte stream split、ALP、Snappy、LZ4_RAW、舊版 LZ4、原始 LZO1X、Brotli、GZIP 和無外部字典的 ZSTD。讀取器要求遞增的 Thrift field id、檔內按 schema 順序排列且不重疊的 chunks。解壓後每頁預設上限 512 MiB，schema 深度上限 32。尚缺加密索引與加密 Bloom filter、通用查詢與完整格式驗證。僅用於可信測試資料。
 - [plain.rt](parquet/src/plain.rt) 用原生 Rattle 處理 PLAIN 整數，`page_size` 有 AnTT 合約，驗證正值與 signed i32 大小上限。[bounds.rt](parquet/src/bounds.rt) 驗證版本判斷與範圍檢查。其餘模組使用 Rattle 的 `dialect(Rust)`，保留執行期邊界與溢位檢查。Bazel 啟用 Rattle 證明檢查，測試涵蓋所列子集，尚無完整 Parquet 語意的端到端形式化證明。
 
 新檔案建議使用 `Compression::Lz4Raw`，指定 `Compression::LegacyLz4` 可輸出舊版 Hadoop 格式。相容性測試可指定 `Encoding::LegacyDictionary` 或 `Encoding::LegacyLevels`。新版檔案建議使用標準字典和 hybrid levels。舊版 BIT_PACKED 巢狀測資與 parquet-java 比對一致，PyArrow 23 解出的值有差異。
+
+## 選擇性讀取與摘要
+
+`scan_range(file, column, low, high)` 以從零起算的葉節點編號查詢平面帶符號 INT32、INT64，範圍包含兩端。結果依序列出原始列號及值，略過空值。只有符合 TYPE_ORDER 的頁面界限會用於篩選。等值查詢還會檢查 Bloom filter，候選值逐一比對。沒有索引時逐頁讀取。結果中的 `decoded_pages`、`skipped_pages`、`bloom_skipped_groups` 分別統計解碼頁數、依索引跳過的頁數、依 Bloom filter 跳過的群組數。
+
+只適用於可信的 metadata。錯誤的索引或 Bloom filter 可能漏掉結果，跳過的頁面不檢查 CRC。[測試](conformance/test_scan.py) 涵蓋損毀頁面和 Bloom 誤判。
+
+- `ColumnInfo::page_headers(file)` 讀取頁首、統計及字典排序旗標，不解壓或驗證頁面內容。`ColumnInfo::page_index(file, leaf, group.rows)` 讀取頁面位置、界限、計數和直方圖。須傳入同一份檔案和對應的葉節點。
+- `summarize_files(&[("a.parquet", &a), ("b.parquet", &b)])` 可合併 schema 位元組及欄位順序相同的 PAR1 檔案摘要，略去檔案層級的自訂屬性。`summary_groups(file)` 讀取 `_metadata` 每組的相對路徑和列數。每個群組須來自同一個檔案。兩者都不會開啟路徑。[測試](conformance/test_summary.py) 和 PyArrow 雙向交換摘要。
+
+## 保留 row group 的重寫
+
+以下 API 接受可信的未加密檔案，保留群組邊界、鍵值、排序資訊及支援的欄位統計。每組每欄寫一個資料頁，重建位置，略去舊 Bloom filter 和未知的 footer 欄位。來源統計可能缺漏，重寫時不會全面重新驗證。
+
+| API | 資料頁 | 統計與索引 |
+|---|---|---|
+| `rewrite_with_properties(file, encoding)` | V1，可選編碼 | 頁首統計，無索引 |
+| `rewrite_v2(file)` | 未壓縮 PLAIN V2 | 頁首統計，重算浮點 NaN 數量 |
+| `rewrite_v2_indexed(file)` | 未壓縮 PLAIN V2 | 非空群組重建 OffsetIndex，包含 BYTE_ARRAY 資料長度。符合 TYPE_ORDER 且具備有效界限時重建 ColumnIndex，全 NaN 時省略。 |
 
 ## 模組化加密
 

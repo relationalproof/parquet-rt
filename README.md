@@ -16,14 +16,14 @@ An experimental, in-memory Apache Parquet library written in [Rattle](https://gi
 |---|---|---|
 | Dense integer API | Flat INT32 widened to i64 and INT64 | Required INT64, V1 |
 | Nullable integer API | Flat INT32 and INT64 | INT32 and INT64, V2 with page CRCs, statistics and page indexes |
-| Physical API | All eight physical types, including nested columns | Re-encode a decoded table as V1 |
+| Physical API | All eight physical types, including nested columns | V1 with selectable encoding or uncompressed PLAIN V2 |
 | File metadata version | 1 and 2 | 1 |
 | Data pages | V1 and V2, empty pages, optional CRC32, skip opaque INDEX_PAGE | V1 and V2, opaque INDEX_PAGE with CRC32 |
 | Modular encryption | Provider-backed AES_GCM_V1 and AES_GCM_CTR_V1, encrypted or signed footer | Same modes, uniform or per-column keys |
 | Encoding | PLAIN, hybrid and legacy BIT_PACKED levels, dictionary, delta integers and byte arrays, byte stream split, ALP | PLAIN, hybrid and legacy BIT_PACKED levels, dictionary, delta integers and byte arrays, byte stream split, ALP |
 | Compression | Uncompressed, Snappy, LZ4_RAW, legacy LZ4, raw LZO1X, Brotli, GZIP and dictionary-free ZSTD | Uncompressed, Snappy, raw LZO1X, Brotli, GZIP, ZSTD, LZ4_RAW and legacy Hadoop LZ4 on V2 integers |
 
-Use trusted test data. The reader expects increasing Thrift field IDs and non-overlapping in-file chunks in schema order. Limits include 67,108,864 table cells, 512 MiB per decoded page by default and 32 levels of schema nesting. The typed API accepts unannotated integers and matching legacy signed annotations. The physical API parses common logical annotations, checks physical-type compatibility and preserves the serialized schema. Each leaf exposes annotations along its path. Physical rewrites retain known column order tags and single-group sorting keys. Merging groups drops their local sorting keys. FILE groups are checked for field names, types and optionality. The reader does not fetch referenced files or validate their contents. It does not convert individual logical values or reconstruct shredded Variant objects. Encrypted auxiliary structures, index-based filtering and full format validation remain open.
+Use trusted test data. The reader expects increasing Thrift field IDs and non-overlapping in-file chunks in schema order. Limits include 67,108,864 table cells, 512 MiB per decoded page by default and 32 levels of schema nesting. The typed API accepts unannotated integers and matching legacy signed annotations. The physical API parses common logical annotations, checks physical-type compatibility and preserves the serialized schema. Each leaf exposes annotations along its path. Physical rewrites retain known column order tags and single-group sorting keys. Merging groups drops their local sorting keys. FILE groups are checked for field names, types and optionality. The reader does not fetch referenced files or validate their contents. It does not convert individual logical values or reconstruct shredded Variant objects. Encrypted auxiliary structures, general predicate evaluation and full format validation remain open.
 
 For trusted large inputs, `decode_physical_with_limits(file, PhysicalLimits { max_page_bytes, max_dictionary_output })` accepts explicit byte counts. Each defaults to 512 MiB. The second bound checks the accumulated leaf size when appending dictionary values. Neither is an aggregate memory cap. The full tests need several GiB of free RAM for the Apache large map fixture.
 
@@ -35,20 +35,44 @@ Add `//parquet` and `@rattle//library/std` to a Rattle target in this workspace.
 
 ```rust
 #![dialect(Rust)]
-use parquet::{Column, decode, encode};
+use parquet::{Column, decode, encode, scan_range};
 
 fn main() {
     let cols = vec![Column { name: "id".to_string(), values: vec![-7, 0, 42] }];
     let bytes = encode(&cols, 131072, 16384).unwrap(); // rows per group and per page
     let table = decode(&bytes).unwrap();
     assert_eq!(table[0].values, cols[0].values);
+    let hits = scan_range(&bytes, 0, -7, 0).unwrap();
+    assert_eq!(hits.rows, vec![0, 1]);
+    assert_eq!(hits.values, vec![-7, 0]);
 }
 ```
+
+### Selective reads and metadata
+
+`scan_range(file, column, low, high)` takes a zero-based leaf index and inclusive bounds. It returns matching file row numbers and signed values in row order. The target must be a flat INT32 or INT64 with signed ordering. Nulls never match. The reader skips pages only with applicable TYPE_ORDER bounds and checks a Bloom filter for equality. It compares every candidate value and falls back to sequential decoding without an index. Inspect `decoded_pages`, `skipped_pages` and `bloom_skipped_groups` separately.
+
+Use this API with trusted metadata. Wrong bounds or Bloom bits can hide matches. Skipped pages receive no CRC check. See the [corruption and false-positive tests](conformance/test_scan.py).
+
+- `metadata(&bytes)` reads the footer including sort keys, raw statistics, file and column key-value pairs, encoding counts, level histograms and geospatial bounds. Missing counts remain absent.
+- `ColumnInfo::page_headers(file)` reads page envelopes, statistics and dictionary order flags without decompressing or validating the payload. `ColumnInfo::page_index(file, leaf, group.rows)` reads page locations, optional borrowed bounds, counts and histograms. Pass the original file and matching leaf.
+- `summarize_files(&[("a.parquet", &a), ("b.parquet", &b)])` builds a conventional multi-file `_metadata` summary for trusted PAR1 inputs with byte-identical schemas and matching column orders. It omits file-level properties. `summary_groups(file)` reads relative paths and row counts, requiring one path per group. Neither API opens a path. See the [PyArrow exchange tests](conformance/test_summary.py).
+
+### Physical rewrites
+
+All three file-to-file APIs below take trusted, unencrypted input. They preserve group boundaries, keys, sorting hints and supported chunk statistics. They rebuild physical offsets, emit one data page per leaf per group and omit Bloom filters and unknown footer fields. Statistics are trusted and may be absent.
+
+| API | Data pages | Page statistics and indexes |
+|---|---|---|
+| `rewrite_with_properties(file, encoding)` | V1 with preferred encoding | Inline statistics, no indexes |
+| `rewrite_v2(file)` | Uncompressed PLAIN V2 | Inline statistics, recomputed floating-point NaN counts |
+| `rewrite_v2_indexed(file)` | Uncompressed PLAIN V2 | Fresh offset indexes for nonempty groups, including BYTE_ARRAY lengths. Column indexes use eligible TYPE_ORDER bounds and omit all-NaN pages. |
+
+### Other APIs
 
 - `validate_variant_parts(metadata, value)` validates the binary structure and dictionary references of an unshredded Variant. `validate_variant(record)` accepts concatenated bytes. The validator limits nesting to 128 and runs separately from column decoding.
 - `encode_with_index_pages(cols, group_rows, page_rows, payloads)` adds one uncompressed INDEX_PAGE after the data pages of each dense INT64 chunk. Supply one opaque byte vector per chunk in row group then column order. `ColumnInfo::index_page_offset` records its location. The Thrift header has no defined payload format. ColumnIndex and OffsetIndex are separate structures.
 - `encode_table_with_bloom` accepts an additional bitset size in bytes per column chunk. Zero disables filters. Use a multiple of 32, up to 128 MiB. Read filters with `ColumnInfo::bloom_filter` and query physical bytes without a length prefix using `might_contain`.
-- `metadata(&bytes)` reads the schema, row groups, sort keys, raw statistics, column order tags and index locations without decoding data pages. Missing counts remain absent. Bounds and sort declarations come from the file and are not checked against data values.
 - `decode_physical_compatible(&bytes)` opts into physical recovery and returns a table plus a `Repairs` record. It can discard a terminal incompatible logical annotation on a primitive leaf without a legacy label or decimal metadata, and recover a zero file row count by summing row groups. It validates page counts and values against the resulting counts. Dropped labels also discard order hints. The FLBA12 timestamp fixture is checked as 12 raw bytes per value. No date conversion is implied.
 - `decode_physical(&bytes)` returns a table with `rows()` and `columns()`. Each leaf records its path, physical type number, width, level maxima, definition and repetition levels, and dense non-null values. A zero maximum has an empty level vector. BOOLEAN uses one byte per value in memory. Other values use PLAIN bytes, including BYTE_ARRAY length prefixes.
 - `encode_physical(&table)` rewrites an existing table with its original schema, one row group and one page per column for nonempty tables. It drops file metadata such as key-value pairs, statistics and indexes. It is intended for small test files. `encode_physical_as(&table, encoding)` selects `Encoding::Plain`, `Dictionary`, `Delta`, `DeltaLength`, `ByteStreamSplit` or `Alp` with PLAIN fallback for incompatible types.
@@ -89,7 +113,7 @@ The full check fetches pinned Apache fixtures and checksum-verified Java depende
 |---|---|
 | [Interoperability](reports/compatibility.md) | 25 writer/reader pairs across Rattle, arrow-rs, PyArrow, DuckDB and parquet-java for a shared dense INT64 fixture |
 | [Apache fixtures](conformance/test_corpus.py) | Both the integer and physical APIs scan 261 files. The [corpus report](reports/compatibility.md) separates independent value checks through both APIs from unsupported inputs and CRC rejections. |
-| [Specification](reports/coverage.md) | All 239 members in the pinned Thrift schema, with links where direct read or write tests exist. This inventory excludes behavioral rules in the prose specification. |
+| [Specification](reports/coverage.md) | Each of the 239 members in the pinned Thrift schema has linked read and write tests. The [independent reader](conformance/idl.py) loads Apache’s IDL with thriftpy2. Links cover specific examples and exclude behavioral rules in the prose specification. |
 | [Native contracts](reports/verification.md) | AnTT checks file version recognition, slice bounds and the INT64 writer page size. Whole-file correctness remains open. |
 
 The [hosted workflow](.github/workflows/ci.yml) runs a **portable** suite. It blanks Rattle-specific attributes and proof clauses in temporary copies, adapts the CLI exit status and builds the shared function bodies with rustc and LLVM coverage instrumentation. The 95% gate measures executable library lines, excluding the CLI and test files. Only the native build checks Rattle contracts.
