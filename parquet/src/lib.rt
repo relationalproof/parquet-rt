@@ -10,6 +10,7 @@ mod encoding;
 mod levels;
 mod plain;
 mod read;
+mod wire;
 mod write;
 
 pub use read::{decode, decode_into, decode_table, Field};
