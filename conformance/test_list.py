@@ -98,7 +98,7 @@ class Lists(unittest.TestCase):
             p = subprocess.run([PQR, "list-read", self.dst, self.out, "1"], capture_output=True, timeout=5)
             self.assertEqual(p.returncode, 1)
             self.assertFalse(self.out.exists())
-        for typ in (pa.int64(), pa.list_(pa.uint64()), pa.list_(pa.field("element", pa.int64(), nullable=False))):
+        for typ in (pa.int64(), pa.list_(pa.uint64()), pa.list_(pa.int32())):
             pq.write_table(pa.table({"c": pa.array([], typ)}), self.dst)
             reject()
         self.src.write_bytes(transport([[], [None, 3], None]))
@@ -152,3 +152,44 @@ class Lists(unittest.TestCase):
         run(PQR, "list-write", self.src, self.dst, "1", "8", "1", "plain", "none")
         run(PQR, "list-reuse-read", self.dst, self.out, "3")
         self.assertEqual(self.out.read_bytes(), self.src.read_bytes())
+
+    def test_list_required_and_legacy(self):
+        for outer in (False, True):
+            for item in (False, True):
+                rows = [[], [1, 2], [3]] + ([None] if outer else []) + ([[None, -4]] if item else [])
+                typ = pa.list_(pa.field("element", pa.int64(), nullable=item))
+                schema = pa.schema([pa.field("c", typ, nullable=outer)])
+                table = pa.Table.from_arrays([pa.array(rows, typ)], schema=schema)
+                for ver in ("1.0", "2.0"):
+                    pq.write_table(table, self.dst, store_schema=False, data_page_version=ver)
+                    data = self.dst.read_bytes()
+                    meta = footer(data)
+                    col = meta.row_groups[0].columns[0].meta_data
+                    self.assertEqual(pq.read_table(self.dst).column(0).to_pylist(), rows)
+
+                    def check():
+                        self.dst.write_bytes(replace_footer(data, meta))
+                        run(PQR, "list-read", self.dst, self.out, "1")
+                        self.assertEqual(self.out.read_bytes(), transport(rows))
+
+                    check()
+                    for label in ("array", "c_tuple"):
+                        col.path_in_schema[1] = meta.schema[2].name = label
+                        self.dst.write_bytes(replace_footer(data, meta))
+                        bad = subprocess.run([PQR, "list-read", self.dst, self.out, "1"], capture_output=True)
+                        self.assertEqual(bad.returncode, 1)
+                        self.assertIn(b"expected LIST", bad.stderr)
+                    col.path_in_schema[1] = meta.schema[2].name = "other"
+                    check()
+                    if item:
+                        continue
+                    # A required element adds no levels. Removing its wrapper
+                    # preserves the byte streams of a two-level LIST.
+                    meta.schema.pop(2)
+                    col.path_in_schema.pop(1)
+                    meta.schema[-1].repetition_type = 2
+                    check()
+                    if not outer:
+                        meta.schema.pop(1)
+                        col.path_in_schema.pop(0)
+                        check()

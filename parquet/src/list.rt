@@ -80,21 +80,37 @@ fn counts(reps: &[i16], defs: &[i16], mut previous: i16) -> Outcome<(usize, usiz
     Ok((rows as usize, present as usize))
 }
 
+// LogicalTypes.md, Lists. A repeated primitive has no nullable element
+// layer. The two reserved legacy group names denote structs, even with
+// just one child. Other historical field names are position-independent.
+fn shape(leaf: &crate::Leaf) -> Outcome<(bool, bool)> {
+    let list = |a: &crate::Annotation| a.repetition <= 1 &&
+        (matches!(a.logical, Some(LogicalType::List)) || a.converted == Some(3)) &&
+        matches!(a.logical, None | Some(LogicalType::List)) && matches!(a.converted, None | Some(3));
+    let (c, nullable, items) = match leaf.annotations.as_slice() {
+        [c] if c.repetition == 2 => (c, false, false),
+        [a, c] if list(a) && c.repetition == 2 => (c, a.repetition == 1, false),
+        [a, b, c] if list(a) && b.repetition == 2 && c.repetition <= 1 &&
+            b.logical.is_none() && b.converted.is_none() && leaf.path[1] != "array" &&
+            leaf.path[1].strip_suffix("_tuple") != Some(leaf.path[0].as_str()) =>
+                (c, a.repetition == 1, c.repetition == 1),
+        _ => return Err("expected LIST of signed INT64"),
+    };
+    if leaf.typ != 2 || !matches!(c.logical, None | Some(LogicalType::Integer { signed: true, bits: 64 })) ||
+        !matches!(c.converted, None | Some(18)) {
+        return Err("expected signed INT64 element");
+    }
+    Ok((nullable, items))
+}
+
 impl ListI64 {
-    /// Read one three-level optional LIST. Reuses all three buffers.
+    /// Read one LIST, normalizing required fields and legacy repeated
+    /// primitives to the optional representation. Reuses all three buffers.
     /// Discard partial output on error.
     pub fn read(&mut self, file: &[u8]) -> Outcome<()> {
         let meta = crate::metadata(file)?;
         let [leaf] = meta.schema.as_slice() else { return Err("expected one LIST column"); };
-        let [a, b, c] = leaf.annotations.as_slice() else { return Err("expected three-level LIST"); };
-        if leaf.typ != 2 || (a.repetition, b.repetition, c.repetition) != (1, 2, 1) ||
-            !(matches!(a.logical, Some(LogicalType::List)) || a.converted == Some(3)) ||
-            !matches!(a.logical, None | Some(LogicalType::List)) || !matches!(a.converted, None | Some(3)) ||
-            b.logical.is_some() || b.converted.is_some() ||
-            !matches!(c.logical, None | Some(LogicalType::Integer { signed: true, bits: 64 })) ||
-            !matches!(c.converted, None | Some(18)) {
-            return Err("expected optional LIST of optional signed INT64");
-        }
+        let (nullable, items) = shape(leaf)?;
         let n = meta.groups.iter().map(|g| g.columns[0].values).sum::<usize>();
         if n > 67108864 || n < meta.rows { return Err("invalid LIST dimensions"); }
         self.name = leaf.path[0].clone();
@@ -130,9 +146,16 @@ impl ListI64 {
                 if v2 || page.n != 0 || !page.payload.is_empty() {
                     let (rep, def) = page.levels.split_at(page.rep);
                     levels(&mut body, page.n, v2.then_some(rep), page.packed_rep, 1, &mut self.repetitions)?;
-                    levels(&mut body, page.n, v2.then_some(def), page.packed_def, 3, &mut self.definitions)?;
+                    levels(&mut body, page.n, v2.then_some(def), page.packed_def, leaf.max_def, &mut self.definitions)?;
                 }
-                let defs = &self.definitions[first..];
+                let defs = &mut self.definitions[first..];
+                if leaf.max_def < 3 {
+                    for d in defs.iter_mut() {
+                        if *d as usize > leaf.max_def { return Err("invalid LIST definition"); }
+                        let present = *d as usize == leaf.max_def;
+                        *d += (!nullable) as i16 + (present && !items) as i16;
+                    }
+                }
                 let (starts, present) = counts(&self.repetitions[first..], defs, if v2 { 0 } else { previous })?;
                 if v2 && (page.rows != starts || page.nulls != page.n - present) {
                     return Err("wrong LIST V2 counts");
