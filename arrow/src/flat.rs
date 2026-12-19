@@ -168,6 +168,8 @@ pub fn run(args: &[String], input: Bytes, n: usize) -> Vec<u8> {
             .set_writer_version(WriterVersion::PARQUET_1_0)
             .set_compression(codec)
             .set_dictionary_enabled(args[7] == "dict")
+            // Match the compact writer at 65,536 INT64 keys.
+            .set_dictionary_page_size_limit(65_536 * 8)
             .set_encoding(Encoding::PLAIN)
             .set_statistics_enabled(EnabledStatistics::None)
             .set_offset_index_disabled(true)

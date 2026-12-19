@@ -23,6 +23,14 @@ CASES = {
     "random-snappy": (False, "plain", "snappy"),
     "nullable-dict-snappy": (True, "dict", "snappy"),
 }
+FALLBACK_GROUP = 16 * PAGE
+FALLBACK = {
+    f"{kind} {order} {codec}": (optional, "dict", codec)
+    for kind, optional in (("required", False), ("nullable", True))
+    for order in ("ordered", "random")
+    for codec in ("none", "snappy")
+}
+
 # A fixed number of logical cells and pages as the table width varies.
 BATCHES = {
     f"{width} columns {label}": (True, enc, codec)
@@ -64,7 +72,9 @@ LIST_V2_SNAPPY.update({
 })
 
 
-def cases_for(batch, lists):
+def cases_for(batch, lists, fallback=False):
+    if fallback:
+        return FALLBACK
     if lists == V2_SNAPPY:
         return LIST_V2_SNAPPY
     if lists == "v2":
@@ -75,6 +85,8 @@ def cases_for(batch, lists):
 
 
 def dimensions(name):
+    if name in FALLBACK:
+        return 1, ROWS, FALLBACK_GROUP, PAGE
     if name in LISTS or name in LIST_CODECS or name in LIST_V2_SNAPPY:
         rows = ROWS // LIST_LENGTHS[name.partition(" / ")[0]]
         return 1, rows, rows // 4, rows // 4
@@ -93,6 +105,23 @@ HEADER = ["case", "optional", "encoding", "codec", "rows", "group_rows", "page_r
 
 
 def fixture(name):
+    if name in FALLBACK:
+        optional, _, _ = FALLBACK[name]
+        rng = random.Random(845)
+        values = []
+        for group in range(ROWS // FALLBACK_GROUP):
+            base = group * FALLBACK_GROUP
+            keys = ([rng.randrange(-2**63, 2**63) for _ in range(11*PAGE)] if "random" in name
+                    else list(range(base, base+11*PAGE)))
+            if len(set(keys)) != len(keys):
+                raise ValueError("fallback keys must be distinct")
+            # Four low-cardinality pages, then eight pages covering
+            # exactly 65,536 keys. The next page introduces key 65,537.
+            values.extend(None if optional and i % 5 == 0 else keys[i % 64] for i in range(4*PAGE))
+            values.extend(keys[:8*PAGE])
+            values.extend(None if optional and i % 5 == 1 else keys[8*PAGE+i] for i in range(3*PAGE))
+            values.extend(keys[i % 64] for i in range(PAGE))
+        return values
     if name in LIST_CODECS or name in LIST_V2_SNAPPY:
         # Keep list boundaries and nulls byte-identical across all policies.
         source = fixture(name.partition(" / ")[0])
@@ -157,8 +186,8 @@ def header(batch, lists=False):
     return ["columns", *HEADER] if batch else HEADER
 
 
-def measure(cpu, path, batch=False, lists=False):
-    cases = cases_for(batch, lists)
+def measure(cpu, path, batch=False, lists=False, fallback=False):
+    cases = cases_for(batch, lists, fallback)
     os.sched_setaffinity(0, {cpu})
     model = next(line.split(":", 1)[1].strip() for line in Path("/proc/cpuinfo").read_text().splitlines()
                  if line.startswith("model name"))
@@ -192,7 +221,8 @@ def measure(cpu, path, batch=False, lists=False):
                     if lists == V2_SNAPPY and name.endswith(" periodic") and compressed[engine] != 4:
                         raise ValueError(f"{engine} left periodic V2 data pages uncompressed")
                 else:
-                    layout(dst.read_bytes(), rows, flags, *args)
+                    layout(dst.read_bytes(), rows, flags, *args,
+                           prefix=(lambda g, i: (12, 65536)) if fallback else None)
                 if pq.ParquetFile(dst).read().to_pydict() != {f"c{i}": v for i, v in enumerate(columns)}:
                     raise ValueError("PyArrow mismatch")
                 for reader in ENGINES:
@@ -224,13 +254,13 @@ def measure(cpu, path, batch=False, lists=False):
                 f.flush()
 
 
-def load(path, batch=False, lists=False):
-    return _load(path, batch, lists)[:3]
+def load(path, batch=False, lists=False, fallback=False):
+    return _load(path, batch, lists, fallback)[:3]
 
 
-def _load(path, batch, lists):
+def _load(path, batch, lists, fallback):
     compressed = {}
-    cases = cases_for(batch, lists)
+    cases = cases_for(batch, lists, fallback)
     samples, sizes, cpus = {}, {}, set()
     with path.open() as f:
         records = csv.reader(f)
@@ -261,15 +291,26 @@ def _load(path, batch, lists):
     return samples, sizes, cpus.pop(), compressed
 
 
-def report(path, revision, batch=False, lists=False):
-    samples, sizes, (cpu, model), compressed = _load(path, batch, lists)
-    cases = cases_for(batch, lists)
+def report(path, revision, batch=False, lists=False, fallback=False):
+    samples, sizes, (cpu, model), compressed = _load(path, batch, lists, fallback)
+    cases = cases_for(batch, lists, fallback)
     title = "Multi-column nullable" if batch else "Compact"
     archive = "nullable.csv" if batch else "flat.csv"
     shape = ("262,144 optional INT64 cells per file, 2,048 rows per group and 512 rows per V1 page"
              if batch else f"One V1 leaf, {ROWS:,} rows, {GROUP:,} rows per group and {PAGE:,} per page")
     representation = ["Both readers use the same arrow-rs file. Values are compact and optional columns",
                       "carry one i16 definition level per row. Both writers omit statistics, indexes and CRCs."]
+    if fallback:
+        title, archive = "Dictionary fallback on flat", "flat-fallback.csv"
+        shape = "262,144 rows per file, two row groups and 16 V1 data pages per group"
+        representation.extend([
+            "Both writers have a 512 KiB dictionary limit. Each group starts with four pages of",
+            "64 recurring keys, then eight pages covering 65,536 distinct keys. The next three",
+            "pages introduce more keys. The last page repeats the first 64 keys.",
+            "Nullable inputs contain nulls in the first four and the three overflow pages.",
+            "The wire check requires a 65,536-entry dictionary, 12 RLE_DICTIONARY pages, then",
+            "four PLAIN pages. Both readers use the arrow-rs output even after the switch.",
+        ])
     if lists:
         title, archive = "Nullable LIST of", "lists.csv"
         shape = "Four row groups per file and one uncompressed PLAIN V1 page per group"
@@ -384,6 +425,8 @@ if __name__ == "__main__":
     parser.add_argument("--cpu", type=int, default=6)
     parser.add_argument("--strict", action="store_true")
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--flat-fallback", dest="fallback", action="store_true",
+                       help="measure a dictionary-to-PLAIN switch in flat INT64 column chunks")
     modes.add_argument("--lists", action="store_true", help="measure nullable lists of nullable integers")
     modes.add_argument("--list-v2", dest="lists", action="store_const", const="v2",
                        help="measure uncompressed V2 LIST encodings without page CRCs")
@@ -394,7 +437,7 @@ if __name__ == "__main__":
     modes.add_argument("--batch", action="store_true", help="measure 2 to 128 optional columns")
     args = parser.parse_args()
     if args.measure:
-        measure(args.cpu, args.path, args.batch, args.lists)
-    text, losses = report(args.path, args.revision, args.batch, args.lists)
+        measure(args.cpu, args.path, args.batch, args.lists, args.fallback)
+    text, losses = report(args.path, args.revision, args.batch, args.lists, args.fallback)
     print(text, end="")
     sys.exit(int(args.strict and losses > 0))

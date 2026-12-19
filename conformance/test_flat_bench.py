@@ -225,3 +225,33 @@ class FlatBench(unittest.TestCase):
                         writer.writerow(row)
                 with self.assertRaisesRegex(ValueError, "compressed page count"):
                     flat.load(changed, lists=flat.V2_SNAPPY)
+
+    def test_fallback_layout(self):
+        from conformance.test_flat import layout, transport
+        from conformance.test_matrix import PQR, RS, run
+
+        self.assertEqual(len(flat.cases_for(False, False, fallback=True)), 8)
+        name = "nullable random snappy"
+        _, rows, group, page = flat.dimensions(name)
+        values = flat.fixture(name)
+        self.assertEqual(len(values), rows)
+        for start in range(0, rows, group):
+            part = values[start:start+group]
+            prefix = set(part[:12*page]) - {None}
+            self.assertEqual(len(prefix), 65536)
+            self.assertNotIn(part[12*page], prefix)
+            self.assertTrue(set(part[-page:]) <= prefix)
+        with tempfile.TemporaryDirectory() as d:
+            src, dst, back = [Path(d)/n for n in ("input", "file", "back")]
+            src.write_bytes(transport(values, True))
+            for writer in (PQR, RS):
+                run(writer, "flat-write", src, dst, "1", str(group), str(page), "dict", "snappy")
+                data = dst.read_bytes()
+                args = data, rows, True, group, page, "dict", "snappy"
+                layout(*args, prefix=lambda g, i: (12, 65536))
+                for mismatch in [(11, 65536), (13, 65536), (12, 65535), (0, 0)]:
+                    with self.assertRaises(ValueError):
+                        layout(*args, prefix=lambda g, i: mismatch)
+                for reader in (PQR, RS):
+                    run(reader, "flat-read", dst, back, "1")
+                    self.assertEqual(back.read_bytes(), src.read_bytes())
