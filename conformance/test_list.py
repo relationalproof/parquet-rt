@@ -30,7 +30,46 @@ def transport(rows):
     return struct.pack("<Q", len(reps)) + reps.tobytes() + defs.tobytes() + values.tobytes()
 
 
-def layout(data, rows, group, page, enc, codec, v2=False):
+def level_stream(data, bits, count):
+    """Inspect one hybrid LIST stream without using either benchmark reader."""
+    out = bytearray()
+    pos = 0
+    mask = (1 << bits)-1
+    while len(out) < count:
+        header = 0
+        for shift in range(0, 35, 7):
+            if pos >= len(data):
+                raise ValueError("truncated level header")
+            byte = data[pos]
+            pos += 1
+            header |= (byte & 127) << shift
+            if byte < 128:
+                break
+        else:
+            raise ValueError("oversized level header")
+        run = header >> 1
+        left = count - len(out)
+        if not run or pos >= len(data):
+            raise ValueError("empty or truncated level run")
+        if header & 1:
+            end = pos + run*bits
+            if run > (left+7)//8 or end > len(data):
+                raise ValueError("invalid packed levels")
+            for byte in data[pos:end]:
+                for shift in range(0, 8, bits):
+                    out.append((byte >> shift) & mask)
+            pos = end
+        else:
+            if run > left or data[pos] > mask:
+                raise ValueError("invalid repeated level")
+            out.extend(data[pos:pos+1]*run)
+            pos += 1
+    if pos != len(data):
+        raise ValueError("trailing levels")
+    return out[:count]
+
+
+def layout(data, rows, group, page, enc, codec, v2=False, *, prefix=None):
     codes = {"plain": 0, "dict": 8, "delta": 5, "split": 9}
     meta = footer(data)
     if (meta.num_rows, len(meta.row_groups)) != (len(rows), (len(rows)+group-1)//group) or enc not in codes:
@@ -50,7 +89,10 @@ def layout(data, rows, group, page, enc, codec, v2=False):
         start, raw, levels = pos, 0, 0
         if enc == "dict":
             h, n = parse(spec.PageHeader, data[pos:pos+256])
-            keys = {v for row in part if row for v in row if v is not None}
+            limit = len(part) if prefix is None else page*prefix[0]
+            keys = {v for row in part[:limit] if row for v in row if v is not None}
+            if prefix is not None and (not 0 < limit < len(part) or len(keys) != prefix[1]):
+                raise ValueError("unexpected LIST dictionary prefix")
             if (col.dictionary_page_offset != pos or h.type != 2 or h.crc is not None
                     or h.dictionary_page_header.encoding != 0 or h.dictionary_page_header.num_values != len(keys)
                     or h.uncompressed_page_size != 8*len(keys)):
@@ -62,14 +104,16 @@ def layout(data, rows, group, page, enc, codec, v2=False):
         if col.data_page_offset != pos:
             raise ValueError("unexpected LIST data offset")
         for j in range(0, len(part), page):
-            count = sum(len(r) if r else 1 for r in part[j:j+page])
+            batch = part[j:j+page]
+            count = sum(len(r) if r else 1 for r in batch)
+            page_enc = "plain" if prefix is not None and j >= page*prefix[0] else enc
             h, n = parse(spec.PageHeader, data[pos:pos+256])
             p = h.data_page_header_v2 if v2 else h.data_page_header
             if p is None or (h.type, h.crc, p.num_values, p.encoding, p.statistics) != (
-                    3 if v2 else 0, None, count, codes[enc], None):
+                    3 if v2 else 0, None, count, codes[page_enc], None):
                 raise ValueError("unexpected LIST page")
+            body = data[pos+n:pos+n+h.compressed_page_size]
             if v2:
-                batch = part[j:j+page]
                 present = sum(v is not None for r in batch if r for v in r)
                 levels_size = p.repetition_levels_byte_length + p.definition_levels_byte_length
                 # The optional field defaults to true in parquet.thrift.
@@ -80,17 +124,34 @@ def layout(data, rows, group, page, enc, codec, v2=False):
                         or (codec == "none" and packed)
                         or (not packed and h.compressed_page_size != h.uncompressed_page_size)):
                     raise ValueError("unexpected V2 LIST counts or compression")
-                values = data[pos+n+levels_size:pos+n+h.compressed_page_size]
+                rep = body[:p.repetition_levels_byte_length]
+                definition = body[len(rep):levels_size]
+                values = body[levels_size:]
                 raw_size = h.uncompressed_page_size - levels_size
                 if packed:
                     values = pa.Codec(codec).decompress(values, raw_size, asbytes=True)
                     compressed += 1
-                if len(values) != raw_size or (enc in ("plain", "split") and raw_size != 8*present):
+                if len(values) != raw_size or (page_enc in ("plain", "split") and raw_size != 8*present):
                     raise ValueError("unexpected V2 LIST value length")
                 if enc == "delta" and present and values[:3] != b"\x80\x02\x04":
                     raise ValueError("expected 256 deltas per block in four miniblocks")
-            elif (p.definition_level_encoding, p.repetition_level_encoding) != (3, 3):
-                raise ValueError("unexpected LIST level encoding")
+            else:
+                if (p.definition_level_encoding, p.repetition_level_encoding) != (3, 3):
+                    raise ValueError("unexpected LIST level encoding")
+                if codec == "snappy":
+                    body = pa.Codec(codec).decompress(body, h.uncompressed_page_size, asbytes=True)
+                    compressed += 1
+                rlen = int.from_bytes(body[:4], "little")
+                rep = body[4:4+rlen]
+                dlen = int.from_bytes(body[4+rlen:8+rlen], "little")
+                definition = body[8+rlen:8+rlen+dlen]
+            if page < group:
+                # Page position counts alone cannot distinguish different
+                # row boundaries or different placements of null elements.
+                expected = transport(batch)
+                if (level_stream(rep, 1, count) != expected[8:8+2*count:2]
+                        or level_stream(definition, 2, count) != expected[8+2*count:8+4*count:2]):
+                    raise ValueError("unexpected LIST page levels")
             pos += n + h.compressed_page_size
             raw += n + h.uncompressed_page_size
             levels += count
@@ -663,6 +724,20 @@ class Lists(unittest.TestCase):
         self.assertEqual(h.data_page_header_v2.repetition_levels_byte_length, 138)
         self.assertEqual(data[4+n:6+n], bytes([145, 2]))  # 136 packed groups
         self.assertEqual(pq.read_table(self.dst).column(0).to_pylist(), rows)
+
+    def test_list_page_level_oracle(self):
+        self.assertEqual(level_stream(bytes([6, 1, 3, 0b11110100]), 1, 6), bytes([1, 1, 1, 0, 0, 1]))
+        for bad in (b"", b"\x80"*5, b"\x00\x00", b"\x03", b"\x06\x00", b"\x04\x04", b"\x04\x00\x00"):
+            with self.assertRaises(ValueError):
+                level_stream(bad, 2, 2)
+        rows = [[7, None], [8], None, []]
+        self.src.write_bytes(transport(rows))
+        for v2 in (False, True):
+            cmd = "list-v2-nocrc-write" if v2 else "list-write"
+            run(PQR, cmd, self.src, self.dst, "1", "4", "2", "plain", "snappy")
+            for first in ([[7], [None, 8]], [[None, 7], [8]]):
+                with self.assertRaisesRegex(ValueError, "page levels"):
+                    layout(self.dst.read_bytes(), first+rows[2:], 4, 2, "plain", "snappy", v2)
 
     def test_list_hybrid_multi_page(self):
         # Vary packed alignment, RLE header width and the last partial page.
