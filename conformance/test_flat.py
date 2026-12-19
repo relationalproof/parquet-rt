@@ -106,3 +106,24 @@ class Flat(unittest.TestCase):
             for typ in (pa.int32(), pa.uint64(), pa.timestamp("us")):
                 pq.write_table(pa.table({"v": pa.array([1, 2], typ)}), dst)
                 self.assertEqual(subprocess.run([PQR, "flat-read", dst, back, "1"], capture_output=True).returncode, 1)
+
+    def test_flat_snappy_pages(self):
+        rng = random.Random(33)
+        with tempfile.TemporaryDirectory() as d:
+            src, dst, back = [Path(d) / name for name in ("input", "parquet", "back")]
+            # A random page, repeated integers, and an incomplete page in one group.
+            values = [rng.randrange(-2**63, 2**63) for _ in range(8192)] + [13]*8200
+            src.write_bytes(transport(values, False))
+            for codec in ("none", "snappy"):
+                run(PQR, "flat-write", src, dst, "1", "20000", "8192", "plain", codec)
+                data = dst.read_bytes()
+                layout(data, len(values), False, 20000, 8192, "plain", codec)
+                if codec == "snappy":
+                    h, n = parse(spec.PageHeader, data[4:260])
+                    self.assertGreater(h.compressed_page_size, h.uncompressed_page_size)
+                    offset = 4 + n + h.compressed_page_size
+                    h, _ = parse(spec.PageHeader, data[offset:offset+256])
+                    self.assertLess(h.compressed_page_size, h.uncompressed_page_size // 10)
+                for reader in (PQR, RS):
+                    run(reader, "flat-read", dst, back, "1")
+                    self.assertEqual(back.read_bytes(), src.read_bytes())

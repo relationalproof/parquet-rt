@@ -1,4 +1,4 @@
-//! Page value compression with a shared four-byte match finder.
+//! Page value compression with a shared match finder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Compression {
     Uncompressed,
@@ -29,7 +29,12 @@ impl Compression {
 
 fn literal(out: &mut Vec<u8>, data: &[u8]) {
     if data.is_empty() { return; }
-    let len = data.len() - 1;
+    literal_header(out, data.len());
+    out.extend_from_slice(data);
+}
+
+pub(crate) fn literal_header(out: &mut Vec<u8>, size: usize) {
+    let len = size - 1;
     if len < 60 {
         out.push((len as u8) << 2);
     } else {
@@ -37,7 +42,6 @@ fn literal(out: &mut Vec<u8>, data: &[u8]) {
         out.push(((59 + n) as u8) << 2);
         out.extend_from_slice(&len.to_le_bytes()[..n]);
     }
-    out.extend_from_slice(data);
 }
 
 fn extra(out: &mut Vec<u8>, mut n: usize) {
@@ -95,6 +99,19 @@ fn sequence(out: &mut Vec<u8>, codec: Compression, literals: &[u8], offset: u16,
         lzo(out, literals, offset, len);
     } else if codec == Compression::Snappy {
         literal(out, literals);
+        // Emit a repeated 64-byte copy tag in logarithmically many appends.
+        if len >= 128 {
+            let start = out.len();
+            let bytes = len / 64 * 3;
+            out.reserve(bytes + 3);
+            out.push(254);
+            out.extend_from_slice(&offset.to_le_bytes());
+            while out.len() - start < bytes {
+                let count = out.len() - start;
+                out.extend_from_within(start..start + count.min(bytes - count));
+            }
+            len %= 64;
+        }
         while len > 0 {
             let take = len.min(64);
             out.push((((take - 1) as u8) << 2) | 2);
@@ -213,6 +230,10 @@ pub fn block(codec: Compression, input: &[u8]) -> Vec<u8> {
         let mut len = 4;
         let end = if snappy { input.len() } else { input.len() - 5 };
         if snappy {
+            while pos + len + 128 <= end &&
+                input[prev+len..prev+len+128] == input[pos+len..pos+len+128] {
+                len += 128;
+            }
             while pos + len + 8 <= end &&
                 input[prev+len..prev+len+8] == input[pos+len..pos+len+8] {
                 len += 8;
