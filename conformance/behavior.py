@@ -13,7 +13,7 @@ CASES = [
     ("LogicalTypes.md", "Preserve annotations, validate selected physical types and FILE structure",
      "schema_annotations invalid_logical_type file_groups invalid_file_groups", "No general logical conversion or value validation."),
     ("LogicalTypes.md#file", "Interpret FILE sibling levels, null references, empty inline data and locator constraints",
-     "file_references file_levels file_constraints", "External bytes must be supplied by the caller. No URI, MIME or checksum verification."),
+     "file_references file_levels file_constraints file_locator_combinations file_parent_consistency", "External bytes must be supplied by the caller. No URI, MIME or checksum verification."),
     ("Encodings.md", "Round-trip physical encodings and read legacy dictionary tags",
      "write_encodings dictionary_wire_fields legacy_dictionary", "No exhaustive encoding, type and page-version cross product."),
     ("AlpEncoding.md", "Decode Apache pages and reconstruct emitted floating-point vectors independently",
