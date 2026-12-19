@@ -25,7 +25,7 @@ CASES = {
 ENGINES = ("rattle", "typed")
 REPS = bench.WARMUP + bench.SAMPLES
 HEADER = ["case", "optional", "encoding", "codec", "rows", "group_rows", "page_rows",
-          "cpu", "profile", "engine", "command", "file_bytes", "round",
+          "cpu", "processor", "profile", "engine", "command", "file_bytes", "round",
           *(f"warmup_{i}_ns" for i in range(bench.WARMUP)),
           *(f"sample_{i}_ns" for i in range(bench.SAMPLES))]
 
@@ -52,6 +52,8 @@ def command(profile, op):
 
 def measure(cpu, path):
     os.sched_setaffinity(0, {cpu})
+    model = next(line.split(":", 1)[1].strip() for line in Path("/proc/cpuinfo").read_text().splitlines()
+                 if line.startswith("model name"))
     retained = bench.ROOT / ".cache/pqrt-retained"
     if not retained.is_file():
         raise SystemExit("run ./perf/build-retained.sh first")
@@ -96,7 +98,7 @@ def measure(cpu, path):
                                 times = bench.invoke(engine, cmd, raw, result, REPS, *args)
                                 bench.same(file, result)
                             writer.writerow([name, int(optional), enc, codec, ROWS, GROUP, PAGE,
-                                             cpu, profile, engine, cmd, file.stat().st_size, run, *times])
+                                             cpu, model, profile, engine, cmd, file.stat().st_size, run, *times])
                 f.flush()
 
 
@@ -106,9 +108,9 @@ def load(path):
         records = csv.reader(f)
         if next(records, None) != HEADER:
             raise ValueError("wrong flat sample header")
-        for name, opt, enc, codec, rows, group, page, cpu, profile, engine, cmd, size, run, *ns in records:
+        for name, opt, enc, codec, rows, group, page, cpu, model, profile, engine, cmd, size, run, *ns in records:
             key = name, profile, engine, cmd, int(run)
-            cpus.add(int(cpu))
+            cpus.add((int(cpu), model))
             timings = list(map(int, ns))
             if (key in samples or name not in CASES or (int(opt), enc, codec) != CASES[name]
                     or (int(rows), int(group), int(page)) != (ROWS, GROUP, PAGE)
@@ -120,18 +122,18 @@ def load(path):
             samples[key] = timings[bench.WARMUP:]
     expected = {(name, p, e, command(p, op), i) for name in CASES for p in PROFILES
                 for e in ENGINES for op in ("read", "write") for i in range(bench.ROUNDS)}
-    if samples.keys() != expected or len(cpus) != 1 or min(cpus) < 0:
+    if samples.keys() != expected or len(cpus) != 1 or min(cpus)[0] < 0 or not min(cpus)[1]:
         raise ValueError("expected a complete flat matrix on one CPU")
     return samples, sizes, cpus.pop()
 
 
 def report(path, revision):
-    samples, sizes, cpu = load(path)
+    samples, sizes, (cpu, model) = load(path)
     lines = [
         "# Compact INT64 versus typed arrow-rs", "",
         f"[Driver](https://github.com/relationalproof/parquet-rt/tree/{revision}) · "
         "[Raw nanoseconds](../results/flat.csv) · [Reproduction](../perf/README.md)", "",
-        f"One V1 leaf, {ROWS:,} rows, {GROUP:,} rows per group and {PAGE:,} per page on CPU {cpu}.",
+        f"{model}. One V1 leaf, {ROWS:,} rows, {GROUP:,} rows per group and {PAGE:,} per page on CPU {cpu}.",
         "Both readers use the same arrow-rs file. Values are compact and optional columns",
         "carry one i16 definition level per row. Both writers omit statistics, indexes and CRCs.",
         "Each ratio is the arrow-rs median time divided by the parquet-rt median.",
@@ -142,6 +144,8 @@ def report(path, revision):
     ]
     wins = [0] * len(PROFILES)
     stable = 0
+    timings = []
+    close = []
     for name in CASES:
         for op in ("read", "write"):
             cells = []
@@ -150,16 +154,29 @@ def report(path, revision):
                           for i in range(bench.ROUNDS)] for e in ENGINES]
                 rt, rs = [statistics.median(t for run in runs for t in run) for runs in times]
                 wins[j] += rs > rt
-                stable += all(statistics.median(b) > statistics.median(a) for a, b in zip(*times))
+                rounds = [statistics.median(b) / statistics.median(a) for a, b in zip(*times)]
+                stable += min(rounds) > 1
+                if profile == "default":
+                    timings.append(f"| {name} | {op} | {rt/1000:.1f} | {rs/1000:.1f} |")
+                if min(rounds) <= 1 or rs <= rt:
+                    ratios = " | ".join(f"{ratio:.3f}×" for ratio in rounds)
+                    close.append(f"| {name} | {op} | {profile} | {ratios} |")
                 cells.append(f"{rs/rt:.3f}×")
             lines.append(f"| {name} | {op} | " + " | ".join(cells) + " |")
     total = 2 * len(CASES) * len(PROFILES)
     lines.extend(["", f"parquet-rt led in **{sum(wins)}/{total}** pooled cells and in all "
                   f"rounds for **{stable}/{total}** cells. The strict check requires every pooled cell.",
+                  "", "## Default median time in microseconds", "",
+                  "| Case | Operation | parquet-rt | arrow-rs |", "|---|---|---:|---:|", *timings,
                   "", "## Output bytes", "",
                   "| Case | parquet-rt | arrow-rs |", "|---|---:|---:|"])
     for name in CASES:
         lines.append(f"| {name} | {sizes[name, 'rattle']:,} | {sizes[name, 'typed']:,} |")
+    if close:
+        labels = " | ".join(f"Round {i+1}" for i in range(bench.ROUNDS))
+        lines.extend(["", "## Cases with a tie or loss in at least one round or overall", "",
+                      f"| Case | Operation | Profile | {labels} |",
+                      "|---|---|---|" + "---:|" * bench.ROUNDS, *close])
     return "\n".join(lines) + "\n", total - sum(wins)
 
 

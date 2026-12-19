@@ -20,7 +20,7 @@ class FlatBench(unittest.TestCase):
                         for i in range(bench.ROUNDS):
                             ns = 10 if engine == "rattle" or tie else 20
                             rows.append([name, int(opt), enc, codec, flat.ROWS, flat.GROUP, flat.PAGE,
-                                         0, profile, engine, flat.command(profile, op), 100, i,
+                                         0, "CPU", profile, engine, flat.command(profile, op), 100, i,
                                          *([500] * bench.WARMUP), *([ns] * bench.SAMPLES)])
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "raw.csv"
