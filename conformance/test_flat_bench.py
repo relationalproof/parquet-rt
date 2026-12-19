@@ -367,3 +367,33 @@ class FlatBench(unittest.TestCase):
                     csv.writer(f).writerows([*rows[:i], row, *rows[i+1:]])
                 with self.subTest(name=name, field=field), self.assertRaises(ValueError):
                     flat.load(changed, lists=flat.MIXED_LIST)
+
+    def test_published_flat_v2(self):
+        root = Path(__file__).resolve().parents[1]
+        revision = "0c80b1ed62eac87d04ebd4f6849b2be0f2eaeb8a"
+        path = root / "results/flat-v2.csv"
+        expected, losses = flat.report(path, revision, flat_v2=True)
+        self.assertEqual((root / "reports/flat-v2.md").read_text(), expected)
+        self.assertEqual(losses, 0)
+        with self.assertRaises(ValueError):
+            flat.load(path, lists=flat.V2_SNAPPY)
+        with tempfile.TemporaryDirectory() as d:
+            rows = list(csv.reader(path.read_text().splitlines()))
+            self.assertEqual(len(rows), 1 + 256 * 2 * bench.ROUNDS)
+            changed = Path(d) / "raw.csv"
+            for name, field, value in [
+                ("required PLAIN random none", "compressed_data_pages", "1"),
+                ("required dict periodic snappy", "compressed_data_pages", "31"),
+                ("nullable delta increasing snappy", "compressed_data_pages", "33"),
+                ("nullable split random snappy", "command", "flat-write"),
+                ("nullable dict random none", "page_rows", "4096"),
+                ("required delta random none", "encoding", "plain"),
+            ]:
+                i = next(i for i, row in enumerate(rows) if row[rows[0].index("case")] == name
+                         and row[rows[0].index("command")].endswith("write"))
+                row = rows[i].copy()
+                row[rows[0].index(field)] = value
+                with changed.open("w", newline="") as f:
+                    csv.writer(f).writerows([*rows[:i], row, *rows[i+1:]])
+                with self.subTest(name=name, field=field), self.assertRaises(ValueError):
+                    flat.load(changed, flat_v2=True)
