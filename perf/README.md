@@ -216,3 +216,10 @@ boundaries as the original LIST run. PLAIN with Snappy may write diverse
 values as one literal after compressing the levels. Compare output bytes
 alongside the timings. This experiment excludes V2, checksums, DELTA and
 BYTE_STREAM_SPLIT.
+
+The [first encoding run](https://github.com/relationalproof/parquet-rt/blob/97d53f92641c6fe86bee390d652767d40ef323d8/reports/list-codecs.md)
+includes one round where the short PLAIN Snappy read with reuse fell
+behind. The follow-up reader borrows all-literal Snappy fragments on
+PLAIN V1 LIST pages when both level streams fit in the first fragment.
+It assembles split words across fragment boundaries and uses the standard
+decoder for other Snappy streams. The timing protocol stays the same.

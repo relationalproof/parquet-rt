@@ -13,7 +13,7 @@ CASES = [
      "list_dictionary list_dictionary_fallback list_value_encodings list_v2_wire",
      "Dictionary fallback uses PLAIN for the whole chunk. No mid-chunk switching."),
     ("Compression.md", "Check LIST level placement, V2 checksums, Snappy literals and block codec round trips",
-     "list_snappy_literal_tail list_compression list_v2_wire",
+     "list_snappy_literal_tail list_snappy_fragments list_compression list_v2_wire",
      "LZO and legacy LZ4 LIST files have same-library round trips only."),
     ("README.md#checksumming", "Check page bodies including dictionaries and reject corrupted data",
      "checksum corrupt_dictionary_checksum skip_crc_only_for_pruned_pages", "A selective read checks only visited pages."),
