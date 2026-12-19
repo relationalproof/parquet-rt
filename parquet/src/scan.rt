@@ -1,4 +1,4 @@
-//! Indexed range predicates over one flat integer leaf.
+//! Indexed range predicates over one flat leaf.
 use crate::{ColumnIndex, Field, Outcome, compact::Reader, wire::Chunk};
 
 #[derive(Default)]
@@ -42,13 +42,16 @@ fn integer(bytes: &[u8], width: usize) -> Outcome<i64> {
     }
 }
 
-fn excludes<T: Value>(index: &ColumnIndex, i: usize, width: usize, n: usize, low: T, high: T) -> Outcome<bool> {
+fn null_page(index: &ColumnIndex, i: usize, n: usize) -> Outcome<bool> {
     if let Some(counts) = &index.null_counts {
         if counts[i] > n || (counts[i] == n) != index.null_pages[i] {
             return Err("inconsistent null page");
         }
     }
-    if index.null_pages[i] { return Ok(true); }
+    Ok(index.null_pages[i])
+}
+
+fn excludes<T: Value>(index: &ColumnIndex, i: usize, width: usize, low: T, high: T) -> Outcome<bool> {
     let min = T::decode(integer(index.min[i], width)?, width);
     let max = T::decode(integer(index.max[i], width)?, width);
     if max < min { return Err("reversed page bounds"); }
@@ -274,22 +277,39 @@ fn scan_pages<T: Value>(file: &[u8], column: usize, low: T, high: T,
     if !accepts(leaf) {
         return Err("unsupported integer annotation");
     }
-    if meta.rows > 67108864 { return Err("too many scan rows"); }
     let ordered = meta.orders.get(column).copied() == Some(1);
     let mut buffer = ScanBuffer {
         field: Field { width: leaf.width, optional: leaf.max_def > 0, valid: Vec::new() },
         values: Vec::new(), scratch: crate::read::Scratch::default(),
     };
+    let width = leaf.width;
+    let key = low.bytes();
+    let probe = if low == high { Some(&key[..width]) } else { None };
+    walk(file, meta, column, ordered, probe, result,
+         |bounds, i, _| excludes(bounds, i, width, low, high),
+         |data, n, state, result, base, _| buffer.page(data, n, state, result, base, low, high))
+}
+
+// Page navigation is shared by all predicates. Bounds are consulted only
+// with an applicable column order. Load a dictionary on the first candidate
+// page, even if earlier pages in the chunk were skipped.
+fn walk<T>(file: &[u8], mut meta: crate::Metadata, column: usize, ordered: bool, probe: Option<&[u8]>,
+           result: &mut Matches<T>, exclude: impl Fn(&ColumnIndex, usize, usize) -> Outcome<bool>,
+           mut read: impl FnMut(&mut Reader, usize, &mut Chunk, &mut Matches<T>, usize, &mut crate::Leaf) -> Outcome<usize>)
+           -> Outcome<()> {
+    if meta.rows > 67108864 { return Err("too many scan rows"); }
+    let leaf = &mut meta.schema[column];
+    if leaf.path.len() != 1 || leaf.max_rep != 0 { return Err("expected flat scan column"); }
     let mut base = 0;
     for group in &meta.groups {
         let info = &group.columns[column];
         if info.values != group.rows { return Err("wrong flat column count"); }
         if group.rows == 0 { continue; }
-        if low == high {
+        if let Some(key) = probe {
             if let Some(filter) = info.bloom_filter(file)? {
                 // A negative result excludes the group. Positives still need
                 // an exact value comparison, even if the bitset is saturated.
-                if !filter.might_contain(&low.bytes()[..leaf.width]) {
+                if !filter.might_contain(key) {
                     result.bloom_skipped_groups += 1;
                     base += group.rows;
                     continue;
@@ -312,7 +332,7 @@ fn scan_pages<T: Value>(file: &[u8], column: usize, low: T, high: T,
                 let n = next - first;
                 if ordered {
                     if let Some(ref bounds) = pages.column {
-                        if excludes(bounds, i, leaf.width, n, low, high)? {
+                        if null_page(bounds, i, n)? || exclude(bounds, i, n)? {
                             result.skipped_pages += 1;
                             continue;
                         }
@@ -320,7 +340,7 @@ fn scan_pages<T: Value>(file: &[u8], column: usize, low: T, high: T,
                 }
                 if need_dict {
                     let mut data = Reader::new(&body[..dict]);
-                    if buffer.page(&mut data, n, &mut state, result, base + first, low, high)? != 0
+                    if read(&mut data, n, &mut state, result, base + first, leaf)? != 0
                         || data.pos != dict { return Err("invalid scan dictionary"); }
                     need_dict = false;
                 }
@@ -328,14 +348,14 @@ fn scan_pages<T: Value>(file: &[u8], column: usize, low: T, high: T,
                 // checks are identical to those of sequential decoding.
                 let pos = location.offset - start;
                 let mut data = Reader { data: &body[..pos + location.size], pos };
-                let decoded = buffer.page(&mut data, n, &mut state, result, base + first, low, high)?;
+                let decoded = read(&mut data, n, &mut state, result, base + first, leaf)?;
                 if decoded != n || data.pos != data.data.len() { return Err("page differs from index"); }
             }
         } else {
             let mut data = Reader::new(body);
             let mut seen = 0;
             while data.pos < body.len() {
-                let n = buffer.page(&mut data, group.rows - seen, &mut state, result, base + seen, low, high)?;
+                let n = read(&mut data, group.rows - seen, &mut state, result, base + seen, leaf)?;
                 seen += n;
             }
             if seen != group.rows || state.budget != 0 { return Err("incomplete scan chunk"); }
