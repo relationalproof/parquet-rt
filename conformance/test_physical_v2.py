@@ -11,7 +11,7 @@ import pyarrow.parquet as pq
 from conformance.idl import check_page_encodings, exact, footer, level_stream, parse, replace_footer, spec
 from conformance.test_alp import decode_vectors
 from conformance.test_matrix import PQR, run
-from conformance.test_page_index import region
+from conformance.test_page_index import expected as expected_indexes, region
 from conformance.test_scan import scan
 
 
@@ -258,6 +258,9 @@ class PhysicalV2(unittest.TestCase):
                     with self.subTest(enc=enc, indexed=indexed):
                         run(PQR, "physical-indexed" if indexed else "physical-v2", src, dst, enc, "snappy", str(limit))
                         self.check_multiple(dst, table, enc, limit, indexed)
+                        if indexed:
+                            run(PQR, "page-index", dst, back)
+                            self.assertEqual(back.read_bytes(), expected_indexes(dst.read_bytes()))
                         run(PQR, "physical", dst, back)
                         self.assertTrue(pq.read_table(back).equals(table))
                         if enc != "alp":
@@ -423,3 +426,32 @@ class PhysicalV2(unittest.TestCase):
                         for actual, bounds in [(idx.min_values, [-0., -0., -inf, -3., 1.]),
                                                (idx.max_values, [0., 0., inf, -1., 2.])]:
                             self.assertEqual(actual, [b""] + [struct.pack(fmt, v) for v in bounds] + [b""])
+
+    def test_physical_v2_bound_orders(self):
+        uuids = [bytes([k])*16 for k in (255, 0, 128, 127)]
+        table = pa.table({"uuid": pa.array(uuids, pa.uuid()), "json": pa.array(["9", "10", "2", "1"], pa.json_()),
+                          "utf8": ["車", "z", "", "a"], "double": [-0., 1., -1., float("nan")]})
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp)/"input", Path(tmp)/"file"
+            pq.write_table(table, src, write_statistics=False)
+            data = src.read_bytes()
+            meta = footer(data)
+            meta.column_orders[-1] = spec.ColumnOrder(IEEE_754_TOTAL_ORDER=spec.IEEE754TotalOrder())
+            for ordered in (True, False):
+                if not ordered:
+                    meta.column_orders = None
+                src.write_bytes(replace_footer(data, meta))
+                run(PQR, "physical-indexed", src, dst, "plain", "none", "2")
+                result = dst.read_bytes()
+                group, = footer(result).row_groups
+                for c in group.columns:
+                    self.assertIsNotNone(c.offset_index_offset)
+                    if not ordered:
+                        self.assertIsNone(c.column_index_offset)
+                self.assertIsNone(group.columns[-1].column_index_offset)
+                if ordered:
+                    for c, values in zip(group.columns, [uuids, [b"9", b"10", b"2", b"1"],
+                                                         ["車".encode(), b"z", b"", b"a"]]):
+                        idx = exact(spec.ColumnIndex, region(result, c, "column_index"))
+                        self.assertEqual(idx.min_values, [min(values[:2]), min(values[2:])])
+                        self.assertEqual(idx.max_values, [max(values[:2]), max(values[2:])])
