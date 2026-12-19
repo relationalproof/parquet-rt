@@ -3,6 +3,7 @@
 A rejection is not evidence that the underlying feature is implemented.
 Positive fixtures have independent value checks in test_pages.
 """
+from functools import cache
 import subprocess
 import tempfile
 import unittest
@@ -19,6 +20,7 @@ GOLDEN = {
 BAD_CRC = "data/datapage_v1-corrupt-checksum.parquet"
 
 
+@cache
 def scan():
     files = sorted(p for p in CORPUS.rglob("*") if p.name.endswith((".parquet", ".parquet.encrypted")))
     if len(files) != 261:

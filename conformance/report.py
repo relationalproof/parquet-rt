@@ -1,0 +1,162 @@
+"""Execute evidence tests before generating or checking the coverage reports."""
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import tomllib
+import unittest
+
+from conformance.test_corpus import BAD_CRC, GOLDEN, scan
+from conformance.test_matrix import ENGINES
+from conformance.test_pages import ROOT, CORPUS, PQR
+
+SPEC = ROOT / ".cache/parquet-format"
+THRIFT = "src/main/thrift/parquet.thrift"
+FEATURES = tomllib.loads((ROOT / "conformance/features.toml").read_text())
+
+
+class Results(unittest.TextTestResult):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.passed = {}
+
+    def addSuccess(self, test):
+        super().addSuccess(test)
+        module, _, name = test.id().rsplit(".", 2)
+        if name in self.passed:
+            raise ValueError(f"ambiguous test ID: {name}")
+        self.passed[name] = module.replace(".", "/") + ".py"
+
+
+def catalog():
+    text = (SPEC / THRIFT).read_text()
+    text = re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
+    blocks = {name: body for name, body in re.findall(
+        r"(?:struct|union|enum)\s+(\w+)\s*\{([^}]*)\}", text)}
+    for group in FEATURES["groups"]:
+        names = re.findall(r"^\s*(?:\d+:\s*\w+\s+)?([A-Z][A-Z_0-9]+)\b", blocks[group], re.M)
+        if not names:
+            raise ValueError(f"empty group {group}")
+        for name in names:
+            yield f"{group}.{name}"
+    for key in FEATURES["metadata"]:
+        group, field = key.split(".")
+        if not re.search(rf"\b{field}\b", blocks[group]):
+            raise ValueError(f"unknown Thrift field {key}")
+        yield key
+
+
+def features(passed):
+    items = list(catalog())
+    rows = []
+    if len(items) != len(set(items)):
+        raise ValueError("duplicate feature")
+    for direction in ("read", "write"):
+        missing = FEATURES[direction].keys() - set(items)
+        if missing:
+            raise ValueError(f"unknown features: {missing}")
+    for key in items:
+        cols = []
+        for direction in ("read", "write"):
+            test = FEATURES[direction].get(key)
+            cols.append(f"[{test}](../{passed[test]})" if test else "—")
+        rows.append(f"| `{key}` | {cols[0]} | {cols[1]} |")
+    rev = revision(SPEC)
+    return f"""# Feature evidence
+
+Reference [parquet-format 2.14.0](https://github.com/apache/parquet-format/blob/{rev}/{THRIFT}).
+{len(FEATURES['read'])} read and {len(FEATURES['write'])} write entries have passing examples
+among {len(items)} tracked items. Each link covers the **tested subset** only.
+A dash means no positive claim. Counts include legacy features and do not
+measure a percentage of the full standard. See [scope](../README.md).
+
+The catalog expands the Thrift enums and unions selected in
+[features.toml](../conformance/features.toml) plus explicit metadata fields.
+RLE covers one-bit definition levels. Integer annotations cover the tested
+signed legacy representation. No claim is made for all combinations.
+
+| Item | Reader evidence | Writer evidence |
+|---|---|---|
+""" + "\n".join(rows) + "\n"
+
+
+def revision(path):
+    return subprocess.check_output(["git", "-C", path, "rev-parse", "HEAD"], text=True).strip()
+
+
+def compatibility():
+    results = scan()
+    matrix = ["| Writer ↓ / Reader → | " + " | ".join(ENGINES) + " |",
+              "|---|" + "---|" * len(ENGINES)]
+    for name in ENGINES:
+        matrix.append(f"| {name} |" + " pass |" * len(ENGINES))
+    matrix += ["", "## Apache corpus", "",
+               f"[Pinned corpus](https://github.com/apache/parquet-testing/tree/{revision(CORPUS)}). "
+               f"Scanned {len(results)} .parquet and .parquet.encrypted files.",
+               f"{len(GOLDEN)} positive files have value checks. One corrupt page has an explicit CRC rejection check.",
+               "All other rejections are observations, including unsupported features and malformed fixtures.",
+               "Rejection alone does not establish correct error handling for a format feature.", "",
+               "| File | Observation |", "|---|---|"]
+    for name, observed in results.items():
+        label = "values checked" if name in GOLDEN else (
+            "CRC rejection checked" if name == BAD_CRC else f"rejected — {observed}")
+        matrix.append(f"| `{name}` | {label} |")
+    return """# Compatibility
+
+The [matrix test](../conformance/test_matrix.py) exchanges two columns of 257
+signed INT64 values including extrema and zero. All five writers use PLAIN
+and no compression. DuckDB emits optional columns with all values present.
+These cells reflect this fixture only.
+
+""" + "\n".join(matrix) + "\n"
+
+
+def verification():
+    items = FEATURES["proof"]
+    checked = 0
+    rows = []
+    for claim, symbol in items.items():
+        status = "open"
+        if symbol:
+            module, name = symbol.split(".")
+            src = Path("parquet/src") / (module + ".rt")
+            text = src.read_text()
+            if not re.search(rf"#\[total\]\npub fn {name}\([^\n]*\n +ensures ", text):
+                raise ValueError(f"missing total contract: {symbol}")
+            checked += 1
+            status = f"[{symbol}](../{src})"
+        rows.append(f"| {claim} | {status} |")
+    return f"""# Native verification
+
+{checked} of {len(items)} tracked functional obligations have total contracts checked
+by the native Rattle build. Open items are a roadmap. This inventory is not
+a proof of Parquet conformance. Only the native [check](../check.sh) runs
+Bazel and AnTT. Hosted portable coverage cannot certify proofs.
+
+| Obligation | Contract |
+|---|---|
+""" + "\n".join(rows) + "\n"
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--update", action="store_true")
+    args = parser.parse_args()
+    if args.update and ("PQR" in os.environ or PQR != ROOT / "bazel-bin/cli/pqrt"):
+        parser.error("update reports with the native reader")
+    suite = unittest.defaultTestLoader.discover("conformance", top_level_dir=".")
+    result = unittest.TextTestRunner(resultclass=Results, verbosity=2).run(suite)
+    if not result.wasSuccessful() or result.skipped:
+        raise SystemExit("a required check failed or was skipped")
+    for name, report in [("coverage", features(result.passed)), ("compatibility", compatibility()),
+                         ("verification", verification())]:
+        path = ROOT / f"reports/{name}.md"
+        if args.update:
+            path.write_text(report)
+        elif not path.exists() or path.read_text() != report:
+            raise SystemExit(f"{path.name} is stale. Review ./check.sh --update and the diff.")
+
+
+if __name__ == "__main__":
+    main()

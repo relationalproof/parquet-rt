@@ -8,7 +8,7 @@ export PATH="$tools:$PATH"
 dir=$(mktemp -d "$PWD/.cache/profiles.XXXXXX")
 export PQR="$PWD/.cache/portable/pqrt" LLVM_PROFILE_FILE="$dir/%m.profraw"
 .cache/portable/unit
-python3 -m unittest discover -v conformance
+python3 -m conformance.report
 llvm-profdata merge -sparse "$dir"/*.profraw -o "$dir/merged"
 coverage=(-instr-profile="$dir/merged" .cache/portable/unit -object "$PQR" -ignore-filename-regex='(tests|main)\.rs$')
 llvm-cov report "${coverage[@]}"

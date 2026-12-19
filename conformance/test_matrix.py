@@ -52,6 +52,11 @@ class Matrix(unittest.TestCase):
             for writer in ENGINES:
                 path = folder / f"{writer}.parquet"
                 with self.subTest(writer=writer, reader="pyarrow"):
+                    meta = pq.ParquetFile(path)
+                    if writer == "duckdb":
+                        self.assertEqual(meta.schema.column(0).converted_type, "INT_64")
+                    if writer == "rattle":
+                        run(RS, "check", path, "257", "2", "100", "19")
                     t = pq.read_table(path, page_checksum_verification=True)
                     self.assertEqual(t.column_names, names)
                     self.assertEqual(t.schema.types, [pa.int64()] * 2)

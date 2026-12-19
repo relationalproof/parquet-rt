@@ -1,0 +1,45 @@
+# The runner reads all named enums/unions directly from parquet.thrift.
+# Unlisted capabilities stay visible, with an empty evidence cell.
+groups = ["Type", "FieldRepetitionType", "LogicalType", "ConvertedType", "Encoding",
+          "CompressionCodec", "PageType", "ColumnOrder", "EncryptionAlgorithm"]
+metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
+            "ColumnMetaData.statistics", "ColumnMetaData.bloom_filter_offset",
+            "ColumnChunk.column_index_offset", "ColumnChunk.offset_index_offset",
+            "RowGroup.sorting_columns", "SchemaElement.field_id"]
+
+[read]
+"Type.INT32" = "test_apache_int32_checksums"
+"Type.INT64" = "test_five_engines"
+"ConvertedType.INT_64" = "test_five_engines"
+"FieldRepetitionType.REQUIRED" = "test_empty_pages"
+"FieldRepetitionType.OPTIONAL" = "test_null_page"
+"Encoding.PLAIN" = "test_five_engines"
+"Encoding.RLE" = "test_nullable_round_trips"
+"CompressionCodec.UNCOMPRESSED" = "test_five_engines"
+"PageType.DATA_PAGE" = "test_empty_pages"
+"PageType.DATA_PAGE_V2" = "test_empty_pages"
+"FileMetaData.version" = "test_file_version"
+"FileMetaData.row_groups" = "test_generated_tables"
+"PageHeader.crc" = "test_checksum"
+
+[write]
+"Type.INT64" = "test_five_engines"
+"FieldRepetitionType.REQUIRED" = "test_five_engines"
+"Encoding.PLAIN" = "test_five_engines"
+"CompressionCodec.UNCOMPRESSED" = "test_five_engines"
+"PageType.DATA_PAGE" = "test_five_engines"
+"FileMetaData.version" = "test_file_version"
+"FileMetaData.row_groups" = "test_generated_tables"
+
+# These are scoped properties. The list is a roadmap, not all Parquet semantics.
+[proof]
+"File metadata version predicate" = "bounds.known_version"
+"Overflow-free offset plus length check" = "bounds.contains"
+"Positive INT64 writer page size fits i32" = "plain.page_size"
+"Compact Protocol parser totality" = ""
+"Hybrid levels reproduce validity" = ""
+"PLAIN integer values round-trip" = ""
+"Checksum matches the CRC-32 specification" = ""
+"Reader returns the table specified by valid input bytes" = ""
+"Writer produces valid Parquet with equivalent values" = ""
+"Whole-file round-trip preserves the input table" = ""

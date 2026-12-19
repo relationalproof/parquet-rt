@@ -21,6 +21,19 @@ ONE = bytes.fromhex("""
 
 
 class Wire(unittest.TestCase):
+    def test_file_version(self):
+        with tempfile.TemporaryDirectory() as d:
+            raw, pq_file = Path(d) / "one.raw", Path(d) / "one.parquet"
+            raw.write_bytes(struct.pack("<q", 1))
+            subprocess.run([PQR, "write", raw, pq_file, "1", "1", "1", "1"],
+                           check=True, stdout=subprocess.DEVNULL)
+            self.assertEqual(pq_file.read_bytes(), ONE)
+            for v in (1, 2):
+                data = bytearray(ONE)
+                data[30] = 2 * v
+                pq_file.write_bytes(data)
+                self.assertEqual(decode(pq_file), raw.read_bytes())
+
     def test_corrupt_metadata(self):
         changes = [
             (10, 0x1c, "wrong page header"), (32, 0x1c, "empty schema"),
