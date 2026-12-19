@@ -8,7 +8,7 @@ import tomllib
 import unittest
 
 from conformance.performance import performance
-from conformance.thrift import inventory
+from conformance.thrift import inventory, expand_evidence
 from conformance.test_compatible import COMPATIBLE
 from conformance.test_crypto import FILES as ENCRYPTED_FILES
 from conformance.test_corpus import BAD_CRC, GOLDEN, PHYSICAL_CRC, REJECTIONS, scan
@@ -19,7 +19,10 @@ from conformance.test_pages import ROOT, CORPUS, PQR
 
 SPEC = ROOT / ".cache/parquet-format"
 THRIFT = "src/main/thrift/parquet.thrift"
-FEATURES = tomllib.loads((ROOT / "conformance/features.toml").read_text())
+FEATURES = expand_evidence(tomllib.loads((ROOT / "conformance/features.toml").read_text()))
+SCHEMA_ONLY = ("LogicalType.", "ConvertedType.", "TimeType.", "TimeUnit.", "TimestampType.",
+               "DecimalType.", "IntType.", "VariantType.", "GeometryType.", "GeographyType.",
+               "EdgeInterpolationAlgorithm.", "SchemaElement.")
 
 
 class Results(unittest.TextTestResult):
@@ -56,7 +59,7 @@ def features(passed):
         cols = []
         for direction in ("read", "write"):
             test = FEATURES[direction].get(key)
-            scope = "schema only · " if key.startswith(("LogicalType.", "ConvertedType.")) else ""
+            scope = "schema only · " if key.startswith(SCHEMA_ONLY) else ""
             cols.append(f"[{scope}{test}](../{passed[test]})" if test else "—")
         rows.append(f"| `{key}` | {all_members[key]} | {cols[0]} | {cols[1]} |")
     rev = revision(SPEC)
@@ -84,11 +87,14 @@ leaves its payload unspecified. It does not establish page index lookup.
 Encryption entries exercise encrypted V1 pages. [Additional tests](../conformance/test_crypto.py)
 cover signed footers and PyArrow V2. Encrypted auxiliary indexes and Bloom
 filters are omitted. See [provider requirements and limits](../README.md#modular-encryption).
-Physical rewrites preserve known column order tags and single-group sorting
-keys. They drop sorting keys when merging groups. Reader checks for page indexes cover
-locations and bounds. The V2 integer writer test verifies page bounds, counts and
-offsets with arrow-rs. Split-block Bloom filters are checked against Apache bytes
-and arrow-rs membership queries. Neither direction tests pruning or ordering comparisons.
+The [IDL checks](../conformance/test_idl.py) parse wire fields independently.
+Some read links check the resulting values after decoding. Property rewrites
+copy supported statistics and sorting metadata from trusted row groups.
+The V2 integer writer emits ColumnIndex statistics instead of duplicating
+them in the page header. It omits byte-array lengths and NaN counts.
+The [scan tests](../conformance/test_scan.py) check signed range pruning,
+skipped CRCs and Bloom false positives. They assume truthful metadata.
+External column chunks remain unsupported.
 
 | Member | Declaration | Reader evidence | Writer evidence |
 |---|---|---|---|

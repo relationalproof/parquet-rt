@@ -24,3 +24,16 @@ class Inventory(unittest.TestCase):
                      "struct X {} struct X {}"):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 inventory(text)
+
+    def test_shared_evidence(self):
+        from conformance.thrift import expand_evidence
+        block = {"members": ["A.one", "A.two"], "read": "test_reader"}
+        for bad in (block, {"members": []}, {"members": ["A.one"], "typo": "test_x"},
+                    {"members": ["A.two"], "write": ""}):
+            with self.assertRaises(ValueError):
+                expand_evidence(dict(evidence=[block, bad], metadata=[], read={}, write={}))
+        other = {"members": ["A.one"], "write": "test_writer"}
+        catalog = expand_evidence(dict(evidence=[block, other], metadata=[], read={}, write={}))
+        self.assertEqual(catalog["metadata"], ["A.one", "A.two"])
+        self.assertEqual(catalog["read"], {"A.one": "test_reader", "A.two": "test_reader"})
+        self.assertEqual(catalog["write"], {"A.one": "test_writer"})

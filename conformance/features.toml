@@ -197,3 +197,160 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
 "Reader returns the table specified by valid input bytes" = ""
 "Writer produces valid Parquet with equivalent values" = ""
 "Whole-file round-trip preserves the input table" = ""
+
+# Enumerate shared assertions once. The report rejects duplicate links.
+[[evidence]]
+members = [
+  "FileMetaData.schema", "FileMetaData.num_rows", "SchemaElement.type",
+  "SchemaElement.repetition_type", "SchemaElement.name", "SchemaElement.num_children",
+  "RowGroup.columns", "RowGroup.num_rows", "RowGroup.total_byte_size",
+  "ColumnChunk.meta_data", "ColumnMetaData.type", "ColumnMetaData.path_in_schema",
+  "ColumnMetaData.codec", "ColumnMetaData.num_values", "ColumnMetaData.total_uncompressed_size",
+  "ColumnMetaData.total_compressed_size", "ColumnMetaData.data_page_offset",
+  "PageHeader.type", "PageHeader.uncompressed_page_size", "PageHeader.compressed_page_size",
+  "PageHeader.data_page_header", "DataPageHeader.num_values", "DataPageHeader.encoding",
+  "DataPageHeader.definition_level_encoding", "DataPageHeader.repetition_level_encoding",
+]
+read = "test_dense_wire_fields"
+write = "test_dense_wire_fields"
+
+[[evidence]]
+members = ["ColumnChunk.file_offset", "ColumnMetaData.encodings"]
+read = "test_footer_properties"
+write = "test_dense_wire_fields"
+
+[[evidence]]
+members = ["PageHeader.dictionary_page_header", "DictionaryPageHeader.num_values",
+           "DictionaryPageHeader.encoding", "ColumnMetaData.dictionary_page_offset"]
+read = "test_dictionary_wire_fields"
+write = "test_dictionary_wire_fields"
+
+[[evidence]]
+members = ["DictionaryPageHeader.is_sorted"]
+read = "test_dictionary_order"
+write = "test_dictionary_order"
+
+[[evidence]]
+members = ["PageHeader.data_page_header_v2", "DataPageHeaderV2.num_values",
+           "DataPageHeaderV2.num_nulls", "DataPageHeaderV2.num_rows", "DataPageHeaderV2.encoding",
+           "DataPageHeaderV2.definition_levels_byte_length",
+           "DataPageHeaderV2.repetition_levels_byte_length", "DataPageHeaderV2.is_compressed"]
+read = "test_v2_wire_fields"
+write = "test_v2_wire_fields"
+
+[[evidence]]
+members = ["DataPageHeader.statistics"]
+read = "test_page_headers"
+write = "test_property_rewrite"
+
+[[evidence]]
+members = ["DataPageHeaderV2.statistics"]
+read = "test_page_headers"
+
+[[evidence]]
+members = ["BoundaryOrder.UNORDERED", "BoundaryOrder.ASCENDING", "BoundaryOrder.DESCENDING",
+           "ColumnIndex.null_pages", "ColumnIndex.min_values", "ColumnIndex.max_values",
+           "ColumnIndex.boundary_order", "ColumnIndex.null_counts",
+           "ColumnIndex.repetition_level_histograms", "ColumnIndex.definition_level_histograms",
+           "PageLocation.offset", "PageLocation.compressed_page_size", "PageLocation.first_row_index",
+           "OffsetIndex.page_locations"]
+read = "test_read_page_indexes"
+write = "test_ordered_index_writer"
+
+[[evidence]]
+members = ["ColumnIndex.nan_counts"]
+read = "test_optional_index_fields"
+
+[[evidence]]
+members = ["OffsetIndex.unencoded_byte_array_data_bytes"]
+read = "test_read_page_indexes"
+
+[[evidence]]
+members = ["ColumnChunk.offset_index_length", "ColumnChunk.column_index_length"]
+read = "test_footer_details"
+write = "test_ordered_index_writer"
+
+[[evidence]]
+members = ["RowGroup.file_offset", "RowGroup.total_compressed_size", "RowGroup.ordinal",
+           "PageEncodingStats.page_type", "PageEncodingStats.encoding", "PageEncodingStats.count",
+           "ColumnMetaData.encoding_stats"]
+read = "test_footer_properties"
+write = "test_ordered_index_writer"
+
+[[evidence]]
+members = ["ColumnMetaData.size_statistics", "SizeStatistics.unencoded_byte_array_data_bytes",
+           "SizeStatistics.repetition_level_histogram", "SizeStatistics.definition_level_histogram",
+           "FileMetaData.key_value_metadata", "FileMetaData.created_by",
+           "ColumnMetaData.key_value_metadata", "KeyValue.key", "KeyValue.value", "Statistics.max",
+           "Statistics.min", "Statistics.distinct_count", "Statistics.nan_count",
+           "Statistics.is_max_value_exact", "Statistics.is_min_value_exact"]
+read = "test_footer_properties"
+write = "test_property_rewrite"
+
+[[evidence]]
+members = ["Statistics.null_count", "Statistics.min_value", "Statistics.max_value"]
+read = "test_footer_details"
+write = "test_write_indexes"
+
+[[evidence]]
+members = ["SortingColumn.column_idx", "SortingColumn.descending", "SortingColumn.nulls_first"]
+read = "test_footer_details"
+write = "test_rewrite_ordering"
+
+[[evidence]]
+members = ["FileMetaData.column_orders"]
+read = "test_rewrite_ordering"
+write = "test_rewrite_ordering"
+
+[[evidence]]
+members = ["ColumnMetaData.geospatial_statistics", "GeospatialStatistics.bbox",
+           "GeospatialStatistics.geospatial_types", "BoundingBox.xmin", "BoundingBox.xmax",
+           "BoundingBox.ymin", "BoundingBox.ymax", "BoundingBox.zmin", "BoundingBox.zmax",
+           "BoundingBox.mmin", "BoundingBox.mmax"]
+read = "test_geospatial_statistics"
+write = "test_geo_rewrite"
+
+[[evidence]]
+members = ["BloomFilterAlgorithm.BLOCK", "BloomFilterHash.XXHASH", "BloomFilterCompression.UNCOMPRESSED",
+           "BloomFilterHeader.numBytes", "BloomFilterHeader.algorithm", "BloomFilterHeader.hash",
+           "BloomFilterHeader.compression", "ColumnMetaData.bloom_filter_length"]
+read = "test_bloom_group_pruning"
+write = "test_bloom_group_pruning"
+
+[[evidence]]
+members = ["PageHeader.index_page_header"]
+read = "test_skip_index_page"
+write = "test_write_index_page"
+
+[[evidence]]
+members = ["ColumnMetaData.index_page_offset"]
+read = "test_write_index_page"
+write = "test_write_index_page"
+
+[[evidence]]
+members = ["SchemaElement.type_length", "SchemaElement.converted_type", "SchemaElement.scale",
+           "SchemaElement.precision", "SchemaElement.logicalType", "DecimalType.scale",
+           "DecimalType.precision", "TimeUnit.MILLIS", "TimeUnit.MICROS", "TimeUnit.NANOS",
+           "TimestampType.isAdjustedToUTC", "TimestampType.unit", "TimeType.isAdjustedToUTC",
+           "TimeType.unit", "IntType.bitWidth", "IntType.isSigned"]
+read = "test_schema_annotations"
+write = "test_schema_annotations"
+
+[[evidence]]
+members = ["VariantType.specification_version", "GeometryType.crs", "GeographyType.crs",
+           "GeographyType.algorithm", "EdgeInterpolationAlgorithm.SPHERICAL",
+           "EdgeInterpolationAlgorithm.VINCENTY", "EdgeInterpolationAlgorithm.THOMAS",
+           "EdgeInterpolationAlgorithm.ANDOYER", "EdgeInterpolationAlgorithm.KARNEY"]
+read = "test_extended_annotations"
+write = "test_extended_annotations"
+
+[[evidence]]
+members = ["EncryptionWithColumnKey.path_in_schema", "EncryptionWithColumnKey.key_metadata",
+           "ColumnCryptoMetaData.ENCRYPTION_WITH_FOOTER_KEY", "ColumnCryptoMetaData.ENCRYPTION_WITH_COLUMN_KEY",
+           "ColumnChunk.crypto_metadata", "ColumnChunk.encrypted_column_metadata",
+           "AesGcmV1.aad_prefix", "AesGcmV1.aad_file_unique", "AesGcmV1.supply_aad_prefix",
+           "AesGcmCtrV1.aad_prefix", "AesGcmCtrV1.aad_file_unique", "AesGcmCtrV1.supply_aad_prefix",
+           "FileMetaData.encryption_algorithm", "FileMetaData.footer_signing_key_metadata",
+           "FileCryptoMetaData.encryption_algorithm", "FileCryptoMetaData.key_metadata"]
+read = "test_crypto_metadata"
+write = "test_crypto_metadata"

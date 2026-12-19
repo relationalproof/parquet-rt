@@ -30,3 +30,19 @@ def inventory(text):
             names.append(name)
         groups[group] = kind, names
     return groups
+
+
+def expand_evidence(catalog):
+    """Expand groups of assertions into the same per-direction mapping as individual tests."""
+    for item in catalog.get("evidence", []):
+        directions = item.keys() - {"members"}
+        if not directions or not directions <= {"read", "write"} or not item.get("members"):
+            raise ValueError("invalid evidence block")
+        for key in item["members"]:
+            if key not in catalog["metadata"]:
+                catalog["metadata"].append(key)
+            for direction in directions:
+                if key in catalog[direction] or not item[direction]:
+                    raise ValueError(f"duplicate or empty {direction} test for {key}")
+                catalog[direction][key] = item[direction]
+    return catalog

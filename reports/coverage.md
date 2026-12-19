@@ -2,12 +2,12 @@
 
 Reference [parquet-format 2.14.0](https://github.com/apache/parquet-format/blob/04d56f291ff963e98bc37ab8100e2fc133ff583c/src/main/thrift/parquet.thrift).
 The inventory includes every member of 69 Thrift declarations.
-Of 239 enum values, union arms and struct fields, 87 have linked read tests
-and 87 have linked write tests. Each link covers the **tested subset** only.
+Of 239 enum values, union arms and struct fields, 238 have linked read tests
+and 235 have linked write tests. Each link covers the **tested subset** only.
 An empty marker struct contributes no fields. Counts include legacy features and
 do not measure a percentage of the full standard. See [scope](../README.md).
 
-The first 87 rows come from the groups and fields selected in
+The first 238 rows come from the groups and fields selected in
 [features.toml](../conformance/features.toml). Remaining members follow in
 declaration order. A dash means no direct test mapping. Tests may exercise
 those fields indirectly. The inventory includes no behavioral rules from prose.
@@ -22,11 +22,14 @@ leaves its payload unspecified. It does not establish page index lookup.
 Encryption entries exercise encrypted V1 pages. [Additional tests](../conformance/test_crypto.py)
 cover signed footers and PyArrow V2. Encrypted auxiliary indexes and Bloom
 filters are omitted. See [provider requirements and limits](../README.md#modular-encryption).
-Physical rewrites preserve known column order tags and single-group sorting
-keys. They drop sorting keys when merging groups. Reader checks for page indexes cover
-locations and bounds. The V2 integer writer test verifies page bounds, counts and
-offsets with arrow-rs. Split-block Bloom filters are checked against Apache bytes
-and arrow-rs membership queries. Neither direction tests pruning or ordering comparisons.
+The [IDL checks](../conformance/test_idl.py) parse wire fields independently.
+Some read links check the resulting values after decoding. Property rewrites
+copy supported statistics and sorting metadata from trusted row groups.
+The V2 integer writer emits ColumnIndex statistics instead of duplicating
+them in the page header. It omits byte-array lengths and NaN counts.
+The [scan tests](../conformance/test_scan.py) check signed range pruning,
+skipped CRCs and Bloom false positives. They assume truthful metadata.
+External column chunks remain unsupported.
 
 | Member | Declaration | Reader evidence | Writer evidence |
 |---|---|---|---|
@@ -116,156 +119,156 @@ and arrow-rs membership queries. Neither direction tests pruning or ordering com
 | `ColumnChunk.column_index_offset` | struct | [test_footer_details](../conformance/test_metadata.py) | [test_write_indexes](../conformance/test_writer.py) |
 | `ColumnChunk.offset_index_offset` | struct | [test_footer_details](../conformance/test_metadata.py) | [test_write_indexes](../conformance/test_writer.py) |
 | `RowGroup.sorting_columns` | struct | [test_footer_details](../conformance/test_metadata.py) | [test_rewrite_ordering](../conformance/test_metadata.py) |
-| `SchemaElement.field_id` | struct | [test_schema_annotations](../conformance/test_annotations.py) | [test_schema_annotations](../conformance/test_annotations.py) |
-| `SizeStatistics.unencoded_byte_array_data_bytes` | struct | — | — |
-| `SizeStatistics.repetition_level_histogram` | struct | — | — |
-| `SizeStatistics.definition_level_histogram` | struct | — | — |
-| `BoundingBox.xmin` | struct | — | — |
-| `BoundingBox.xmax` | struct | — | — |
-| `BoundingBox.ymin` | struct | — | — |
-| `BoundingBox.ymax` | struct | — | — |
-| `BoundingBox.zmin` | struct | — | — |
-| `BoundingBox.zmax` | struct | — | — |
-| `BoundingBox.mmin` | struct | — | — |
-| `BoundingBox.mmax` | struct | — | — |
-| `GeospatialStatistics.bbox` | struct | — | — |
-| `GeospatialStatistics.geospatial_types` | struct | — | — |
-| `Statistics.max` | struct | — | — |
-| `Statistics.min` | struct | — | — |
-| `Statistics.null_count` | struct | — | — |
-| `Statistics.distinct_count` | struct | — | — |
-| `Statistics.max_value` | struct | — | — |
-| `Statistics.min_value` | struct | — | — |
-| `Statistics.is_max_value_exact` | struct | — | — |
-| `Statistics.is_min_value_exact` | struct | — | — |
-| `Statistics.nan_count` | struct | — | — |
-| `DecimalType.scale` | struct | — | — |
-| `DecimalType.precision` | struct | — | — |
-| `TimeUnit.MILLIS` | union | — | — |
-| `TimeUnit.MICROS` | union | — | — |
-| `TimeUnit.NANOS` | union | — | — |
-| `TimestampType.isAdjustedToUTC` | struct | — | — |
-| `TimestampType.unit` | struct | — | — |
-| `TimeType.isAdjustedToUTC` | struct | — | — |
-| `TimeType.unit` | struct | — | — |
-| `IntType.bitWidth` | struct | — | — |
-| `IntType.isSigned` | struct | — | — |
-| `VariantType.specification_version` | struct | — | — |
-| `EdgeInterpolationAlgorithm.SPHERICAL` | enum | — | — |
-| `EdgeInterpolationAlgorithm.VINCENTY` | enum | — | — |
-| `EdgeInterpolationAlgorithm.THOMAS` | enum | — | — |
-| `EdgeInterpolationAlgorithm.ANDOYER` | enum | — | — |
-| `EdgeInterpolationAlgorithm.KARNEY` | enum | — | — |
-| `GeometryType.crs` | struct | — | — |
-| `GeographyType.crs` | struct | — | — |
-| `GeographyType.algorithm` | struct | — | — |
-| `SchemaElement.type` | struct | — | — |
-| `SchemaElement.type_length` | struct | — | — |
-| `SchemaElement.repetition_type` | struct | — | — |
-| `SchemaElement.name` | struct | — | — |
-| `SchemaElement.num_children` | struct | — | — |
-| `SchemaElement.converted_type` | struct | — | — |
-| `SchemaElement.scale` | struct | — | — |
-| `SchemaElement.precision` | struct | — | — |
-| `SchemaElement.logicalType` | struct | — | — |
-| `BoundaryOrder.UNORDERED` | enum | — | — |
-| `BoundaryOrder.ASCENDING` | enum | — | — |
-| `BoundaryOrder.DESCENDING` | enum | — | — |
-| `DataPageHeader.num_values` | struct | — | — |
-| `DataPageHeader.encoding` | struct | — | — |
-| `DataPageHeader.definition_level_encoding` | struct | — | — |
-| `DataPageHeader.repetition_level_encoding` | struct | — | — |
-| `DataPageHeader.statistics` | struct | — | — |
-| `DictionaryPageHeader.num_values` | struct | — | — |
-| `DictionaryPageHeader.encoding` | struct | — | — |
-| `DictionaryPageHeader.is_sorted` | struct | — | — |
-| `DataPageHeaderV2.num_values` | struct | — | — |
-| `DataPageHeaderV2.num_nulls` | struct | — | — |
-| `DataPageHeaderV2.num_rows` | struct | — | — |
-| `DataPageHeaderV2.encoding` | struct | — | — |
-| `DataPageHeaderV2.definition_levels_byte_length` | struct | — | — |
-| `DataPageHeaderV2.repetition_levels_byte_length` | struct | — | — |
-| `DataPageHeaderV2.is_compressed` | struct | — | — |
-| `DataPageHeaderV2.statistics` | struct | — | — |
-| `BloomFilterAlgorithm.BLOCK` | union | — | — |
-| `BloomFilterHash.XXHASH` | union | — | — |
-| `BloomFilterCompression.UNCOMPRESSED` | union | — | — |
-| `BloomFilterHeader.numBytes` | struct | — | — |
-| `BloomFilterHeader.algorithm` | struct | — | — |
-| `BloomFilterHeader.hash` | struct | — | — |
-| `BloomFilterHeader.compression` | struct | — | — |
-| `PageHeader.type` | struct | — | — |
-| `PageHeader.uncompressed_page_size` | struct | — | — |
-| `PageHeader.compressed_page_size` | struct | — | — |
-| `PageHeader.data_page_header` | struct | — | — |
-| `PageHeader.index_page_header` | struct | — | — |
-| `PageHeader.dictionary_page_header` | struct | — | — |
-| `PageHeader.data_page_header_v2` | struct | — | — |
-| `KeyValue.key` | struct | — | — |
-| `KeyValue.value` | struct | — | — |
-| `SortingColumn.column_idx` | struct | — | — |
-| `SortingColumn.descending` | struct | — | — |
-| `SortingColumn.nulls_first` | struct | — | — |
-| `PageEncodingStats.page_type` | struct | — | — |
-| `PageEncodingStats.encoding` | struct | — | — |
-| `PageEncodingStats.count` | struct | — | — |
-| `ColumnMetaData.type` | struct | — | — |
-| `ColumnMetaData.encodings` | struct | — | — |
-| `ColumnMetaData.path_in_schema` | struct | — | — |
-| `ColumnMetaData.codec` | struct | — | — |
-| `ColumnMetaData.num_values` | struct | — | — |
-| `ColumnMetaData.total_uncompressed_size` | struct | — | — |
-| `ColumnMetaData.total_compressed_size` | struct | — | — |
-| `ColumnMetaData.key_value_metadata` | struct | — | — |
-| `ColumnMetaData.data_page_offset` | struct | — | — |
-| `ColumnMetaData.index_page_offset` | struct | — | — |
-| `ColumnMetaData.dictionary_page_offset` | struct | — | — |
-| `ColumnMetaData.encoding_stats` | struct | — | — |
-| `ColumnMetaData.bloom_filter_length` | struct | — | — |
-| `ColumnMetaData.size_statistics` | struct | — | — |
-| `ColumnMetaData.geospatial_statistics` | struct | — | — |
-| `EncryptionWithColumnKey.path_in_schema` | struct | — | — |
-| `EncryptionWithColumnKey.key_metadata` | struct | — | — |
-| `ColumnCryptoMetaData.ENCRYPTION_WITH_FOOTER_KEY` | union | — | — |
-| `ColumnCryptoMetaData.ENCRYPTION_WITH_COLUMN_KEY` | union | — | — |
+| `SchemaElement.field_id` | struct | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `FileMetaData.schema` | struct | [test_dense_wire_fields](../conformance/test_idl.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `FileMetaData.num_rows` | struct | [test_dense_wire_fields](../conformance/test_idl.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `SchemaElement.type` | struct | [schema only · test_dense_wire_fields](../conformance/test_idl.py) | [schema only · test_dense_wire_fields](../conformance/test_idl.py) |
+| `SchemaElement.repetition_type` | struct | [schema only · test_dense_wire_fields](../conformance/test_idl.py) | [schema only · test_dense_wire_fields](../conformance/test_idl.py) |
+| `SchemaElement.name` | struct | [schema only · test_dense_wire_fields](../conformance/test_idl.py) | [schema only · test_dense_wire_fields](../conformance/test_idl.py) |
+| `SchemaElement.num_children` | struct | [schema only · test_dense_wire_fields](../conformance/test_idl.py) | [schema only · test_dense_wire_fields](../conformance/test_idl.py) |
+| `RowGroup.columns` | struct | [test_dense_wire_fields](../conformance/test_idl.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `RowGroup.num_rows` | struct | [test_dense_wire_fields](../conformance/test_idl.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `RowGroup.total_byte_size` | struct | [test_dense_wire_fields](../conformance/test_idl.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `ColumnChunk.meta_data` | struct | [test_dense_wire_fields](../conformance/test_idl.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `ColumnMetaData.type` | struct | [test_dense_wire_fields](../conformance/test_idl.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `ColumnMetaData.path_in_schema` | struct | [test_dense_wire_fields](../conformance/test_idl.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `ColumnMetaData.codec` | struct | [test_dense_wire_fields](../conformance/test_idl.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `ColumnMetaData.num_values` | struct | [test_dense_wire_fields](../conformance/test_idl.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `ColumnMetaData.total_uncompressed_size` | struct | [test_dense_wire_fields](../conformance/test_idl.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `ColumnMetaData.total_compressed_size` | struct | [test_dense_wire_fields](../conformance/test_idl.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `ColumnMetaData.data_page_offset` | struct | [test_dense_wire_fields](../conformance/test_idl.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `PageHeader.type` | struct | [test_dense_wire_fields](../conformance/test_idl.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `PageHeader.uncompressed_page_size` | struct | [test_dense_wire_fields](../conformance/test_idl.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `PageHeader.compressed_page_size` | struct | [test_dense_wire_fields](../conformance/test_idl.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `PageHeader.data_page_header` | struct | [test_dense_wire_fields](../conformance/test_idl.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `DataPageHeader.num_values` | struct | [test_dense_wire_fields](../conformance/test_idl.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `DataPageHeader.encoding` | struct | [test_dense_wire_fields](../conformance/test_idl.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `DataPageHeader.definition_level_encoding` | struct | [test_dense_wire_fields](../conformance/test_idl.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `DataPageHeader.repetition_level_encoding` | struct | [test_dense_wire_fields](../conformance/test_idl.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `ColumnChunk.file_offset` | struct | [test_footer_properties](../conformance/test_details.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `ColumnMetaData.encodings` | struct | [test_footer_properties](../conformance/test_details.py) | [test_dense_wire_fields](../conformance/test_idl.py) |
+| `PageHeader.dictionary_page_header` | struct | [test_dictionary_wire_fields](../conformance/test_idl.py) | [test_dictionary_wire_fields](../conformance/test_idl.py) |
+| `DictionaryPageHeader.num_values` | struct | [test_dictionary_wire_fields](../conformance/test_idl.py) | [test_dictionary_wire_fields](../conformance/test_idl.py) |
+| `DictionaryPageHeader.encoding` | struct | [test_dictionary_wire_fields](../conformance/test_idl.py) | [test_dictionary_wire_fields](../conformance/test_idl.py) |
+| `ColumnMetaData.dictionary_page_offset` | struct | [test_dictionary_wire_fields](../conformance/test_idl.py) | [test_dictionary_wire_fields](../conformance/test_idl.py) |
+| `DictionaryPageHeader.is_sorted` | struct | [test_dictionary_order](../conformance/test_idl.py) | [test_dictionary_order](../conformance/test_idl.py) |
+| `PageHeader.data_page_header_v2` | struct | [test_v2_wire_fields](../conformance/test_idl.py) | [test_v2_wire_fields](../conformance/test_idl.py) |
+| `DataPageHeaderV2.num_values` | struct | [test_v2_wire_fields](../conformance/test_idl.py) | [test_v2_wire_fields](../conformance/test_idl.py) |
+| `DataPageHeaderV2.num_nulls` | struct | [test_v2_wire_fields](../conformance/test_idl.py) | [test_v2_wire_fields](../conformance/test_idl.py) |
+| `DataPageHeaderV2.num_rows` | struct | [test_v2_wire_fields](../conformance/test_idl.py) | [test_v2_wire_fields](../conformance/test_idl.py) |
+| `DataPageHeaderV2.encoding` | struct | [test_v2_wire_fields](../conformance/test_idl.py) | [test_v2_wire_fields](../conformance/test_idl.py) |
+| `DataPageHeaderV2.definition_levels_byte_length` | struct | [test_v2_wire_fields](../conformance/test_idl.py) | [test_v2_wire_fields](../conformance/test_idl.py) |
+| `DataPageHeaderV2.repetition_levels_byte_length` | struct | [test_v2_wire_fields](../conformance/test_idl.py) | [test_v2_wire_fields](../conformance/test_idl.py) |
+| `DataPageHeaderV2.is_compressed` | struct | [test_v2_wire_fields](../conformance/test_idl.py) | [test_v2_wire_fields](../conformance/test_idl.py) |
+| `DataPageHeader.statistics` | struct | [test_page_headers](../conformance/test_idl.py) | [test_property_rewrite](../conformance/test_properties.py) |
+| `DataPageHeaderV2.statistics` | struct | [test_page_headers](../conformance/test_idl.py) | — |
+| `BoundaryOrder.UNORDERED` | enum | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `BoundaryOrder.ASCENDING` | enum | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `BoundaryOrder.DESCENDING` | enum | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `ColumnIndex.null_pages` | struct | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `ColumnIndex.min_values` | struct | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `ColumnIndex.max_values` | struct | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `ColumnIndex.boundary_order` | struct | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `ColumnIndex.null_counts` | struct | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `ColumnIndex.repetition_level_histograms` | struct | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `ColumnIndex.definition_level_histograms` | struct | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `PageLocation.offset` | struct | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `PageLocation.compressed_page_size` | struct | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `PageLocation.first_row_index` | struct | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `OffsetIndex.page_locations` | struct | [test_read_page_indexes](../conformance/test_page_index.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `ColumnIndex.nan_counts` | struct | [test_optional_index_fields](../conformance/test_page_index.py) | — |
+| `OffsetIndex.unencoded_byte_array_data_bytes` | struct | [test_read_page_indexes](../conformance/test_page_index.py) | — |
+| `ColumnChunk.offset_index_length` | struct | [test_footer_details](../conformance/test_metadata.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `ColumnChunk.column_index_length` | struct | [test_footer_details](../conformance/test_metadata.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `RowGroup.file_offset` | struct | [test_footer_properties](../conformance/test_details.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `RowGroup.total_compressed_size` | struct | [test_footer_properties](../conformance/test_details.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `RowGroup.ordinal` | struct | [test_footer_properties](../conformance/test_details.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `PageEncodingStats.page_type` | struct | [test_footer_properties](../conformance/test_details.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `PageEncodingStats.encoding` | struct | [test_footer_properties](../conformance/test_details.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `PageEncodingStats.count` | struct | [test_footer_properties](../conformance/test_details.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `ColumnMetaData.encoding_stats` | struct | [test_footer_properties](../conformance/test_details.py) | [test_ordered_index_writer](../conformance/test_page_index.py) |
+| `ColumnMetaData.size_statistics` | struct | [test_footer_properties](../conformance/test_details.py) | [test_property_rewrite](../conformance/test_properties.py) |
+| `SizeStatistics.unencoded_byte_array_data_bytes` | struct | [test_footer_properties](../conformance/test_details.py) | [test_property_rewrite](../conformance/test_properties.py) |
+| `SizeStatistics.repetition_level_histogram` | struct | [test_footer_properties](../conformance/test_details.py) | [test_property_rewrite](../conformance/test_properties.py) |
+| `SizeStatistics.definition_level_histogram` | struct | [test_footer_properties](../conformance/test_details.py) | [test_property_rewrite](../conformance/test_properties.py) |
+| `FileMetaData.key_value_metadata` | struct | [test_footer_properties](../conformance/test_details.py) | [test_property_rewrite](../conformance/test_properties.py) |
+| `FileMetaData.created_by` | struct | [test_footer_properties](../conformance/test_details.py) | [test_property_rewrite](../conformance/test_properties.py) |
+| `ColumnMetaData.key_value_metadata` | struct | [test_footer_properties](../conformance/test_details.py) | [test_property_rewrite](../conformance/test_properties.py) |
+| `KeyValue.key` | struct | [test_footer_properties](../conformance/test_details.py) | [test_property_rewrite](../conformance/test_properties.py) |
+| `KeyValue.value` | struct | [test_footer_properties](../conformance/test_details.py) | [test_property_rewrite](../conformance/test_properties.py) |
+| `Statistics.max` | struct | [test_footer_properties](../conformance/test_details.py) | [test_property_rewrite](../conformance/test_properties.py) |
+| `Statistics.min` | struct | [test_footer_properties](../conformance/test_details.py) | [test_property_rewrite](../conformance/test_properties.py) |
+| `Statistics.distinct_count` | struct | [test_footer_properties](../conformance/test_details.py) | [test_property_rewrite](../conformance/test_properties.py) |
+| `Statistics.nan_count` | struct | [test_footer_properties](../conformance/test_details.py) | [test_property_rewrite](../conformance/test_properties.py) |
+| `Statistics.is_max_value_exact` | struct | [test_footer_properties](../conformance/test_details.py) | [test_property_rewrite](../conformance/test_properties.py) |
+| `Statistics.is_min_value_exact` | struct | [test_footer_properties](../conformance/test_details.py) | [test_property_rewrite](../conformance/test_properties.py) |
+| `Statistics.null_count` | struct | [test_footer_details](../conformance/test_metadata.py) | [test_write_indexes](../conformance/test_writer.py) |
+| `Statistics.min_value` | struct | [test_footer_details](../conformance/test_metadata.py) | [test_write_indexes](../conformance/test_writer.py) |
+| `Statistics.max_value` | struct | [test_footer_details](../conformance/test_metadata.py) | [test_write_indexes](../conformance/test_writer.py) |
+| `SortingColumn.column_idx` | struct | [test_footer_details](../conformance/test_metadata.py) | [test_rewrite_ordering](../conformance/test_metadata.py) |
+| `SortingColumn.descending` | struct | [test_footer_details](../conformance/test_metadata.py) | [test_rewrite_ordering](../conformance/test_metadata.py) |
+| `SortingColumn.nulls_first` | struct | [test_footer_details](../conformance/test_metadata.py) | [test_rewrite_ordering](../conformance/test_metadata.py) |
+| `FileMetaData.column_orders` | struct | [test_rewrite_ordering](../conformance/test_metadata.py) | [test_rewrite_ordering](../conformance/test_metadata.py) |
+| `ColumnMetaData.geospatial_statistics` | struct | [test_geospatial_statistics](../conformance/test_details.py) | [test_geo_rewrite](../conformance/test_properties.py) |
+| `GeospatialStatistics.bbox` | struct | [test_geospatial_statistics](../conformance/test_details.py) | [test_geo_rewrite](../conformance/test_properties.py) |
+| `GeospatialStatistics.geospatial_types` | struct | [test_geospatial_statistics](../conformance/test_details.py) | [test_geo_rewrite](../conformance/test_properties.py) |
+| `BoundingBox.xmin` | struct | [test_geospatial_statistics](../conformance/test_details.py) | [test_geo_rewrite](../conformance/test_properties.py) |
+| `BoundingBox.xmax` | struct | [test_geospatial_statistics](../conformance/test_details.py) | [test_geo_rewrite](../conformance/test_properties.py) |
+| `BoundingBox.ymin` | struct | [test_geospatial_statistics](../conformance/test_details.py) | [test_geo_rewrite](../conformance/test_properties.py) |
+| `BoundingBox.ymax` | struct | [test_geospatial_statistics](../conformance/test_details.py) | [test_geo_rewrite](../conformance/test_properties.py) |
+| `BoundingBox.zmin` | struct | [test_geospatial_statistics](../conformance/test_details.py) | [test_geo_rewrite](../conformance/test_properties.py) |
+| `BoundingBox.zmax` | struct | [test_geospatial_statistics](../conformance/test_details.py) | [test_geo_rewrite](../conformance/test_properties.py) |
+| `BoundingBox.mmin` | struct | [test_geospatial_statistics](../conformance/test_details.py) | [test_geo_rewrite](../conformance/test_properties.py) |
+| `BoundingBox.mmax` | struct | [test_geospatial_statistics](../conformance/test_details.py) | [test_geo_rewrite](../conformance/test_properties.py) |
+| `BloomFilterAlgorithm.BLOCK` | union | [test_bloom_group_pruning](../conformance/test_scan.py) | [test_bloom_group_pruning](../conformance/test_scan.py) |
+| `BloomFilterHash.XXHASH` | union | [test_bloom_group_pruning](../conformance/test_scan.py) | [test_bloom_group_pruning](../conformance/test_scan.py) |
+| `BloomFilterCompression.UNCOMPRESSED` | union | [test_bloom_group_pruning](../conformance/test_scan.py) | [test_bloom_group_pruning](../conformance/test_scan.py) |
+| `BloomFilterHeader.numBytes` | struct | [test_bloom_group_pruning](../conformance/test_scan.py) | [test_bloom_group_pruning](../conformance/test_scan.py) |
+| `BloomFilterHeader.algorithm` | struct | [test_bloom_group_pruning](../conformance/test_scan.py) | [test_bloom_group_pruning](../conformance/test_scan.py) |
+| `BloomFilterHeader.hash` | struct | [test_bloom_group_pruning](../conformance/test_scan.py) | [test_bloom_group_pruning](../conformance/test_scan.py) |
+| `BloomFilterHeader.compression` | struct | [test_bloom_group_pruning](../conformance/test_scan.py) | [test_bloom_group_pruning](../conformance/test_scan.py) |
+| `ColumnMetaData.bloom_filter_length` | struct | [test_bloom_group_pruning](../conformance/test_scan.py) | [test_bloom_group_pruning](../conformance/test_scan.py) |
+| `PageHeader.index_page_header` | struct | [test_skip_index_page](../conformance/test_wire.py) | [test_write_index_page](../conformance/test_wire.py) |
+| `ColumnMetaData.index_page_offset` | struct | [test_write_index_page](../conformance/test_wire.py) | [test_write_index_page](../conformance/test_wire.py) |
+| `SchemaElement.type_length` | struct | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `SchemaElement.converted_type` | struct | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `SchemaElement.scale` | struct | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `SchemaElement.precision` | struct | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `SchemaElement.logicalType` | struct | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `DecimalType.scale` | struct | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `DecimalType.precision` | struct | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `TimeUnit.MILLIS` | union | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `TimeUnit.MICROS` | union | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `TimeUnit.NANOS` | union | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `TimestampType.isAdjustedToUTC` | struct | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `TimestampType.unit` | struct | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `TimeType.isAdjustedToUTC` | struct | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `TimeType.unit` | struct | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `IntType.bitWidth` | struct | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `IntType.isSigned` | struct | [schema only · test_schema_annotations](../conformance/test_annotations.py) | [schema only · test_schema_annotations](../conformance/test_annotations.py) |
+| `VariantType.specification_version` | struct | [schema only · test_extended_annotations](../conformance/test_annotations.py) | [schema only · test_extended_annotations](../conformance/test_annotations.py) |
+| `GeometryType.crs` | struct | [schema only · test_extended_annotations](../conformance/test_annotations.py) | [schema only · test_extended_annotations](../conformance/test_annotations.py) |
+| `GeographyType.crs` | struct | [schema only · test_extended_annotations](../conformance/test_annotations.py) | [schema only · test_extended_annotations](../conformance/test_annotations.py) |
+| `GeographyType.algorithm` | struct | [schema only · test_extended_annotations](../conformance/test_annotations.py) | [schema only · test_extended_annotations](../conformance/test_annotations.py) |
+| `EdgeInterpolationAlgorithm.SPHERICAL` | enum | [schema only · test_extended_annotations](../conformance/test_annotations.py) | [schema only · test_extended_annotations](../conformance/test_annotations.py) |
+| `EdgeInterpolationAlgorithm.VINCENTY` | enum | [schema only · test_extended_annotations](../conformance/test_annotations.py) | [schema only · test_extended_annotations](../conformance/test_annotations.py) |
+| `EdgeInterpolationAlgorithm.THOMAS` | enum | [schema only · test_extended_annotations](../conformance/test_annotations.py) | [schema only · test_extended_annotations](../conformance/test_annotations.py) |
+| `EdgeInterpolationAlgorithm.ANDOYER` | enum | [schema only · test_extended_annotations](../conformance/test_annotations.py) | [schema only · test_extended_annotations](../conformance/test_annotations.py) |
+| `EdgeInterpolationAlgorithm.KARNEY` | enum | [schema only · test_extended_annotations](../conformance/test_annotations.py) | [schema only · test_extended_annotations](../conformance/test_annotations.py) |
+| `EncryptionWithColumnKey.path_in_schema` | struct | [test_crypto_metadata](../conformance/test_crypto.py) | [test_crypto_metadata](../conformance/test_crypto.py) |
+| `EncryptionWithColumnKey.key_metadata` | struct | [test_crypto_metadata](../conformance/test_crypto.py) | [test_crypto_metadata](../conformance/test_crypto.py) |
+| `ColumnCryptoMetaData.ENCRYPTION_WITH_FOOTER_KEY` | union | [test_crypto_metadata](../conformance/test_crypto.py) | [test_crypto_metadata](../conformance/test_crypto.py) |
+| `ColumnCryptoMetaData.ENCRYPTION_WITH_COLUMN_KEY` | union | [test_crypto_metadata](../conformance/test_crypto.py) | [test_crypto_metadata](../conformance/test_crypto.py) |
+| `ColumnChunk.crypto_metadata` | struct | [test_crypto_metadata](../conformance/test_crypto.py) | [test_crypto_metadata](../conformance/test_crypto.py) |
+| `ColumnChunk.encrypted_column_metadata` | struct | [test_crypto_metadata](../conformance/test_crypto.py) | [test_crypto_metadata](../conformance/test_crypto.py) |
+| `AesGcmV1.aad_prefix` | struct | [test_crypto_metadata](../conformance/test_crypto.py) | [test_crypto_metadata](../conformance/test_crypto.py) |
+| `AesGcmV1.aad_file_unique` | struct | [test_crypto_metadata](../conformance/test_crypto.py) | [test_crypto_metadata](../conformance/test_crypto.py) |
+| `AesGcmV1.supply_aad_prefix` | struct | [test_crypto_metadata](../conformance/test_crypto.py) | [test_crypto_metadata](../conformance/test_crypto.py) |
+| `AesGcmCtrV1.aad_prefix` | struct | [test_crypto_metadata](../conformance/test_crypto.py) | [test_crypto_metadata](../conformance/test_crypto.py) |
+| `AesGcmCtrV1.aad_file_unique` | struct | [test_crypto_metadata](../conformance/test_crypto.py) | [test_crypto_metadata](../conformance/test_crypto.py) |
+| `AesGcmCtrV1.supply_aad_prefix` | struct | [test_crypto_metadata](../conformance/test_crypto.py) | [test_crypto_metadata](../conformance/test_crypto.py) |
+| `FileMetaData.encryption_algorithm` | struct | [test_crypto_metadata](../conformance/test_crypto.py) | [test_crypto_metadata](../conformance/test_crypto.py) |
+| `FileMetaData.footer_signing_key_metadata` | struct | [test_crypto_metadata](../conformance/test_crypto.py) | [test_crypto_metadata](../conformance/test_crypto.py) |
+| `FileCryptoMetaData.encryption_algorithm` | struct | [test_crypto_metadata](../conformance/test_crypto.py) | [test_crypto_metadata](../conformance/test_crypto.py) |
+| `FileCryptoMetaData.key_metadata` | struct | [test_crypto_metadata](../conformance/test_crypto.py) | [test_crypto_metadata](../conformance/test_crypto.py) |
 | `ColumnChunk.file_path` | struct | — | — |
-| `ColumnChunk.file_offset` | struct | — | — |
-| `ColumnChunk.meta_data` | struct | — | — |
-| `ColumnChunk.offset_index_length` | struct | — | — |
-| `ColumnChunk.column_index_length` | struct | — | — |
-| `ColumnChunk.crypto_metadata` | struct | — | — |
-| `ColumnChunk.encrypted_column_metadata` | struct | — | — |
-| `RowGroup.columns` | struct | — | — |
-| `RowGroup.total_byte_size` | struct | — | — |
-| `RowGroup.num_rows` | struct | — | — |
-| `RowGroup.file_offset` | struct | — | — |
-| `RowGroup.total_compressed_size` | struct | — | — |
-| `RowGroup.ordinal` | struct | — | — |
-| `PageLocation.offset` | struct | — | — |
-| `PageLocation.compressed_page_size` | struct | — | — |
-| `PageLocation.first_row_index` | struct | — | — |
-| `OffsetIndex.page_locations` | struct | — | — |
-| `OffsetIndex.unencoded_byte_array_data_bytes` | struct | — | — |
-| `ColumnIndex.null_pages` | struct | — | — |
-| `ColumnIndex.min_values` | struct | — | — |
-| `ColumnIndex.max_values` | struct | — | — |
-| `ColumnIndex.boundary_order` | struct | — | — |
-| `ColumnIndex.null_counts` | struct | — | — |
-| `ColumnIndex.repetition_level_histograms` | struct | — | — |
-| `ColumnIndex.definition_level_histograms` | struct | — | — |
-| `ColumnIndex.nan_counts` | struct | — | — |
-| `AesGcmV1.aad_prefix` | struct | — | — |
-| `AesGcmV1.aad_file_unique` | struct | — | — |
-| `AesGcmV1.supply_aad_prefix` | struct | — | — |
-| `AesGcmCtrV1.aad_prefix` | struct | — | — |
-| `AesGcmCtrV1.aad_file_unique` | struct | — | — |
-| `AesGcmCtrV1.supply_aad_prefix` | struct | — | — |
-| `FileMetaData.schema` | struct | — | — |
-| `FileMetaData.num_rows` | struct | — | — |
-| `FileMetaData.key_value_metadata` | struct | — | — |
-| `FileMetaData.created_by` | struct | — | — |
-| `FileMetaData.column_orders` | struct | — | — |
-| `FileMetaData.encryption_algorithm` | struct | — | — |
-| `FileMetaData.footer_signing_key_metadata` | struct | — | — |
-| `FileCryptoMetaData.encryption_algorithm` | struct | — | — |
-| `FileCryptoMetaData.key_metadata` | struct | — | — |
