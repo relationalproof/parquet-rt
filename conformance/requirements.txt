@@ -1,3 +1,4 @@
 duckdb==1.5.1
 pyarrow==23.0.1
 cryptography==51.0.1
+thriftpy2==0.7.3
