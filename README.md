@@ -1,6 +1,13 @@
 # parquet-rt
 
-用 [Rattle](../rattle) 實作的記憶體內 Parquet reader / writer PoC。函式庫和 CLI 都由 Rattle 編譯。Rust 只用於獨立的 arrow-rs 對照程式與格式檢查。
+[![Rattle](https://img.shields.io/badge/Rattle-3237c1496-5845a0)](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56)
+[![Parquet format reference](https://img.shields.io/badge/Parquet%20spec-2.14.0-006b8f)](https://github.com/apache/parquet-format/tree/apache-parquet-format-2.14.0)
+[![arrow-rs benchmark](https://img.shields.io/badge/arrow--rs-60.2.0-orange)](results/README.md)
+![Target](https://img.shields.io/badge/target-Linux%20x86__64-465260)
+
+An experimental in-memory Apache Parquet reader and writer in Rattle. Includes checked contracts, cross-reader tests and reproducible arrow-rs benchmarks.
+
+用 [Rattle](https://github.com/anthropics/rattle) 實作的記憶體內 Parquet reader / writer PoC。函式庫和 CLI 都由 Rattle 編譯。[Rattle 建置指南](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) 說明如何從原始碼建立編譯器。
 
 [實測結果與原始數據](results/README.md) 包含預設配置、重用輸出緩衝區、調整 glibc 三組比較。
 
@@ -8,8 +15,8 @@
 
 - 平面表格，任意多個具名、必填、無 logical type 的 `INT64` 欄位。支援空表、多個 row group、每欄多個 data page。
 - 寫入 Parquet v1、Data Page V1、PLAIN、小端序、未壓縮。實作 Compact Protocol、schema、footer、column chunk 和 page header。
-- 讀取器要求遞增的 Thrift field id、檔內依 schema 順序排列且不重疊的 chunks。可跳過統計資訊等選用欄位。未驗證 page CRC，未支援 null、巢狀型別、dictionary、壓縮、加密、V2 page、投影或串流。僅用於可信的測試資料。
-- [plain.rt](parquet/src/plain.rt) 用原生 Rattle 處理 PLAIN 整數，`page_size` 有 AnTT 合約，驗證正值與 signed i32 大小上限。其餘模組使用 Rattle 的 `dialect(Rust)`，保留執行期邊界與溢位檢查。Bazel 啟用 Rattle 證明檢查，完整 Parquet 語意由測試覆蓋，未作端到端形式化證明。
+- 讀取支援 metadata version 1 / 2、V1 / V2 空頁和非空頁、INT32 無損擴展為 i64，並驗證頁面附帶的 CRC32。讀取器要求遞增的 Thrift field id、檔內依 schema 順序排列且不重疊的 chunks。可跳過統計資訊等選用欄位。未支援 null、巢狀型別、dictionary、壓縮、加密、投影或串流。僅用於可信的測試資料。
+- [plain.rt](parquet/src/plain.rt) 用原生 Rattle 處理 PLAIN 整數，`page_size` 有 AnTT 合約，驗證正值與 signed i32 大小上限。[bounds.rt](parquet/src/bounds.rt) 驗證版本判斷與範圍檢查。其餘模組使用 Rattle 的 `dialect(Rust)`，保留執行期邊界與溢位檢查。Bazel 啟用 Rattle 證明檢查，完整 Parquet 語意由測試覆蓋，未作端到端形式化證明。
 
 ## 使用
 
@@ -31,7 +38,7 @@ fn main() {
 
 ## 重跑
 
-使用 x86-64 Linux、Python 3.9+、Cargo 和已建置的 `../rattle/rattle/build/rattle`。腳本優先用同目錄的 Bazel，亦可設定 `BAZEL`。
+將本 repo 與 `anthropics/rattle` 放在同一層目錄。使用 x86-64 Linux、Python 3.9+、Cargo 和已建置的 `../rattle/rattle/build/rattle`。腳本優先用同目錄的 Bazel，亦可設定 `BAZEL`。
 
 ```sh
 ./run.sh --check-only
@@ -47,6 +54,8 @@ bazel-bin/cli/pqrt write input.raw output.parquet 1 2 131072 16384
 bazel-bin/cli/pqrt read output.parquet decoded.raw 1
 cmp input.raw decoded.raw
 ```
+
+基準數據取自 [PoC 基線](https://github.com/relationalproof/parquet-rt/tree/2f76815)，後續讀取器已擴充。
 
 ## 測試與計時方式
 
