@@ -7,7 +7,9 @@ pub struct Matches {
     pub rows: Vec<usize>,
     pub values: Vec<i64>,
     pub decoded_pages: usize,
+    /// Skipped by page bounds. Excludes groups rejected by Bloom filters.
     pub skipped_pages: usize,
+    pub bloom_skipped_groups: usize,
 }
 
 fn integer(bytes: &[u8], width: usize) -> Outcome<i64> {
@@ -72,6 +74,17 @@ pub fn scan_range(file: &[u8], column: usize, low: i64, high: i64) -> Outcome<Ma
         let info = &group.columns[column];
         if info.values != group.rows { return Err("wrong flat column count"); }
         if group.rows == 0 { continue; }
+        if low == high {
+            if let Some(filter) = info.bloom_filter(file)? {
+                // A negative result excludes the group. Positives still need
+                // an exact value comparison, even if the bitset is saturated.
+                if !filter.might_contain(&low.to_le_bytes()[..field.width]) {
+                    result.bloom_skipped_groups += 1;
+                    base += group.rows;
+                    continue;
+                }
+            }
+        }
         let start = info.dictionary_offset.unwrap_or(info.data_offset);
         let body = &file[start..info.end];
         let dict = info.data_offset - start;

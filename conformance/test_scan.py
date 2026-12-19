@@ -14,7 +14,7 @@ from conformance.test_page_index import modify, region
 from conformance.test_pages import PQR
 
 
-def scan(src, column, low, high):
+def scan(src, column, low, high, bloom=None):
     dst = src.parent / "rows"
     dst.unlink(missing_ok=True)
     result = subprocess.run([PQR, "scan", src, dst, str(column), str(low), str(high)],
@@ -23,7 +23,10 @@ def scan(src, column, low, high):
         raise ValueError(result.stderr.decode().strip())
     result.check_returncode()
     data = dst.read_bytes()
-    return (*struct.unpack_from("<QQ", data), list(struct.iter_unpack("<Qq", data[16:])))
+    groups, decoded, skipped = struct.unpack_from("<QQQ", data)
+    if bloom is not None and bloom != groups:
+        raise AssertionError(f"expected {bloom} Bloom skips, got {groups}")
+    return decoded, skipped, list(struct.iter_unpack("<Qq", data[24:]))
 
 
 class Scan(unittest.TestCase):
@@ -89,3 +92,30 @@ class Scan(unittest.TestCase):
                 src.write_bytes(modify(data, "column_index", change))
                 with self.assertRaisesRegex(ValueError, message):
                     scan(src, 0, 1, 2)
+
+    def test_bloom_group_pruning(self):
+        from conformance.idl import parse
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "input", Path(d) / "output"
+            for typ in (pa.int32(), pa.int64()):
+                values = [None, -5, 13, 13] * 256 + [7, None, 7, -11]
+                pq.write_table(pa.table({"x": pa.array(values, typ)}), src)
+                run(PQR, "with-bloom", src, dst)
+                data = bytearray(dst.read_bytes())
+                meta = footer(data)
+                for g in meta.row_groups:
+                    col = g.columns[0].meta_data
+                    start = col.bloom_filter_offset
+                    header, n = parse(spec.BloomFilterHeader, data[start:])
+                    self.assertEqual(header.numBytes, 1024)
+                    self.assertEqual(n + header.numBytes, col.bloom_filter_length)
+                    self.assertIsNotNone(header.algorithm.BLOCK)
+                    self.assertIsNotNone(header.hash.XXHASH)
+                    self.assertIsNotNone(header.compression.UNCOMPRESSED)
+                    data[start+n:start+n+header.numBytes] = b"\xff" * header.numBytes
+                self.assertEqual(scan(dst, 0, 7, 7, bloom=1), (1, 0, [(1024, 7), (1026, 7)]))
+                self.assertEqual(scan(dst, 0, 0, 0, bloom=2), (0, 0, []))
+                self.assertEqual(scan(dst, 0, -11, -11, bloom=1)[2], [(1027, -11)])
+                self.assertEqual(scan(dst, 0, 6, 8, bloom=0)[2], [(1024, 7), (1026, 7)])
+                dst.write_bytes(data)
+                self.assertEqual(scan(dst, 0, 0, 0, bloom=0), (5, 0, []))

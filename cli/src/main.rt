@@ -310,6 +310,7 @@ fn run() -> Outcome<()> {
         let high = args[6].parse::<i64>().map_err(|_| "invalid upper bound")?;
         let matches = parquet::scan_range(&data, number(&args[4])?, low, high)?;
         let mut out = Vec::new();
+        put(&mut out, matches.bloom_skipped_groups);
         put(&mut out, matches.decoded_pages);
         put(&mut out, matches.skipped_pages);
         for (i, &value) in matches.values.iter().enumerate() {
