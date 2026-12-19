@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+import pyarrow.parquet.encryption as pe
 
 from conformance.test_matrix import java, run
 from conformance.test_pages import CORPUS, PQR
@@ -66,8 +67,8 @@ def apply(op, key, aad, data):
     raise AssertionError(op)
 
 
-def crypto(command, src, dst, ring, mode="gcm", prefix=""):
-    with subprocess.Popen([PQR, command, src, dst, mode, prefix], stdin=subprocess.PIPE,
+def crypto(command, src, dst, ring, mode="gcm", prefix="", *extra):
+    with subprocess.Popen([PQR, command, src, dst, mode, prefix, *extra], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
         timer = threading.Timer(20, proc.kill)
         timer.start()
@@ -97,6 +98,27 @@ def crypto(command, src, dst, ring, mode="gcm", prefix=""):
 
 def settings(p):
     return ("ctr" if "_ctr" in p.name else "gcm", "tester" if "_aad" in p.name else "")
+
+
+class MemoryKeys(pe.KmsClient):
+    """Ephemeral key handles shared with the test adapter. Never serialize keys."""
+
+    def __init__(self):
+        super().__init__()
+        self.handles = {}
+        self.metadata = None
+
+    def wrap_key(self, key_bytes, master_key_identifier):
+        handle = os.urandom(16).hex()
+        self.handles[handle] = key_bytes
+        return handle
+
+    def unwrap_key(self, wrapped_key, master_key_identifier):
+        return self.handles[wrapped_key]
+
+    def __getitem__(self, item):
+        self.metadata = item
+        return self.handles[json.loads(item)["wrappedDEK"]]
 
 
 class Crypto(unittest.TestCase):
@@ -193,3 +215,30 @@ class Crypto(unittest.TestCase):
                             pairs.extend([dst, plain])
             if pairs:
                 java("crypto", *pairs)
+
+    def test_encrypted_v2(self):
+        table = pa.table({"a": [[1, 2], [], [3], None] * 100,
+                          "b": [b"a", None, b"", b"xyz"] * 100})
+        options = dict(data_page_version="2.0", compression="snappy", row_group_size=103,
+                       write_page_checksum=True, write_batch_size=24, data_page_size=64)
+        with tempfile.TemporaryDirectory() as folder:
+            plain, arrow, rattle, back = (Path(folder) / f"{name}.parquet"
+                                          for name in ("plain", "arrow", "rattle", "back"))
+            pq.write_table(table, plain, **options)
+            for mode in ("gcm", "ctr"):
+                with self.subTest(mode=mode):
+                    client = MemoryKeys()
+                    factory = pe.CryptoFactory(lambda config: client)
+                    conf = pe.KmsConnectionConfig()
+                    config = pe.EncryptionConfiguration(
+                        "test", uniform_encryption=True, double_wrapping=False,
+                        encryption_algorithm="AES_GCM_V1" if mode == "gcm" else "AES_GCM_CTR_V1")
+                    props = factory.file_encryption_properties(conf, config)
+                    pq.write_table(table, arrow, encryption_properties=props, **options)
+                    crypto("decrypt", arrow, back, client, mode)
+                    self.assertTrue(table.equals(pq.read_table(back)))
+                    crypto("encrypt", plain, rattle, client, mode, "", client.metadata.decode())
+                    dec = factory.file_decryption_properties(conf)
+                    reader = pq.ParquetFile(rattle, decryption_properties=dec,
+                                            page_checksum_verification=True)
+                    self.assertTrue(table.equals(reader.read()))

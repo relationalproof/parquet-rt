@@ -160,7 +160,8 @@ impl parquet::crypto::Provider for Pipe {
 
 fn run() -> Outcome<()> {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() == 6 && (args[1] == "crypto-footer" || args[1] == "decrypt" || args[1] == "encrypt" || args[1] == "encrypt-split") {
+    if (args.len() == 6 && (args[1] == "crypto-footer" || args[1] == "decrypt" || args[1] == "encrypt-split"))
+        || ((args.len() == 6 || args.len() == 7) && args[1] == "encrypt") {
         use parquet::crypto::{Algorithm, decrypt_footer};
         let mode = match args[4].as_str() {
             "gcm" => Algorithm::Gcm,
@@ -174,7 +175,7 @@ fn run() -> Outcome<()> {
             let split = args[1] == "encrypt-split";
             let config = parquet::crypto::Encryption {
                 algorithm: mode, prefix: args[5].as_bytes().to_vec(), store_prefix: !split,
-                footer_key: b"kf".to_vec(),
+                footer_key: args.get(6).map(|k| k.as_bytes().to_vec()).unwrap_or(b"kf".to_vec()),
                 column_keys: if split { vec![None, Some(b"kc1".to_vec())] } else { Vec::new() },
             };
             parquet::crypto::encrypt(&input, &config, &mut Pipe)?
