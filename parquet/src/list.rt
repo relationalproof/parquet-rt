@@ -310,17 +310,24 @@ impl ListI64 {
                 pack(&mut body, defs, 2, v2);
                 let definitions = body.len() - repetitions;
                 let values = &self.values[pos..pos+present];
+                // Preserve compression of the levels even if sampled INT64
+                // values are diverse enough to skip the Snappy match finder.
+                let literal = !v2 && code == 0 && codec == Compression::Snappy && crate::flat::diverse(values);
                 if let Some((keys, ids)) = &dict {
                     crate::flat::pack_ids(&mut body, &ids[pos-base..pos-base+present], keys.len());
                 } else if encoding == Encoding::Delta {
                     crate::pack::delta(values, 8, &mut body);
                 } else if encoding == Encoding::ByteStreamSplit {
                     for j in 0..8 { for &v in values { body.push(v.to_le_bytes()[j]); } }
-                } else {
+                } else if !literal {
                     crate::plain::put_values(&mut body, values);
                 }
-                if body.len() > 536870912 { return Err("LIST page too large"); }
-                if v2 {
+                if body.len() + if literal { present*8 } else { 0 } > 536870912 {
+                    return Err("LIST page too large");
+                }
+                if literal {
+                    size += crate::flat::literal_page(out, &body, values, end-first);
+                } else if v2 {
                     let before = out.len();
                     let saved = crate::write::data_v2(out, &mut body, codec, crate::write::V2 {
                         positions: end-first, rows: take, nulls: end-first-present,

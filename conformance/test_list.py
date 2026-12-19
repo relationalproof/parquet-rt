@@ -346,3 +346,21 @@ class Lists(unittest.TestCase):
                     self.assertEqual(self.src.read_bytes(), self.out.read_bytes())
                     if codec not in ("lzo", "legacy-lz4"):
                         self.assertEqual(pq.read_table(self.dst, page_checksum_verification=True).column(0).to_pylist(), rows)
+
+    def test_list_snappy_literal_tail(self):
+        import random
+        rng = random.Random(92)
+        rows = [[None if j % 4 == 0 else rng.randrange(-2**63, 2**63) for j in range(256)] for _ in range(70)]
+        self.src.write_bytes(transport(rows))
+        run(PQR, "list-write", self.src, self.dst, "1", "70", "70", "plain", "snappy")
+        data = self.dst.read_bytes()
+        h, n = parse(spec.PageHeader, data[4:])
+        body = pa.Codec("snappy").decompress(data[4+n:4+n+h.compressed_page_size],
+                                              h.uncompressed_page_size, asbytes=True)
+        start = 4+int.from_bytes(body[:4], "little")
+        start += 4+int.from_bytes(body[start:start+4], "little")
+        self.assertEqual(body[start:], self.src.read_bytes()[8+4*70*256:])
+        self.assertLess(h.compressed_page_size, len(body))
+        self.assertEqual(pq.read_table(self.dst).column(0).to_pylist(), rows)
+        run(RS, "list-read", self.dst, self.out, "1")
+        self.assertEqual(self.src.read_bytes(), self.out.read_bytes())

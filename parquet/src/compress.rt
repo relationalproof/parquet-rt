@@ -201,6 +201,18 @@ impl BitWriter {
 }
 
 pub fn block(codec: Compression, input: &[u8]) -> Vec<u8> {
+    compress(codec, input, input.len())
+}
+
+/// Compress only the prefix, leaving a literal command for the caller's
+/// dense payload. The Snappy length covers both pieces.
+pub(crate) fn snappy_prefix(prefix: &[u8], literal_bytes: usize) -> Vec<u8> {
+    let mut out = compress(Compression::Snappy, prefix, prefix.len()+literal_bytes);
+    literal_header(&mut out, literal_bytes);
+    out
+}
+
+fn compress(codec: Compression, input: &[u8], size: usize) -> Vec<u8> {
     if codec == Compression::Brotli { return crate::brotli::compress(input); }
     if codec == Compression::Zstd { return crate::zstd::compress(input); }
     let mut out = Vec::new();
@@ -210,7 +222,7 @@ pub fn block(codec: Compression, input: &[u8]) -> Vec<u8> {
         out.extend_from_slice(&[0; 4]);
     }
     let snappy = codec == Compression::Snappy;
-    if snappy { crate::write::varint(&mut out, input.len()); }
+    if snappy { crate::write::varint(&mut out, size); }
     let gzip = codec == Compression::Gzip;
     let mut bits = BitWriter::default();
     if gzip {

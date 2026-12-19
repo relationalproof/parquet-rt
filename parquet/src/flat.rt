@@ -197,6 +197,15 @@ pub(crate) fn page(out: &mut Vec<u8>, raw: &[u8], rows: usize, dictionary: bool,
     Ok(size)
 }
 
+pub(crate) fn literal_page(out: &mut Vec<u8>, levels: &[u8], values: &[i64], positions: usize) -> usize {
+    let n = values.len() * 8;
+    let prefix = crate::compress::snappy_prefix(levels, n);
+    let size = header(out, levels.len()+n, prefix.len()+n, positions, false, 0, None);
+    out.extend_from_slice(&prefix);
+    crate::plain::put_values(out, values);
+    size
+}
+
 fn header(out: &mut Vec<u8>, raw: usize, stored: usize, rows: usize, dictionary: bool,
           encoding: usize, check: Option<&[u8]>) -> usize {
     let start = out.len();
@@ -216,7 +225,7 @@ fn header(out: &mut Vec<u8>, raw: usize, stored: usize, rows: usize, dictionary:
 // Sample both halves of each word across the page. If both
 // are diverse, skip the match table and write a single Snappy literal.
 // A false positive costs compression ratio but never drops any bytes.
-fn diverse(values: &[i64]) -> bool {
+pub(crate) fn diverse(values: &[i64]) -> bool {
     if values.len() < 256 { return false; }
     let mut seen = [0u8; 256];
     let mut repeats = 0;
