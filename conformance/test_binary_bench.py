@@ -2,6 +2,12 @@
 from pathlib import Path
 import tempfile
 import unittest
+import zlib
+
+import pyarrow.parquet as pq
+
+from conformance.idl import exact, footer, parse, spec
+from conformance.test_page_index import region
 
 from conformance.test_matrix import PQR, RS, run
 from perf import binary, floats
@@ -47,3 +53,30 @@ class BinaryBench(unittest.TestCase):
                      stream[:4]+bytes([4])+stream[5:], bytes([128])*5):
             with self.assertRaises(ValueError):
                 binary.check_lengths(data, [3, 0, 2])
+
+    def test_binary_snappy_rewrite(self):
+        # The physical benchmark disables CRC and indexes. Exercise the same
+        # large pages with both enabled and a partial final page.
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = (Path(tmp)/name for name in ("seed", "file"))
+            for kind, shape, enc in (("BYTE_ARRAY", "random", "plain"),
+                                     ("FIXED_LEN_BYTE_ARRAY", "periodic", "split")):
+                with self.subTest(kind=kind):
+                    binary.seed(src, kind, shape, 16601)
+                    run(PQR, "physical-indexed", src, dst, enc, "snappy", "8192")
+                    data = dst.read_bytes()
+                    chunk, = footer(data).row_groups[0].columns
+                    pages = exact(spec.OffsetIndex, region(data, chunk, "offset_index")).page_locations
+                    self.assertEqual([p.first_row_index for p in pages], [0, 8192, 16384])
+                    total = 0
+                    for location in pages:
+                        page = data[location.offset:location.offset+location.compressed_page_size]
+                        h, n = parse(spec.PageHeader, page)
+                        self.assertEqual(h.compressed_page_size, len(page)-n)
+                        self.assertEqual(h.crc & 0xffffffff, zlib.crc32(page[n:]))
+                        if h.data_page_header_v2.num_rows == 8192:
+                            self.assertTrue(h.data_page_header_v2.is_compressed)
+                            self.assertLess(h.compressed_page_size, h.uncompressed_page_size)
+                        total += h.uncompressed_page_size + n
+                    self.assertEqual(chunk.meta_data.total_uncompressed_size, total)
+                    self.assertTrue(pq.read_table(dst, page_checksum_verification=True).equals(pq.read_table(src)))
