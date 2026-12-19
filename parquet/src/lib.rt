@@ -45,7 +45,7 @@ mod summary;
 pub use summary::{SummaryGroup, summary_groups, summarize_files};
 pub use scan::{Matches, scan_range};
 mod variant;
-pub use variant::{validate_variant, validate_variant_parts};
+pub use variant::{variant_fields, validate_variant, validate_variant_parts};
 mod wire;
 pub use wire::PageHeader;
 mod xxhash;

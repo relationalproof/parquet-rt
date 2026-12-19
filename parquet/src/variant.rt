@@ -59,42 +59,75 @@ fn value(bytes: &[u8], dict: &[&str], depth: usize) -> Outcome<()> {
         }
         1 => { text(r.take(tag)?)?; }
         kind => {
-            let object = kind == 2;
-            let large = if object { 16 } else { 4 };
-            let n = number(&mut r, if tag & large == 0 { 1 } else { 4 })?;
-            let width = 1 + (tag & 3);
-            if object {
-                let id_size = 1 + ((tag >> 2) & 3);
-                let mut prev = None;
-                for _ in 0..n {
-                    let id = number(&mut r, id_size)?;
-                    if id >= dict.len() { return Err("Variant dictionary index out of range"); }
-                    if let Some(name) = prev {
-                        if name >= dict[id] { return Err("duplicate or unordered Variant key"); }
-                    }
-                    prev = Some(dict[id]);
-                }
-            }
-            let mut offsets = Reader::new(r.take((n + 1) * width)?);
-            let mut starts = Vec::new();
-            for _ in 0..n { starts.push(number(&mut offsets, width)?); }
-            // Field names must be ordered, but object values can be
-            // physically stored in a different order. Arrays cannot.
-            if object { starts.sort_unstable(); }
-            let size = number(&mut offsets, width)?;
-            starts.push(size);
-            if starts[0] != 0 { return Err("invalid first Variant offset"); }
-            let data = r.take(size)?;
-            for i in 0..n {
-                if starts[i] >= starts[i + 1] || starts[i + 1] > size {
-                    return Err("invalid Variant child range");
-                }
-                value(&data[starts[i]..starts[i + 1]], dict, depth + 1)?;
+            for (_, child) in children(&mut r, dict, tag, kind == 2)? {
+                value(child, dict, depth + 1)?;
             }
         }
     }
     if r.pos != bytes.len() { return Err("extra Variant bytes"); }
     Ok(())
+}
+
+// Return children in key order even when the physical values are permuted.
+// Array entries use their positional index in place of a dictionary ID.
+fn children<'a>(r: &mut Reader<'a>, dict: &[&str], tag: usize, object: bool)
+    -> Outcome<Vec<(usize, &'a [u8])>> {
+    let large = if object { 16 } else { 4 };
+    let n = number(r, if tag & large == 0 { 1 } else { 4 })?;
+    let width = 1 + (tag & 3);
+    let id_size = 1 + ((tag >> 2) & 3);
+    let mut ids = Reader::new(r.take(if object { n * id_size } else { 0 })?);
+    let mut offsets = Reader::new(r.take((n + 1) * width)?);
+    let mut starts = Vec::new();
+    for i in 0..n { starts.push((number(&mut offsets, width)?, i)); }
+    if object { starts.sort_unstable(); }
+    let size = number(&mut offsets, width)?;
+    starts.push((size, n));
+    if starts[0].0 != 0 { return Err("invalid first Variant offset"); }
+    let data = r.take(size)?;
+    let mut result = vec![(0, &data[..0]); n];
+    for pair in starts.windows(2) {
+        let (start, i) = pair[0];
+        let end = pair[1].0;
+        if start >= end || end > size { return Err("invalid Variant child range"); }
+        result[i] = (i, &data[start..end]);
+    }
+    if object {
+        let mut prev = None;
+        for entry in &mut result {
+            let id = number(&mut ids, id_size)?;
+            if id >= dict.len() { return Err("Variant dictionary index out of range"); }
+            if let Some(name) = prev {
+                if name >= dict[id] { return Err("duplicate or unordered Variant key"); }
+            }
+            prev = Some(dict[id]);
+            entry.0 = id;
+        }
+    }
+    Ok(result)
+}
+
+pub(crate) fn object_fields<'a>(bytes: &'a [u8], dict: &[&str]) -> Outcome<Vec<(usize, &'a [u8])>> {
+    let mut r = Reader::new(bytes);
+    let header = number(&mut r, 1)?;
+    if header & 3 != 2 { return Err("expected Variant object"); }
+    let entries = children(&mut r, dict, header >> 2, true)?;
+    if r.pos != bytes.len() { return Err("extra Variant bytes"); }
+    for (_, v) in &entries { value(v, dict, 1)?; }
+    Ok(entries)
+}
+
+pub(crate) fn names(metadata: &[u8]) -> Outcome<Vec<&str>> {
+    let mut r = Reader::new(metadata);
+    let dict = dictionary(&mut r)?;
+    if r.pos != metadata.len() { return Err("extra Variant metadata"); }
+    Ok(dict)
+}
+
+/// Borrow the encoded child values of an object in lexical field order.
+pub fn variant_fields<'a>(metadata: &'a [u8], payload: &'a [u8]) -> Outcome<Vec<(&'a str, &'a [u8])>> {
+    let dict = names(metadata)?;
+    Ok(object_fields(payload, &dict)?.into_iter().map(|(id, v)| (dict[id], v)).collect())
 }
 
 /// Validate a concatenated metadata and value record.
@@ -106,8 +139,5 @@ pub fn validate_variant(record: &[u8]) -> Outcome<()> {
 
 /// Validate separate metadata and value slices from a Parquet row.
 pub fn validate_variant_parts(metadata: &[u8], payload: &[u8]) -> Outcome<()> {
-    let mut r = Reader::new(metadata);
-    let dict = dictionary(&mut r)?;
-    if r.pos != metadata.len() { return Err("extra Variant metadata"); }
-    value(payload, &dict, 0)
+    value(payload, &names(metadata)?, 0)
 }
