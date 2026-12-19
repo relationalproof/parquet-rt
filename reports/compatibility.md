@@ -31,7 +31,10 @@ compare the stored optional keys and values. This does not validate the input MA
 The zero-bit dictionary fixture ARROW-GH-43605 is compared against PyArrow.
 For FILE and FINITE_VECTOR, the [annotation tests](../conformance/test_annotations.py) check
 the tags and compare values as structs or lists in copies with the new logical tags removed.
-The 137 shredded Variant cases check stored fields and values, without reconstructing Variant objects.
+The [shredding tests](../conformance/test_shredding.py) reconstruct 124 Variant files in strict mode
+and seven more in opt-in recovery. Six expected errors fail both modes. Together the readable files
+match all 137 Apache binary reference records and one absent Parquet group. The strict cases
+also round-trip through the unshredded writer with byte comparisons via PyArrow.
 Another 14 negative fixtures have byte-for-byte checks of both binary columns after rewrite.
 The [Variant validator](../conformance/test_variant.py) accepts 137 binary reference
 records and rejects all 14 invalid metadata/value pairs extracted from unannotated binary columns.

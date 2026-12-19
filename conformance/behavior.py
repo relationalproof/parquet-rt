@@ -40,8 +40,12 @@ CASES = [
      "geospatial_statistics geo_rewrite", "No validation of geometry payloads or recalculation of bounding boxes."),
     ("VariantEncoding.md", "Validate binary metadata, dictionary references and value structure",
      "binary_variants malformed_variants", "No full semantic conversion of Variant primitives."),
-    ("VariantShredding.md", "Preserve the physical schema and Variant version label",
-     "extended_annotations", "No logical shredding or object reconstruction."),
+    ("VariantShredding.md", "Reassemble primitive, array and partial object values and distinguish absent fields from nulls",
+     "extended_annotations shredded_records shredded_large_arrays shredded_schema_order", "No repeated ancestors above the Variant group."),
+    ("VariantShredding.md#objects", "Reject conflicts and isolate recovery of seven invalid layouts",
+     "shredded_rejections shredded_recovery", "Recovery favors shredded keys over overlapping residual keys."),
+    ("VariantShredding.md#value-shredding", "Write unshredded VARIANT(1) and compare original binary reference records",
+     "unshred_writer", "Writer creates one optional Variant column. Automatic typed column selection remains open."),
 ]
 
 
