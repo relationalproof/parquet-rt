@@ -16,7 +16,7 @@ An experimental, in-memory Apache Parquet library written in [Rattle](https://gi
 |---|---|---|
 | Dense integer API | Flat INT32 widened to i64 and INT64 | Required INT64, V1 |
 | Compact `FlatI64` | One or more signed INT64 leaves, required or optional | V1 PLAIN or dictionary, uncompressed or Snappy |
-| Compact `ListI64` | Required, optional and legacy lists of signed INT64 | Optional three-level LIST with optional elements, V1 PLAIN, uncompressed or Snappy |
+| Compact `ListI64` | Required, optional and legacy lists of signed INT64 | Three-level optional LIST and elements, V1 or V2, PLAIN, dictionary, delta or byte stream split |
 | Nullable integer API | Flat INT32 and INT64 | INT32 and INT64, V2 with page CRCs, statistics and page indexes |
 | Variant | Reassemble V1 scalars, arrays and partially shredded objects under repeated or non-repeated parents | One optional VARIANT(1) column, optionally nested inside LISTs |
 | Physical API | All eight physical types, including nested columns | V1 with selectable encoding or uncompressed PLAIN V2 |
@@ -30,7 +30,15 @@ Use trusted test data. The reader expects increasing Thrift field IDs and non-ov
 
 `FlatI64` holds a name, compact non-null `values` and optional `definitions` (one i16 per row, 0 for null and 1 for present). `batch.read(file)` reuses both buffers. `batch.write(&mut out, group_rows, page_rows, encoding, codec)` reuses the output vector and omits statistics, indexes and page CRCs. Dictionary mode falls back to PLAIN per group for all-null data, more than 65,536 keys or excessive collisions. Required PLAIN Snappy pages can use one literal when sampled words appear diverse. This saves match searches but can miss compression opportunities. Discard partial outputs on error.
 
-For a `ListI64`, `batch.read(file)` reuses three vectors. It normalizes required and optional three-level lists, two-level lists of repeated primitives and standalone repeated INT64 to the same nullable layout. Legacy repeated groups named `array` or `<parent>_tuple` describe struct elements and are rejected by this integer API. Each position carries i16 repetition and definition levels. Repetition 0 starts a list and 1 continues it. Definitions 0 through 3 mean null list, empty list, null element and present element. Only present elements consume an i64 in `values`. For example, `[null, [], [null, 7]]` uses repetitions `[0, 0, 0, 1]`, definitions `[0, 1, 2, 3]` and values `[7]`. Use `batch.write(&mut out, group_rows, page_rows, codec)` to write complete rows. Discard partial outputs on error.
+For a `ListI64`, `batch.read(file)` reuses three vectors. It normalizes required and optional three-level lists, two-level lists of repeated primitives and standalone repeated INT64 to the same nullable layout. Legacy repeated groups named `array` or `<parent>_tuple` describe struct elements and are rejected by this integer API. Each position carries i16 repetition and definition levels. Repetition 0 starts a list and 1 continues it. Definitions 0 through 3 mean null list, empty list, null element and present element. Only present elements consume an i64 in `values`. For example, `[null, [], [null, 7]]` uses repetitions `[0, 0, 0, 1]`, definitions `[0, 1, 2, 3]` and values `[7]`. Both page and group limits count complete rows. Discard partial outputs on error.
+
+| `ListI64` writer | Data page format |
+|---|---|
+| `write(&mut out, group_rows, page_rows, codec)` | V1 PLAIN |
+| `write_encoded(&mut out, group_rows, page_rows, encoding, codec)` | V1 with the column codec applied to the entire page body |
+| `write_v2(&mut out, group_rows, page_rows, encoding, codec)` | V2 with uncompressed levels, compression only when values shrink, CRC32 on data and dictionary pages |
+
+Use `Encoding::Plain`, `Dictionary`, `Delta` or `ByteStreamSplit`. Each dictionary covers one row group with the same fallback limits as `FlatI64`. Snappy may emit one literal for diverse PLAIN values while compressing the levels on V1. This can miss matches. The [LIST tests](conformance/test_list.py) check both page versions with PyArrow and typed arrow-rs. LZO and legacy LZ4 LIST tests cover same-library round trips only.
 
 For multiple columns, use `read_flat_i64(file, &mut columns)` and `write_flat_i64(&columns, &mut out, group_rows, page_rows, encoding, codec)`. Each `FlatI64` can be required or optional. Column names must be distinct and row counts must agree. Reads reuse the buffers by position. Each dictionary is local to one column chunk.
 
