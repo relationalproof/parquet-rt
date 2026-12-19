@@ -317,3 +317,35 @@ pub fn find_match(input: &[u8], start: usize, end: usize, window: usize,
     }
     None
 }
+
+/// For PLAIN BYTE_ARRAY pages dominated by short, poorly compressible
+/// strings, use the length prefixes as match candidates. The regular
+/// matcher handles repetitive payloads and large values.
+pub(crate) fn snappy_lengths(input: &[u8]) -> Option<Vec<u8>> {
+    if input.len() < 65536 { return None; }
+    let probe = block(Compression::Snappy, &input[..16384]);
+    if probe.len() < 14746 { return None; } // at least 10% savings
+    let mut last = [usize::MAX; 256];
+    let mut out = Vec::with_capacity(input.len());
+    crate::write::varint(&mut out, input.len());
+    let mut start = 0;
+    let mut pos = 0;
+    while pos + 4 <= input.len() {
+        let n = u32::from_le_bytes(input[pos..pos+4].try_into().unwrap()) as usize;
+        if n >= last.len() || pos + 4 + n > input.len() { return None; }
+        let prev = last[n];
+        last[n] = pos;
+        if prev < pos && pos - prev < 2048 {
+            // A COPY_1 for four bytes costs two bytes plus at most
+            // one extra short literal tag. Empty values need no literal.
+            literal(&mut out, &input[start..pos]);
+            let distance = pos - prev;
+            out.extend_from_slice(&[1 | ((distance >> 8) as u8) << 5, distance as u8]);
+            start = pos + 4;
+        }
+        pos += 4 + n;
+    }
+    if pos != input.len() || start == 0 { return None; }
+    literal(&mut out, &input[start..]);
+    Some(out)
+}

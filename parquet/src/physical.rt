@@ -808,8 +808,18 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
                 let page = crate::write::V2 {
                     positions: end-first, nulls: missing, rows: n, encoding, definitions: def_bytes, repetitions: rep_bytes, crc,
                 };
+                let short = if codec == crate::Compression::Snappy && leaf.typ == 6 && encoding == 0 {
+                    crate::compress::snappy_lengths(values)
+                } else { None };
                 if direct {
                     crate::write::stored_v2(out, values, raw_size, page, stats);
+                } else if let Some(packed) = short {
+                    if packed.len() < values.len() {
+                        body.truncate(rep_bytes + def_bytes);
+                        body.extend_from_slice(&packed);
+                        saved += values.len() - packed.len();
+                    }
+                    crate::write::stored_v2(out, &body, raw_size, page, stats);
                 } else {
                     let store = if sample && matches!(encoding, 0 | 9) &&
                                    crate::flat::skip_snappy(&body[rep_bytes+def_bytes..]) {

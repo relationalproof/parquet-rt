@@ -1276,3 +1276,29 @@ fn snappy_constant_byte_lanes() {
     }
     assert!(!flat::skip_snappy(&bytes));
 }
+
+#[test]
+fn snappy_short_binary_lengths() {
+    let mut state = 123456789u64;
+    let mut data = Vec::new();
+    for i in 0..8192 {
+        let n = i % 32;
+        data.extend_from_slice(&(n as u32).to_le_bytes());
+        for _ in 0..n {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            data.push((state >> 32) as u8);
+        }
+    }
+    let packed = compress::snappy_lengths(&data).unwrap();
+    assert!(packed.len() < data.len());
+    assert_eq!(codec::decompress(1, &packed, data.len()).unwrap(), data);
+    assert!(compress::snappy_lengths(&data[..65535]).is_none());
+    assert!(compress::snappy_lengths(&[0; 65536]).is_none());
+    data.push(1);
+    assert!(compress::snappy_lengths(&data).is_none());
+    data.extend_from_slice(&[0, 0, 0]);
+    assert!(compress::snappy_lengths(&data).is_none());
+    data.extend_from_slice(&[1, 0, 1, 0, 0]);
+    data.extend_from_slice(&[42; 256]);
+    assert!(compress::snappy_lengths(&data).is_none());
+}
