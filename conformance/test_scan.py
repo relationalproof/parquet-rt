@@ -135,6 +135,61 @@ class Scan(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unsupported integer annotation"):
                 scan(src, 0, 0, 1, kind="scan-unsigned")
 
+    def test_temporal_scan(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "input", Path(d) / "output"
+            types = [pa.date32(), pa.time32("ms"), pa.time64("us"), pa.time64("ns"),
+                     pa.timestamp("ms"), pa.timestamp("us", tz="UTC"), pa.timestamp("ns")]
+            arrays = {}
+            for typ in types:
+                start = 0 if pa.types.is_time(typ) else -10
+                last = 86_400_000_000_000 - 1 if typ == pa.time64("ns") else 1000
+                values = [start, start+1, None, None, None, None, 5, 6, 7, 12, None, last]
+                arrays[str(typ)] = pa.array(values, typ)
+            table = pa.table(arrays)
+            for indexed in (True, False):
+                pq.write_table(table, src, write_statistics=indexed, write_page_index=indexed,
+                               write_page_checksum=True, max_rows_per_page=3, write_batch_size=3,
+                               row_group_size=6, use_dictionary=False, store_schema=False)
+                oracle = pq.read_table(src, page_checksum_verification=True)
+                for col, typ in enumerate(types):
+                    raw = oracle[col].cast(pa.int32() if typ.bit_width == 32 else pa.int64()).to_pylist()
+                    for lo, hi in ((-10, 1), (5, 7), (raw[-1], raw[-1])):
+                        with self.subTest(typ=typ, indexed=indexed, lo=lo):
+                            hits = scan(src, col, lo, hi, kind="scan-temporal")
+                            self.assertEqual(hits[:2], (1, 3) if indexed else (4, 0))
+                            self.assertEqual(hits[2], [(i, v) for i, v in enumerate(raw)
+                                                       if v is not None and lo <= v <= hi])
+            for enc in ("plain", "dict", "delta", "split"):
+                run(PQR, "physical-indexed", src, dst, enc, "snappy", "3")
+                for col, typ in enumerate(types):
+                    with self.subTest(typ=typ, enc=enc):
+                        self.assertEqual(scan(dst, col, 6, 7, kind="scan-temporal"),
+                                         (1, 3, [(7, 6), (8, 7)]))
+                        with self.assertRaisesRegex(ValueError, "unsupported integer annotation"):
+                            scan(dst, col, 6, 7)
+
+    def test_temporal_scan_annotations(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "input"
+            types = [pa.date32(), pa.time32("ms"), pa.time64("us"), pa.timestamp("ms"), pa.timestamp("us")]
+            pq.write_table(pa.table({str(t): pa.array([0, 1, None], t) for t in types}),
+                           src, store_schema=False, write_page_index=True)
+            data = src.read_bytes()
+            meta = footer(data)
+            for i, field in enumerate(meta.schema[1:]):
+                field.logicalType = None
+                field.converted_type = 6 + i
+            src.write_bytes(replace_footer(data, meta))
+            for col in range(len(types)):
+                self.assertEqual(scan(src, col, 1, 1, kind="scan-temporal"), (1, 0, [(1, 1)]))
+            meta = footer(data)
+            # Both tags fit INT64, but TIME_MICROS and TIMESTAMP_MILLIS disagree.
+            meta.schema[4].converted_type = 8
+            src.write_bytes(replace_footer(data, meta))
+            with self.assertRaisesRegex(ValueError, "unsupported integer annotation"):
+                scan(src, 3, 0, 1, kind="scan-temporal")
+
     def test_skip_crc_only_for_pruned_pages(self):
         with tempfile.TemporaryDirectory() as d:
             src, dst = Path(d) / "input", Path(d) / "output"

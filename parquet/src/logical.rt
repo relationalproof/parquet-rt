@@ -18,6 +18,27 @@ pub(crate) fn label(leaf: &Leaf) -> Option<LogicalType> {
     }
 }
 
+// Share ordering checks between page-index construction and scans. A
+// converted type, if present, must agree with the logical width or unit.
+pub(crate) fn unsigned(leaf: &Leaf) -> bool {
+    let Some(LogicalType::Integer { bits, signed: false }) = label(leaf) else { return false; };
+    let expected = match bits { 8 => 11, 16 => 12, 32 => 13, 64 => 14, _ => return false };
+    leaf.annotations.last().unwrap().converted.is_none_or(|id| id == expected)
+}
+
+pub(crate) fn temporal(leaf: &Leaf) -> bool {
+    use LogicalType::*;
+    let legacy = match label(leaf) {
+        Some(Date) => Some(6),
+        Some(Time { unit: unit @ 1..=2, .. }) => Some(6 + unit),
+        Some(Timestamp { unit: unit @ 1..=2, .. }) => Some(8 + unit),
+        Some(Time { unit: 3, .. } | Timestamp { unit: 3, .. }) => None,
+        _ => return false,
+    };
+    let converted = leaf.annotations.last().unwrap().converted;
+    converted.is_none() || converted == legacy
+}
+
 // 10^precision in little-endian base 256. Build once per binary decimal
 // column and compare magnitudes without converting values through floats.
 fn power(precision: usize) -> Outcome<Vec<u8>> {

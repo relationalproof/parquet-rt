@@ -80,10 +80,13 @@ pub fn scan_range(file: &[u8], column: usize, low: i64, high: i64) -> Outcome<Ma
 /// Inclusive UINT8, UINT16, UINT32 or UINT64 range. Accept modern and
 /// legacy unsigned annotations. Bounds and results span the full u64 domain.
 pub fn scan_unsigned_range(file: &[u8], column: usize, low: u64, high: u64) -> Outcome<Matches<u64>> {
-    scan(file, column, low, high, |leaf| {
-        matches!(crate::logical::label(leaf), Some(crate::LogicalType::Integer { signed: false, .. })) &&
-            matches!(leaf.annotations[0].converted, None | Some(11..=14))
-    })
+    scan(file, column, low, high, crate::logical::unsigned)
+}
+
+/// Inclusive DATE, TIME or TIMESTAMP range in the stored unit. DATE uses
+/// days. No time zone adjustment or unit conversion is applied.
+pub fn scan_temporal_range(file: &[u8], column: usize, low: i64, high: i64) -> Outcome<Matches> {
+    scan(file, column, low, high, crate::logical::temporal)
 }
 
 fn scan<T: Value>(file: &[u8], column: usize, low: T, high: T,

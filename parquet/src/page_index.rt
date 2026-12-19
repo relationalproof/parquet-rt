@@ -320,7 +320,7 @@ impl ValueOrder {
 }
 
 pub(crate) fn bounds_for_page<'a>(leaf: &Leaf, data: &'a [u8], nulls: usize, order: usize) -> Outcome<Option<Bounds<'a>>> {
-    use crate::LogicalType::{String, Enum, Json, Bson, Uuid, Integer, Decimal, Date, Time, Timestamp};
+    use crate::LogicalType::{String, Enum, Json, Bson, Uuid, Decimal};
     let Some(annotation) = leaf.annotations.last() else { return Ok(None); };
     if let Some((width, infinity)) = float_format(leaf) {
         if !matches!(order, 1 | 2) { return Ok(None); }
@@ -335,10 +335,8 @@ pub(crate) fn bounds_for_page<'a>(leaf: &Leaf, data: &'a [u8], nulls: usize, ord
         (6 | 7, Some(Decimal { .. })) if matches!(annotation.converted, None | Some(5)) => ValueOrder::Decimal,
         (1 | 2, Some(Decimal { .. })) if matches!(annotation.converted, None | Some(5)) =>
             ValueOrder::Integer(1 << (8*leaf.width-1)),
-        (1 | 2, Some(Integer { signed: false, .. }))
-            if matches!(annotation.converted, None | Some(11..=14)) => ValueOrder::Integer(0),
-        (1 | 2, Some(Date | Time { .. } | Timestamp { .. }))
-            if matches!(annotation.converted, None | Some(6..=10)) => ValueOrder::Integer(1 << (8*leaf.width-1)),
+        (1 | 2, _) if crate::logical::unsigned(leaf) => ValueOrder::Integer(0),
+        (1 | 2, _) if crate::logical::temporal(leaf) => ValueOrder::Integer(1 << (8*leaf.width-1)),
         // Flat signed integers have a dedicated path that also computes histograms.
         (1 | 2, _) if (leaf.path.len() > 1 || leaf.max_rep != 0) && crate::scan::signed(annotation) =>
             ValueOrder::Integer(1 << (8*leaf.width-1)),
