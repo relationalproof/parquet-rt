@@ -72,3 +72,12 @@ capacity request matches direct reservation. Neither mode caches decoded
 results. Memory pressure, fragmentation and host policy can make compaction
 expensive. Inspect the worst sample including warmup alongside the median.
 A low minor fault count alone does not establish huge page usage.
+
+## Staged growth matrix
+
+`python3 -m perf.compare --measure --growth --cpu 6 --strict growth-matrix.csv`
+runs the same 40 comparisons with the fresh Rattle commands `grow-read`
+and `grow-write`. This includes both stock and retained heap runs. The
+reuse commands remain unchanged. The reader rejects samples from a different
+reservation policy. Use `--growth` when checking the archived CSV as well.
+The two policies have independent strict results.

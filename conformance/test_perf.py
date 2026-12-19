@@ -51,7 +51,7 @@ class Acceptance(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "inconsistent file size"):
                 summary(path)
             path.write_text("\n".join(lines[:-1]))
-            with self.assertRaises(KeyError):
+            with self.assertRaisesRegex(ValueError, "missing sample"):
                 summary(path)
             path.write_text("\n".join(lines + [lines[-1]]))
             with self.assertRaises(ValueError):
@@ -112,3 +112,21 @@ class Acceptance(unittest.TestCase):
                 bad.write_text("\n".join(changed))
                 with self.assertRaises(ValueError):
                     report(bad, revision)
+
+    def test_growth_matrix_is_independent(self):
+        from perf.compare import Samples
+        path = Path(__file__).resolve().parents[1] / "results/allocator-matrix.csv"
+        with self.assertRaisesRegex(ValueError, "missing sample"):
+            summary(path, growth=True)
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "samples.csv"
+            with out.open("w", newline="") as dst, path.open() as src:
+                writer = csv.writer(dst)
+                reader = csv.reader(src)
+                writer.writerow(next(reader))
+                for profile, *row in reader:
+                    prefix = "" if profile == "reuse" else "grow-"
+                    Samples(writer, profile, prefix).writerow(row)
+            self.assertEqual(summary(path), summary(out, growth=True))
+            with self.assertRaisesRegex(ValueError, "missing sample"):
+                summary(out)

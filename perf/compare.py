@@ -15,19 +15,23 @@ COLUMNS = ["profile", "case", "rows", "columns", "group_rows", "page_rows", "cpu
 
 
 class Samples:
-    def __init__(self, writer, profile):
+    def __init__(self, writer, profile, prefix):
         self.writer = writer
         self.profile = profile
+        self.prefix = prefix
 
     def writerow(self, sample):
-        self.writer.writerow([self.profile, *sample])
+        row = [self.profile, *sample]
+        if row[COLUMNS.index("engine")] == "rattle":
+            row[COLUMNS.index("operation")] = self.prefix + row[COLUMNS.index("operation")]
+        self.writer.writerow(row)
 
 
 def policies(segmented):
     return [p for p in PROFILES if not (segmented and p == "reuse")]
 
 
-def measure(cpu, path, segmented=False):
+def measure(cpu, path, segmented=False, growth=False):
     # Always call the same validation and timed paths as bench.py. Use distinct
     # processes so glibc receives its thresholds before the Rust runtime starts.
     os.sched_setaffinity(0, {cpu})
@@ -47,14 +51,15 @@ def measure(cpu, path, segmented=False):
                 if profile in ("both-tuned", "glibc-only"):
                     os.environ.update(SETTINGS)
                 binary = retained if profile == "both-tuned" else bench.RT
-                bench.ENGINES["rattle"] = (binary, "")
+                prefix = "grow-" if growth and profile != "reuse" else ""
+                bench.ENGINES["rattle"] = (binary, prefix)
                 print(profile, flush=True)
-                bench.bench(folder, name, shape, Samples(writer, profile), cpu,
+                bench.bench(folder, name, shape, Samples(writer, profile, prefix), cpu,
                             profile == "reuse", typed_only=True, segmented=segmented)
                 dst.flush()
 
 
-def summary(path, segmented=False, round_id=None):
+def summary(path, segmented=False, round_id=None, growth=False):
     if round_id is not None and round_id not in range(bench.ROUNDS):
         raise ValueError("unknown measurement round")
     samples = {}
@@ -89,10 +94,14 @@ def summary(path, segmented=False, round_id=None):
                 medians = {}
                 command = "seg-" + op if segmented else ("reuse-" + op if profile == "reuse" else op)
                 for engine in ("rattle", "typed"):
+                    op_name = "grow-" + op if growth and profile != "reuse" and engine == "rattle" else command
                     measured = []
                     for run in range(bench.ROUNDS):
                         for i in range(bench.WARMUP + bench.SAMPLES):
-                            ns = samples.pop((profile, case, engine, command, run, i))
+                            key = profile, case, engine, op_name, run, i
+                            if key not in samples:
+                                raise ValueError(f"missing sample: {key}")
+                            ns = samples.pop(key)
                             if i >= bench.WARMUP and (round_id is None or run == round_id):
                                 measured.append(ns)
                     medians[engine] = statistics.median(measured)
@@ -112,12 +121,15 @@ if __name__ == "__main__":
     parser.add_argument("--cpu", type=int, default=min(os.sched_getaffinity(0)))
     parser.add_argument("--measure", action="store_true")
     parser.add_argument("--strict", action="store_true")
-    parser.add_argument("--segmented", action="store_true",
+    layout = parser.add_mutually_exclusive_group()
+    layout.add_argument("--growth", action="store_true",
+                        help="use staged growth for fresh contiguous Rattle outputs")
+    layout.add_argument("--segmented", action="store_true",
                         help="compare fresh owned segments in both drivers, without the reuse profile")
     args = parser.parse_args()
     if args.measure:
-        measure(args.cpu, args.csv, args.segmented)
-    report, misses = summary(args.csv, args.segmented)
+        measure(args.cpu, args.csv, args.segmented, args.growth)
+    report, misses = summary(args.csv, args.segmented, growth=args.growth)
     print(report, end="")
     if args.strict and misses:
         raise SystemExit(f"Rattle did not beat the typed baseline: {misses}")

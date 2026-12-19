@@ -9,8 +9,8 @@ from perf.compare import policies, summary
 FILES = (("allocator-matrix.csv", "Contiguous buffers"), ("segments.csv", "Owned segments"))
 
 
-def section(path, title, segmented):
-    table, misses = summary(path, segmented)
+def section(path, title, segmented, growth=False):
+    table, misses = summary(path, segmented, growth=growth)
     groups = policies(segmented)
     per_profile = len(CASES) * 2
     total = per_profile * len(groups)
@@ -18,11 +18,15 @@ def section(path, title, segmented):
         f"## {title}",
         f"Rattle leads in {total - len(misses)} of {total} comparisons. [Raw samples](../results/{path.name})",
     ]
+    if growth:
+        parts.append("Fresh Rattle calls use the opt-in growth policy. Reuse still uses caller-owned "
+                     "buffers. This matrix is independent of the direct reservation gate. "
+                     "See [faults and latency](growth.md) for a separate 64 MiB run.")
     if segmented:
         parts.append("Both drivers retain all owned segments. Joining is outside the timer. "
                      "The segmented API has no reuse mode and has a separate acceptance check.")
     parts.append(table.rstrip())
-    rounds = [summary(path, segmented, run)[1] for run in range(ROUNDS)]
+    rounds = [summary(path, segmented, run, growth)[1] for run in range(ROUNDS)]
     labels = ["Profile", "Pooled"] + [f"Round {i + 1}" for i in range(ROUNDS)] + ["Every round"]
     rows = ["| " + " | ".join(labels) + " |", "|---|" + "---:|" * (len(labels) - 1)]
     any_loss = set().union(*rounds)
