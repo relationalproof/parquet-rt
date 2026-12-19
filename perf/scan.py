@@ -93,3 +93,117 @@ def fixture(path, case):
                     or bounds.max_values[i] != struct.pack("<Q", max(page))):
                 raise ValueError("wrong scan page")
     return len(data), sha256(data).hexdigest()
+
+
+def measure(path, cpu):
+    os.sched_setaffinity(0, {cpu})
+    model = next(s.split(":", 1)[1].strip() for s in Path("/proc/cpuinfo").read_text().splitlines()
+                 if s.startswith("model name"))
+    with tempfile.TemporaryDirectory() as folder, path.open("w", newline="") as f:
+        src, out = Path(folder)/"source", Path(folder)/"hits"
+        writer = csv.writer(f, lineterminator="\n")
+        writer.writerow(HEADER)
+        for file in FILES:
+            props = fixture(src, file)
+            for query, bounds in RANGES.items():
+                counts, oracle = expected(file[0], query)
+                for profile in PROFILES:
+                    configure(profile)
+                    cmd = command(profile)
+                    for r in range(bench.ROUNDS):
+                        for engine in ENGINES if r % 2 == 0 else ENGINES[::-1]:
+                            out.unlink(missing_ok=True)
+                            times = bench.invoke(engine, cmd, src, out, REPS, *bounds)
+                            if out.read_bytes() != oracle:
+                                raise ValueError(f"wrong matches {engine} {file} {query}")
+                            writer.writerow([*file, query, ROWS, GROUP, PAGE, *bounds, *counts,
+                                             *props, cpu, model, profile, engine, cmd, r, *times])
+            f.flush()
+
+
+def load(path):
+    samples, files, cpus = {}, {}, set()
+    with path.open(newline="") as f:
+        reader = csv.reader(f)
+        if next(reader, None) != HEADER:
+            raise ValueError("wrong scan header")
+        for row in reader:
+            case = tuple(row[:4])
+            size, digest, cpu, model, profile, engine, cmd, r, *times = row[12:]
+            key = case, profile, engine, int(r)
+            times = list(map(int, times))
+            if (case not in CASES or key in samples or int(cpu) < 0 or not model
+                    or len(times) != REPS or min(times) <= 0 or cmd != command(profile)):
+                raise ValueError(f"invalid scan sample {key}")
+            counts, _ = expected(case[0], case[3])
+            if tuple(map(int, row[4:12])) != (ROWS, GROUP, PAGE, *RANGES[case[3]], *counts):
+                raise ValueError(f"wrong scan layout or results {key}")
+            props = int(size), digest
+            if (int(size) <= 0 or len(digest) != 64 or len(bytes.fromhex(digest)) != 32
+                    or files.setdefault(case[:3], props) != props):
+                raise ValueError(f"inconsistent scan input {key}")
+            samples[key] = times[bench.WARMUP:]
+            cpus.add((int(cpu), model))
+    if (samples.keys() != set(itertools.product(CASES, PROFILES, ENGINES, range(bench.ROUNDS)))
+            or len(cpus) != 1 or len(set(files.values())) != len(FILES)):
+        raise ValueError("expected complete scan matrix on one CPU")
+    return samples, files, cpus.pop()
+
+
+def report(path, revision):
+    samples, _, (cpu, model) = load(path)
+    lines = ["# Indexed UINT64 scans versus typed arrow-rs", "",
+             f"[Driver](https://github.com/relationalproof/parquet-rt/tree/{revision}) · "
+             f"[Raw nanoseconds](../results/{path.name}) · [Method](../perf/README.md#indexed-uint64-scans)", "",
+             f"{model}, CPU {cpu}. Both engines read the same PyArrow file, one required UINT64 column,",
+             f"{ROWS:,} rows in {ROWS//GROUP} groups with {PAGE:,} rows per V2 page.",
+             "Each timed call parses the metadata and page indexes, skips excluded pages and returns",
+             "row numbers and values. The reuse policy retains both output vectors in each engine.",
+             f"Ratios divide arrow-rs time by parquet-rt time using pooled medians of {bench.ROUNDS} rounds",
+             f"with {bench.WARMUP} warmups and {bench.SAMPLES} timed calls each. Above 1 favors parquet-rt.", "",
+             "| Input | Query | Decoded pages | Hits | Default | Reuse | Both tuned | glibc only |",
+             "|---|---|---:|---:|---:|---:|---:|---:|"]
+    ratios = {p: [] for p in PROFILES}
+    exceptions = []
+    for case in CASES:
+        (decoded, _, hits), _ = expected(case[0], case[3])
+        info = " ".join(case[:3])
+        cells = [info, case[3], str(decoded), f"{hits:,}"]
+        for p in PROFILES:
+            def ratio(rounds):
+                rt, rs = (median(t for r in rounds for t in samples[case, p, e, r]) for e in ENGINES)
+                return rs / rt
+            pooled = ratio(range(bench.ROUNDS))
+            rounds = [ratio([r]) for r in range(bench.ROUNDS)]
+            ratios[p].append(pooled)
+            cells.append(f"{pooled:.3f}×")
+            if min(pooled, *rounds) <= 1:
+                exceptions.append(f"| {info} | {case[3]} | {p} | " +
+                                  " | ".join(f"{v:.3f}×" for v in [pooled, *rounds]) + " |")
+        lines.append("| " + " | ".join(cells) + " |")
+    lines.extend(["", "| Profile | Pooled leads | Median | Minimum |", "|---|---:|---:|---:|"])
+    for p in (*PROFILES, "all"):
+        vals = ratios[p] if p != "all" else list(itertools.chain.from_iterable(ratios.values()))
+        wins = sum(x > 1 for x in vals)
+        lines.append(f"| {p} | {wins}/{len(vals)} | {median(vals):.3f}× | {min(vals):.3f}× |")
+    lines.extend(["", f"parquet-rt led in every round and overall for {len(vals)-len(exceptions)}/{len(vals)} comparisons."])
+    if exceptions:
+        lines.extend(["", "## Ties or losses overall or in any round", "",
+                      "| Input | Query | Profile | Pooled | Round 1 | Round 2 | Round 3 |",
+                      "|---|---|---|---:|---:|---:|---:|", *exceptions])
+    return "\n".join(lines) + "\n", len(vals)-wins
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("path", type=Path)
+    parser.add_argument("revision")
+    parser.add_argument("--measure", action="store_true")
+    parser.add_argument("--cpu", type=int, default=min(os.sched_getaffinity(0)))
+    parser.add_argument("--strict", action="store_true")
+    args = parser.parse_args()
+    if args.measure:
+        measure(args.path, args.cpu)
+    text, losses = report(args.path, args.revision)
+    print(text, end="")
+    raise SystemExit(int(args.strict and losses > 0))
