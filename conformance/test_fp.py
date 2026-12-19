@@ -68,10 +68,13 @@ class FloatBench(unittest.TestCase):
     def test_nullable_float_archive(self):
         self.check_archive("nullable-floats", "3ee2baa88ffdb0dcec25eb059e9c6be09323fa35", True)
 
-    def check_archive(self, name, revision, nullable):
+    def test_binary_archive(self):
+        self.check_archive("binary", "c11c1379ba9f95c42d59d4c2c076fcb1f894f55b", True, blobs=True)
+
+    def check_archive(self, name, revision, nullable, blobs=False):
         root = Path(__file__).resolve().parents[1]
         path = root/f"results/{name}.csv"
-        text, losses = floats.report(path, revision, nullable)
+        text, losses = floats.report(path, revision, nullable, blobs)
         self.assertEqual((root/f"reports/{name}.md").read_text(), text)
         with self.assertRaisesRegex(ValueError, "header"):
             floats.load(path, not nullable)
@@ -80,7 +83,8 @@ class FloatBench(unittest.TestCase):
             changed = Path(tmp)/"timings"
             rows = list(csv.reader(path.read_text().splitlines()))
             self.assertEqual(len(rows), 1 + 128*2*bench.ROUNDS)
-            errors = [("type", "DOUBLE"), ("input", "periodic"), ("command", "fp-reuse-read"),
+            errors = [("type", "FIXED_LEN_BYTE_ARRAY" if blobs else "DOUBLE"), ("input", "periodic"),
+                      ("command", floats.command("reuse", "read", nullable, blobs)),
                       ("rows", "1"), ("file_bytes", "12"), ("compressed", "1"),
                       ("sample_0_ns", "0"), ("cpu", "2")]
             if nullable:
@@ -91,12 +95,12 @@ class FloatBench(unittest.TestCase):
                 with changed.open("w", newline="") as f:
                     csv.writer(f).writerows([rows[0], row, *rows[2:]])
                 with self.subTest(field=field), self.assertRaises(ValueError):
-                    floats.load(changed, nullable)
+                    floats.load(changed, nullable, blobs)
             for invalid in (rows[:-1], rows + [rows[1]]):
                 with changed.open("w", newline="") as f:
                     csv.writer(f).writerows(invalid)
                 with self.assertRaises(ValueError):
-                    floats.load(changed, nullable)
+                    floats.load(changed, nullable, blobs)
 
     def test_nullable_float_interop(self):
         rows, page = 16711, 8192
