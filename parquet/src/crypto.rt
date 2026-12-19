@@ -66,6 +66,8 @@ fn algorithm(r: &mut Reader, expected: Algorithm, prefix: &[u8]) -> Outcome<Vec<
     Ok(aad)
 }
 
+/// Authenticated serialized metadata and the file AAD. The key field is
+/// public retrieval metadata, never the key itself.
 pub struct Footer {
     pub bytes: Vec<u8>,
     pub aad: Vec<u8>,
@@ -104,11 +106,7 @@ pub fn decrypt_footer(file: &[u8], mode: Algorithm, prefix: &[u8], provider: &mu
         if !result.is_empty() { return Err("unexpected verification output"); }
         plain.to_vec()
     } else {
-        let input = frame(&mut r)?;
-        if input.len() < 28 { return Err("short GCM footer"); }
-        let plain = provider.apply(Operation::OpenGcm, &key, &auth, input, input.len()-28)?;
-        if plain.len() != input.len()-28 { return Err("wrong footer length"); }
-        plain
+        open_module(&mut r, provider, &key, &auth, false)?
     };
     if r.pos != r.data.len() { return Err("trailing crypto footer data"); }
     Ok(Footer { bytes, aad, key, start })
@@ -384,7 +382,17 @@ fn chunks(file: &[u8], footer: &Footer, mode: Algorithm, provider: &mut impl Pro
         let n = r.integer(2, 3, 6)?;
         if n > remaining { return Err("too many group rows"); }
         remaining -= n;
-        r.end(3, 0)?;
+        let mut previous = 3;
+        loop {
+            let (id, ty) = r.field(previous)?;
+            if id == 0 { break; }
+            if id == 7 {
+                if ty != 4 || r.number()? != group { return Err("wrong row group ordinal"); }
+            } else {
+                r.skip(ty, 0)?;
+            }
+            previous = id;
+        }
         int(&mut meta, 0x16, total);
         int(&mut meta, 0x16, n);
         if write.is_some() {
@@ -524,6 +532,21 @@ fn seal_footer(out: &mut Vec<u8>, meta: &[u8], footer: &Footer, config: &Encrypt
     }
 }
 
+// Bound all seals in a file together. Distinct retrieval IDs can alias the
+// same key. Only the provider knows about reuse across files or processes.
+struct Writer<'a, P> {
+    provider: &'a mut P,
+    remaining: usize,
+}
+
+impl<'a, P: Provider> Provider for Writer<'a, P> {
+    fn apply(&mut self, op: Operation, key: &[u8], aad: &[u8], input: &[u8], expected: usize) -> Outcome<Vec<u8>> {
+        if self.remaining == 0 { return Err("encryption invocation limit"); }
+        self.remaining -= 1;
+        self.provider.apply(op, key, aad, input, expected)
+    }
+}
+
 /// Encrypt an in-memory plain file using a signed or encrypted footer. Preserve schema,
 /// row groups, codecs and value encodings. Drop auxiliary indexes, statistics,
 /// key-value metadata and sort declarations when rebuilding the footer.
@@ -535,5 +558,6 @@ pub fn encrypt(file: &[u8], config: &Encryption, provider: &mut impl Provider) -
     let mut base = config.prefix.clone();
     base.extend_from_slice(&id);
     let footer = Footer { bytes: r.data.to_vec(), aad: base, key: config.footer_key.clone(), start: data.len() };
-    chunks(file, &footer, config.algorithm, provider, Some(config))
+    let mut writer = Writer { provider, remaining: 1usize << 32 };
+    chunks(file, &footer, config.algorithm, &mut writer, Some(config))
 }

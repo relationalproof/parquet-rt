@@ -531,3 +531,32 @@ fn opaque_index_page_locations() {
     let table = decode(&bytes).unwrap();
     assert_eq!(table[1].values, cols[1].values);
 }
+
+struct ShortProvider {
+    id_len: usize,
+}
+
+impl crypto::Provider for ShortProvider {
+    fn apply(&mut self, op: crypto::Operation, _key: &[u8], _aad: &[u8], _input: &[u8], _expected: usize) -> Outcome<Vec<u8>> {
+        if matches!(op, crypto::Operation::FileId) { return Ok(vec![0; self.id_len]); }
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn reject_invalid_encryption_policies_and_short_provider_replies() {
+    use crypto::{Algorithm, ColumnKey, Encryption, encrypt};
+    let input = encode(&[col("id", &[1, 2])], 1, 1).unwrap();
+    let mut config = Encryption {
+        algorithm: Algorithm::Gcm, prefix: Vec::new(), store_prefix: false,
+        footer_key: vec![1], signed_footer: false, column_keys: Vec::new(),
+    };
+    let mut provider = ShortProvider { id_len: 7 };
+    assert_eq!(encrypt(&input, &config, &mut provider).unwrap_err(), "wrong file identifier length");
+    provider.id_len = 8;
+    assert_eq!(encrypt(&input, &config, &mut provider).unwrap_err(), "wrong ciphertext length");
+    config.signed_footer = true;
+    assert_eq!(encrypt(&input, &config, &mut provider).unwrap_err(), "wrong column key count");
+    config.column_keys.push(ColumnKey::Footer);
+    assert_eq!(encrypt(&input, &config, &mut provider).unwrap_err(), "signed footer needs separate column keys");
+}
