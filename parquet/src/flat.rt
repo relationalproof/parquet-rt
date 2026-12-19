@@ -311,6 +311,8 @@ impl FlatI64 {
         }
         let dict_size = out.len() - offset;
         let code = if dict.is_some() { 8 } else { 0 };
+        let mut pages = 0;
+        let mut fallback = 0;
         let mut start = first;
         while start < end {
             let next = start + page_rows.min(end - start);
@@ -319,6 +321,8 @@ impl FlatI64 {
                     else { next - start };
             let values = self.values.get(pos..pos+n).ok_or("missing INT64 values")?;
             let active = dict.as_ref().filter(|(_, ids)| pos-base+n <= ids.len());
+            pages += 1;
+            if dict.is_some() && active.is_none() { fallback += 1; }
             if active.is_none() && body.is_empty() &&
                 (codec == Compression::Uncompressed || diverse(values)) {
                 if codec == Compression::Snappy {
@@ -344,7 +348,8 @@ impl FlatI64 {
             offset, size: out.len() - offset, uncompressed: size, codec, encoding: code,
             dict_size, root_index: None, level_encoding: 3,
         };
-        chunk_meta(footer, std::slice::from_ref(&self.name), 2, end-first, &meta, None, None);
+        let props = crate::write::ChunkProperties::Compact { v2: false, pages, fallback };
+        chunk_meta(footer, std::slice::from_ref(&self.name), 2, end-first, &meta, None, Some(&props));
         *position = pos;
         Ok(size)
     }

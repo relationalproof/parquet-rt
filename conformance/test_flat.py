@@ -9,7 +9,7 @@ import unittest
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from conformance.idl import footer, parse, replace_footer, spec
+from conformance.idl import check_page_encodings, footer, parse, replace_footer, spec
 from conformance.test_matrix import PQR, RS, run
 
 
@@ -53,6 +53,7 @@ def layout(data, rows, optional, group, page, encoding, codec, *, prefix=None):
                 raise ValueError("unexpected statistics or page indexes")
             start = pos
             raw = 0
+            observed = []
             pages = (count+page-1)//page
             encoded, keys = prefix(g, i) if prefix else (pages if encoding == "dict" else 0, None)
             if not 0 <= encoded <= pages or (col.dictionary_page_offset is not None) != bool(encoded):
@@ -65,6 +66,7 @@ def layout(data, rows, optional, group, page, encoding, codec, *, prefix=None):
                 if keys is not None and (h.dictionary_page_header.num_values != keys
                                          or h.uncompressed_page_size != 8*keys):
                     raise ValueError("unexpected dictionary size")
+                observed.append((h.type, h.dictionary_page_header.encoding))
                 pos += n + h.compressed_page_size
                 raw += n + h.uncompressed_page_size
             if col.data_page_offset != pos:
@@ -74,10 +76,12 @@ def layout(data, rows, optional, group, page, encoding, codec, *, prefix=None):
                 if h.type != 0 or h.crc is not None:
                     raise ValueError("expected data page V1 without checksum")
                 header = h.data_page_header
+                observed.append((h.type, header.encoding))
                 if (header.num_values, header.encoding) != (min(page, count-first), 8 if first < encoded*page else 0):
                     raise ValueError("unexpected page rows or encoding")
                 pos += n + h.compressed_page_size
                 raw += n + h.uncompressed_page_size
+            check_page_encodings(col, observed)
             if (pos - start, raw) != (col.total_compressed_size, col.total_uncompressed_size):
                 raise ValueError("unexpected chunk size")
             total += raw

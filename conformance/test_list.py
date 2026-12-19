@@ -11,7 +11,7 @@ import zlib
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from conformance.idl import footer, pack, parse, replace_footer, spec
+from conformance.idl import check_page_encodings, footer, pack, parse, replace_footer, spec
 from conformance.test_matrix import PQR, RS, run
 
 
@@ -87,6 +87,7 @@ def layout(data, rows, group, page, enc, codec, v2=False, *, prefix=None):
                 or col.statistics is not None or chunk.offset_index_offset is not None or chunk.column_index_offset is not None):
             raise ValueError("unexpected LIST column")
         start, raw, levels = pos, 0, 0
+        observed = []
         if enc == "dict":
             h, n = parse(spec.PageHeader, data[pos:pos+256])
             limit = len(part) if prefix is None else page*prefix[0]
@@ -97,6 +98,7 @@ def layout(data, rows, group, page, enc, codec, v2=False, *, prefix=None):
                     or h.dictionary_page_header.encoding != 0 or h.dictionary_page_header.num_values != len(keys)
                     or h.uncompressed_page_size != 8*len(keys)):
                 raise ValueError("unexpected LIST dictionary")
+            observed.append((h.type, h.dictionary_page_header.encoding))
             pos += n + h.compressed_page_size
             raw += n + h.uncompressed_page_size
         elif col.dictionary_page_offset is not None:
@@ -112,6 +114,7 @@ def layout(data, rows, group, page, enc, codec, v2=False, *, prefix=None):
             if p is None or (h.type, h.crc, p.num_values, p.encoding, p.statistics) != (
                     3 if v2 else 0, None, count, codes[page_enc], None):
                 raise ValueError("unexpected LIST page")
+            observed.append((h.type, p.encoding))
             body = data[pos+n:pos+n+h.compressed_page_size]
             if v2:
                 present = sum(v is not None for r in batch if r for v in r)
@@ -155,6 +158,7 @@ def layout(data, rows, group, page, enc, codec, v2=False, *, prefix=None):
             pos += n + h.compressed_page_size
             raw += n + h.uncompressed_page_size
             levels += count
+        check_page_encodings(col, observed)
         if (pos-start, raw, raw, levels) != (col.total_compressed_size, col.total_uncompressed_size,
                                              rg.total_byte_size, col.num_values):
             raise ValueError("unexpected LIST chunk size")
@@ -724,6 +728,33 @@ class Lists(unittest.TestCase):
         self.assertEqual(h.data_page_header_v2.repetition_levels_byte_length, 138)
         self.assertEqual(data[4+n:6+n], bytes([145, 2]))  # 136 packed groups
         self.assertEqual(pq.read_table(self.dst).column(0).to_pylist(), rows)
+
+    def test_list_encoding_counts(self):
+        rows = [[1, 2], None, [3], [], [None], [4], [2, 1]]
+        self.src.write_bytes(transport(rows))
+        for v2 in (False, True):
+            cmd = "list-v2-nocrc-write" if v2 else "list-write"
+            run(PQR, cmd, self.src, self.dst, "1", "5", "2", "dict", "none")
+            data = self.dst.read_bytes()
+            args = rows, 5, 2, "dict", "none", v2
+            layout(data, *args)
+            meta = footer(data)
+            col = meta.row_groups[0].columns[0].meta_data
+            self.assertEqual([(e.page_type, e.encoding, e.count) for e in col.encoding_stats],
+                             [(2, 0, 1), (3 if v2 else 0, 8, 3)])
+            # The inventory order is immaterial. A missing, duplicated
+            # or incorrectly counted entry is a writer regression.
+            col.encoding_stats.reverse()
+            layout(replace_footer(data, meta), *args)
+            a, b = col.encoding_stats
+            for entries in ([a], [a, b, b], None):
+                col.encoding_stats = entries
+                with self.assertRaisesRegex(ValueError, "encoding counts"):
+                    layout(replace_footer(data, meta), *args)
+            a.count -= 1
+            col.encoding_stats = [a, b]
+            with self.assertRaisesRegex(ValueError, "encoding counts"):
+                layout(replace_footer(data, meta), *args)
 
     def test_list_page_level_oracle(self):
         self.assertEqual(level_stream(bytes([6, 1, 3, 0b11110100]), 1, 6), bytes([1, 1, 1, 0, 0, 1]))

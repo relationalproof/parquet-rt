@@ -139,10 +139,9 @@ pub struct ChunkMeta {
     pub level_encoding: u8,
 }
 
-pub struct ChunkProperties<'a> {
-    pub source: &'a crate::ColumnInfo,
-    pub v2: bool,
-    pub locations: Option<crate::page_index::Locations>,
+pub enum ChunkProperties<'a> {
+    Physical { source: &'a crate::ColumnInfo, v2: bool, locations: Option<crate::page_index::Locations> },
+    Compact { v2: bool, pages: usize, fallback: usize },
 }
 
 pub fn chunk_meta(out: &mut Vec<u8>, path: &[String], typ: usize, rows: usize, meta: &ChunkMeta,
@@ -168,7 +167,11 @@ pub fn chunk_meta(out: &mut Vec<u8>, path: &[String], typ: usize, rows: usize, m
     int(out, 0x16, rows);
     int(out, 0x16, uncompressed);
     int(out, 0x16, size);
-    if let Some(pairs) = properties.and_then(|p| p.source.key_values.as_ref()) {
+    let pairs = match properties {
+        Some(ChunkProperties::Physical { source, .. }) => source.key_values.as_ref(),
+        _ => None,
+    };
+    if let Some(pairs) = pairs {
         crate::properties::pairs(out, pairs);
         int(out, 0x16, offset + dict_size);
     } else {
@@ -177,10 +180,19 @@ pub fn chunk_meta(out: &mut Vec<u8>, path: &[String], typ: usize, rows: usize, m
     if let Some(root) = root_index { int(out, 0x16, root); }
     if dict_size > 0 { int(out, if root_index.is_some() { 0x16 } else { 0x26 }, offset); }
     if let Some(idx) = index { idx.statistics(out, typ * 4); }
-    if let Some(p) = properties { crate::properties::column(out, p.source, meta, p.v2); }
+    match properties {
+        Some(ChunkProperties::Physical { source, v2, .. }) => crate::properties::column(out, source, meta, *v2),
+        Some(ChunkProperties::Compact { v2, pages, fallback }) => {
+            let mut prev = if dict_size > 0 { 11 } else { 9 };
+            crate::properties::page_encodings(out, &mut prev, meta, *v2, *pages, *fallback);
+        }
+        None => {}
+    }
     out.push(0);
     if let Some(idx) = index { idx.locations(out); }
-    if let Some(locations) = properties.and_then(|p| p.locations.as_ref()) { locations.write(out); }
+    if let Some(ChunkProperties::Physical { locations: Some(locations), .. }) = properties {
+        locations.write(out);
+    }
     out.push(0);
 }
 

@@ -652,7 +652,7 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
             }
             _ => None,
         };
-        let properties = info.map(|source| ChunkProperties { source, v2, locations });
+        let properties = info.map(|source| ChunkProperties::Physical { source, v2, locations });
         chunk_meta(footer, &leaf.path, leaf.typ, count, &meta, None, properties.as_ref());
     }
     int(footer, 0x16, group_size);

@@ -399,6 +399,8 @@ impl ListI64 {
                 Encoding::ByteStreamSplit => 9,
                 _ => 0,
             };
+            let mut pages = 0;
+            let mut fallback = 0;
             let mut remaining = count;
             while remaining > 0 {
                 let take = remaining.min(page_rows);
@@ -414,6 +416,8 @@ impl ListI64 {
                 let definitions = body.len() - repetitions;
                 let values = &self.values[pos..pos+present];
                 let active = dict.as_ref().filter(|(_, ids)| pos-base+present <= ids.len());
+                pages += 1;
+                if dict.is_some() && active.is_none() { fallback += 1; }
                 let code = if code == 8 && active.is_none() { 0 } else { code };
                 // Preserve compression of the levels even if sampled INT64
                 // values are diverse enough to skip the Snappy match finder.
@@ -452,7 +456,8 @@ impl ListI64 {
                 offset, size: out.len()-offset, uncompressed: size, codec, encoding: code,
                 dict_size, root_index: None, level_encoding: 3,
             };
-            chunk_meta(&mut footer, &path, 2, first-start, &meta, None, None);
+            let props = crate::write::ChunkProperties::Compact { v2, pages, fallback };
+            chunk_meta(&mut footer, &path, 2, first-start, &meta, None, Some(&props));
             int(&mut footer, 0x16, size);
             int(&mut footer, 0x16, count);
             footer.push(0);

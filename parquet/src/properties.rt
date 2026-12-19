@@ -101,11 +101,23 @@ fn geo_stats(out: &mut Vec<u8>, geo: &crate::GeospatialStatistics) {
     out.push(0);
 }
 
-fn encoding(out: &mut Vec<u8>, page_type: usize, encoding: usize) {
+fn encoding(out: &mut Vec<u8>, page_type: usize, encoding: usize, count: usize) {
     int(out, 0x15, page_type);
     int(out, 0x15, encoding);
-    int(out, 0x15, 1);
+    int(out, 0x15, count);
     out.push(0);
+}
+
+// A PLAIN dictionary page and PLAIN data after a fallback are
+// separate entries. The level encoding does not describe a data page.
+pub fn page_encodings(out: &mut Vec<u8>, prev: &mut u8, meta: &ChunkMeta, v2: bool,
+                      pages: usize, fallback: usize) {
+    let kind = if v2 { 3 } else { 0 };
+    field(out, prev, 13, 9);
+    list(out, 1 + (meta.dict_size > 0) as usize + (fallback > 0) as usize, 12);
+    if meta.dict_size > 0 { encoding(out, 2, if meta.encoding == 2 { 2 } else { 0 }, 1); }
+    encoding(out, kind, meta.encoding, pages - fallback);
+    if fallback > 0 { encoding(out, kind, 0, fallback); }
 }
 
 pub fn column(out: &mut Vec<u8>, info: &ColumnInfo, meta: &ChunkMeta, v2: bool) {
@@ -114,10 +126,7 @@ pub fn column(out: &mut Vec<u8>, info: &ColumnInfo, meta: &ChunkMeta, v2: bool) 
         field(out, &mut prev, 12, 12);
         stats(out, s);
     }
-    field(out, &mut prev, 13, 9);
-    list(out, if meta.dict_size > 0 { 2 } else { 1 }, 12);
-    if meta.dict_size > 0 { encoding(out, 2, if meta.encoding == 2 { 2 } else { 0 }); }
-    encoding(out, if v2 { 3 } else { 0 }, meta.encoding);
+    page_encodings(out, &mut prev, meta, v2, 1, 0);
     if let Some(s) = &info.size_stats {
         field(out, &mut prev, 16, 12);
         size_stats(out, s);
