@@ -183,3 +183,16 @@ fn checked_table_writer() {
     fields[0].width = 2;
     assert!(encode_table(&cols, &fields, 3, 3).is_err());
 }
+
+#[test]
+fn invalid_delta_strings() {
+    use crate::encoding::byte_arrays;
+    // One entry, invalid negative suffix or prefix longer than its predecessor.
+    let negative = [128, 1, 4, 1, 1];
+    let prefix = [128, 1, 4, 1, 2, 128, 1, 4, 1, 0];
+    let trailing = [128, 1, 4, 1, 0, 7];
+    assert!(byte_arrays(&negative, 1, false, 0, &mut Vec::new()).is_err());
+    assert!(byte_arrays(&prefix, 1, true, 0, &mut Vec::new()).is_err());
+    assert!(byte_arrays(&trailing, 1, false, 0, &mut Vec::new()).is_err());
+    assert!(byte_arrays(&trailing, 1, false, 4, &mut Vec::new()).is_err());
+}

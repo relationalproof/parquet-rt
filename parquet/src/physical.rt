@@ -96,6 +96,8 @@ fn values(leaf: &mut Leaf, encoding: usize, bytes: &[u8], n: usize) -> Outcome<(
                 out.extend_from_slice(&v.to_le_bytes()[..width]);
             }
         }
+        6 if typ == 6 => encoding::byte_arrays(bytes, n, false, 0, out)?,
+        7 if typ == 6 || typ == 7 => encoding::byte_arrays(bytes, n, true, width, out)?,
         9 if width > 0 && typ != 3 => {
             if bytes.len() != width * n { return Err("wrong split stream length"); }
             for i in 0..n {

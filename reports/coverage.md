@@ -1,7 +1,7 @@
 # Feature evidence
 
 Reference [parquet-format 2.14.0](https://github.com/apache/parquet-format/blob/04d56f291ff963e98bc37ab8100e2fc133ff583c/src/main/thrift/parquet.thrift).
-26 read and 18 write entries have passing examples
+28 read and 18 write entries have passing examples
 among 87 tracked items. Each link covers the **tested subset** only.
 A dash means no positive claim. Counts include legacy features and do not
 measure a percentage of the full standard. See [scope](../README.md).
@@ -69,8 +69,8 @@ signed legacy representation. No claim is made for all combinations.
 | `Encoding.RLE` | [test_nullable_round_trips](../conformance/test_pages.py) | [test_write_table](../conformance/test_writer.py) |
 | `Encoding.BIT_PACKED` | — | — |
 | `Encoding.DELTA_BINARY_PACKED` | [test_delta_binary_packed](../conformance/test_encodings.py) | — |
-| `Encoding.DELTA_LENGTH_BYTE_ARRAY` | — | — |
-| `Encoding.DELTA_BYTE_ARRAY` | — | — |
+| `Encoding.DELTA_LENGTH_BYTE_ARRAY` | [test_delta_bytes](../conformance/test_physical.py) | — |
+| `Encoding.DELTA_BYTE_ARRAY` | [test_delta_bytes](../conformance/test_physical.py) | — |
 | `Encoding.RLE_DICTIONARY` | [test_dictionary](../conformance/test_encodings.py) | — |
 | `Encoding.BYTE_STREAM_SPLIT` | [test_byte_stream_split](../conformance/test_encodings.py) | — |
 | `Encoding.ALP` | — | — |

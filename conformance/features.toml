@@ -8,6 +8,8 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
             "RowGroup.sorting_columns", "SchemaElement.field_id"]
 
 [read]
+"Encoding.DELTA_BYTE_ARRAY" = "test_delta_bytes"
+"Encoding.DELTA_LENGTH_BYTE_ARRAY" = "test_delta_bytes"
 "Type.BOOLEAN" = "test_physical_types"
 "Type.INT96" = "test_physical_types"
 "Type.FLOAT" = "test_physical_types"

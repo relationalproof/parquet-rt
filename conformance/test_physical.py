@@ -10,6 +10,7 @@ import pyarrow.parquet as pq
 from conformance.test_pages import PQR, CORPUS
 
 PHYSICAL = {f"data/{name}.parquet" for name in (
+    "delta_byte_array", "delta_encoding_optional_column", "delta_encoding_required_column",
     "alltypes_tiny_pages_plain", "binary", "binary_truncated_min_max", "bson",
     "byte_array_decimal", "datapage_v2_empty_datapage.snappy", "delta_binary_packed",
     "dict-page-offset-zero", "fixed_length_byte_array", "fixed_length_decimal",
@@ -87,3 +88,16 @@ class Physical(unittest.TestCase):
             src, dst = Path(d) / "in", Path(d) / "out"
             pq.write_table(table, src, column_encoding="BYTE_STREAM_SPLIT", use_dictionary=False)
             self.assertTrue(rewrite(src, dst).equals(table))
+
+    def test_delta_bytes(self):
+        items = [b"prefix" + (i // 5).to_bytes(2, "big") if i % 8 else None for i in range(1031)]
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "in", Path(d) / "out"
+            for enc in ("DELTA_LENGTH_BYTE_ARRAY", "DELTA_BYTE_ARRAY"):
+                types = [pa.binary(), pa.binary(8)] if enc == "DELTA_BYTE_ARRAY" else [pa.binary()]
+                for typ in types:
+                    with self.subTest(encoding=enc, typ=typ):
+                        table = pa.table({"a": pa.array(items, typ), "b": pa.array([None] * len(items), typ)})
+                        pq.write_table(table, src, use_dictionary=False, column_encoding=enc,
+                                       data_page_version="2.0", row_group_size=257)
+                        self.assertTrue(rewrite(src, dst).equals(table))

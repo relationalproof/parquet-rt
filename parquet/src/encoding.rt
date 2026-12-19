@@ -135,3 +135,32 @@ pub fn indices(bytes: &[u8], n: usize, count: usize) -> Outcome<Vec<usize>> {
     }
     Ok(out)
 }
+
+// DELTA_BYTE_ARRAY shares the same suffix stream as DELTA_LENGTH_BYTE_ARRAY.
+// A prefix always refers to the preceding non-null value in the same page.
+pub fn byte_arrays(bytes: &[u8], n: usize, prefix: bool, width: usize, out: &mut Vec<u8>) -> Outcome<()> {
+    if n == 0 && bytes.is_empty() { return Ok(()); }
+    let mut r = Reader::new(bytes);
+    let mut prefixes = Vec::new();
+    if prefix { delta(&mut r, n, 4, &mut prefixes)?; }
+    let mut lengths = Vec::new();
+    delta(&mut r, n, 4, &mut lengths)?;
+    let mut prev = out.len();
+    for i in 0..n {
+        let keep = if prefix { prefixes[i] } else { 0 };
+        if keep < 0 || keep as usize > out.len() - prev || lengths[i] < 0 {
+            return Err("invalid delta byte array length");
+        }
+        let len = (keep + lengths[i]) as usize;
+        if (width != 0 && len != width) || out.len() + len + 4 > 536870912 {
+            return Err("invalid reconstructed size");
+        }
+        if width == 0 { out.extend_from_slice(&(len as u32).to_le_bytes()); }
+        let start = out.len();
+        out.extend_from_within(prev..prev + keep as usize);
+        out.extend_from_slice(r.take(lengths[i] as usize)?);
+        prev = start;
+    }
+    if r.pos != bytes.len() { return Err("trailing delta suffix bytes"); }
+    Ok(())
+}

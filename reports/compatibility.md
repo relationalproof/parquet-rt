@@ -16,8 +16,8 @@ These cells reflect this fixture only.
 ## Apache corpus
 
 [Pinned corpus](https://github.com/apache/parquet-testing/tree/dd09f3582a7aa86ad6cc6d8445972c845b7b9698). Scanned 261 .parquet and .parquet.encrypted files.
-38 distinct files have passing value checks across the two APIs.
-The integer API scans every file. The physical API rewrites 33 selected files for independent value checks.
+41 distinct files have passing value checks across the two APIs.
+The integer API scans every file. The physical API rewrites 36 selected files for independent value checks.
 Both APIs have explicit corrupt-page CRC rejection checks.
 All other rejections are observations, including unsupported features and malformed fixtures.
 Rejection alone does not establish correct error handling for a format feature.
@@ -74,9 +74,9 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/datapage_v2.snappy.parquet` | rejected — nested schema | — |
 | `data/datapage_v2_empty_datapage.snappy.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/delta_binary_packed.parquet` | values checked | values checked |
-| `data/delta_byte_array.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/delta_encoding_optional_column.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/delta_encoding_required_column.parquet` | rejected — expected flat INT32 or INT64 | — |
+| `data/delta_byte_array.parquet` | rejected — expected flat INT32 or INT64 | values checked |
+| `data/delta_encoding_optional_column.parquet` | rejected — expected flat INT32 or INT64 | values checked |
+| `data/delta_encoding_required_column.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/delta_length_byte_array.parquet` | rejected — expected flat INT32 or INT64 | — |
 | `data/dict-page-offset-zero.parquet` | values checked | values checked |
 | `data/empty_data_pages_v1.parquet` | values checked | — |
