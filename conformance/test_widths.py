@@ -90,3 +90,11 @@ class Widths(unittest.TestCase):
                 self.assertEqual(p.returncode, 1, error)
                 self.assertTrue(p.stderr)
                 self.assertFalse(dst.exists())
+
+    def test_published_matrix(self):
+        from perf.report import widths
+        path = ROOT / "results/matrix.csv"
+        actual = widths(path, "a377592356816c848098c425f466b6bad2b73c76", "Ryzen AI MAX+ 395", matrix=True)
+        self.assertEqual((ROOT / "reports/matrix.md").read_text(), actual)
+        with self.assertRaisesRegex(ValueError, "missing sample"):
+            summary(path, cases=WIDTHS)
