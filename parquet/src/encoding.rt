@@ -202,6 +202,7 @@ fn lookup(count: usize, id: usize) -> Outcome<usize> {
     Ok(id)
 }
 
+#[cfg(test)]
 pub fn dictionary(bytes: &[u8], n: usize, dict: &[i64]) -> Outcome<Vec<i64>> {
     let mut values = Vec::with_capacity(n.min(16384));
     dictionary_into(bytes, n, dict, &mut values)?;

@@ -11,11 +11,17 @@ pub struct Field {
 
 use crate::wire::{self, Chunk, Page};
 
-pub fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Field, chunk: &mut Chunk) -> Outcome<usize> {
+#[derive(Default)]
+pub(crate) struct Scratch {
+    bytes: Vec<u8>,
+    dense: Vec<i64>,
+}
+
+pub(crate) fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Field,
+                   chunk: &mut Chunk, scratch: &mut Scratch) -> Outcome<usize> {
     let width = desc.width;
-    let mut scratch = Vec::new();
     let Page { kind, n, encoding, nulls, levels, payload, packed_def, .. } =
-        wire::page(r, remaining, desc.optional, false, width, chunk, &mut scratch)?;
+        wire::page(r, remaining, desc.optional, false, width, chunk, &mut scratch.bytes)?;
     if kind == 1 { return Ok(0); }
     let mut payload = Reader::new(payload);
     if kind == 2 {
@@ -48,20 +54,24 @@ pub fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut 
     }
     let bytes = &payload.data[payload.pos..];
     if encoding != 0 {
-        let decoded = if encoding == 2 || encoding == 8 {
-            if chunk.dictionary_bytes == 0 { return Err("missing dictionary"); }
-            crate::encoding::dictionary(bytes, present, &chunk.dict)?
-        } else {
-            crate::encoding::decode(encoding, bytes, present, width)?
+        // Required pages and optional pages with no nulls can append
+        // directly. Otherwise retain one dense buffer for the next page.
+        let dense = if present == n { &mut *values } else {
+            scratch.dense.clear();
+            &mut scratch.dense
         };
-        if desc.optional {
+        if encoding == 2 || encoding == 8 {
+            if chunk.dictionary_bytes == 0 { return Err("missing dictionary"); }
+            crate::encoding::dictionary_into(bytes, present, &chunk.dict, dense)?;
+        } else {
+            crate::encoding::decode_into(encoding, bytes, present, width, dense)?;
+        }
+        if present != n {
             let mut i = 0;
             for &valid in &desc.valid[start..] {
-                values.push(if valid { decoded[i] } else { 0 });
+                values.push(if valid { scratch.dense[i] } else { 0 });
                 i += valid as usize;
             }
-        } else {
-            values.extend_from_slice(&decoded);
         }
     } else if bytes.len() != present * width {
         return Err("inconsistent PLAIN page size");
@@ -99,9 +109,10 @@ fn chunk(meta: &mut Reader, data: &[u8], col: &mut Column, next: &mut usize, lef
 fn append_chunk(pages: &mut Reader, state: &mut Chunk, n: usize, desc: &mut Field,
                 values: &mut Vec<i64>) -> Outcome<()> {
     let mut count = 0;
+    let mut scratch = Scratch::default();
     // Empty pages can occur anywhere. The header still consumes bytes.
     while pages.pos < pages.data.len() {
-        count += page(pages, values, n - count, desc, state)?;
+        count += page(pages, values, n - count, desc, state, &mut scratch)?;
     }
     if count != n || state.budget != 0 {
         return Err("incomplete column chunk");

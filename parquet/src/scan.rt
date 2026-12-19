@@ -146,6 +146,7 @@ fn scan_pages<T: Value>(file: &[u8], column: usize, low: T, high: T,
     let ordered = meta.orders.get(column).copied() == Some(1);
     let mut field = Field { width: leaf.width, optional: leaf.max_def > 0, valid: Vec::new() };
     let mut values = Vec::new();
+    let mut scratch = crate::read::Scratch::default();
     let mut base = 0;
     for group in &meta.groups {
         let info = &group.columns[column];
@@ -188,7 +189,7 @@ fn scan_pages<T: Value>(file: &[u8], column: usize, low: T, high: T,
                 field.valid.clear();
                 if need_dict {
                     let mut data = Reader::new(&body[..dict]);
-                    if crate::read::page(&mut data, &mut values, n, &mut field, &mut state)? != 0
+                    if crate::read::page(&mut data, &mut values, n, &mut field, &mut state, &mut scratch)? != 0
                         || data.pos != dict { return Err("invalid scan dictionary"); }
                     need_dict = false;
                 }
@@ -196,7 +197,7 @@ fn scan_pages<T: Value>(file: &[u8], column: usize, low: T, high: T,
                 // checks are identical to those of sequential decoding.
                 let pos = location.offset - start;
                 let mut data = Reader { data: &body[..pos + location.size], pos };
-                let decoded = crate::read::page(&mut data, &mut values, n, &mut field, &mut state)?;
+                let decoded = crate::read::page(&mut data, &mut values, n, &mut field, &mut state, &mut scratch)?;
                 if decoded != n || data.pos != data.data.len() { return Err("page differs from index"); }
                 result.collect(&values, &field, base + first, low, high);
             }
@@ -206,7 +207,7 @@ fn scan_pages<T: Value>(file: &[u8], column: usize, low: T, high: T,
             while data.pos < body.len() {
                 field.valid.clear();
                 values.clear();
-                let n = crate::read::page(&mut data, &mut values, group.rows - seen, &mut field, &mut state)?;
+                let n = crate::read::page(&mut data, &mut values, group.rows - seen, &mut field, &mut state, &mut scratch)?;
                 if n > 0 { result.collect(&values, &field, base + seen, low, high); }
                 seen += n;
             }
