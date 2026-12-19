@@ -261,8 +261,26 @@ fn read_levels(max: usize, n: usize, v2: bool, packed: bool, bytes: &[u8], r: &m
     Ok(hits)
 }
 
-fn write_levels(body: &mut Vec<u8>, max: usize, levels: &[u8]) {
+fn write_levels(body: &mut Vec<u8>, max: usize, levels: &[u8], legacy: bool) {
     if max == 0 { return; }
+    if legacy {
+        let width = bit_width(max);
+        let mut byte = 0;
+        let mut used = 0;
+        for &level in levels {
+            for i in (0..width).rev() {
+                byte |= ((level >> i) & 1) << (7 - used);
+                used += 1;
+                if used == 8 {
+                    body.push(byte);
+                    used = 0;
+                    byte = 0;
+                }
+            }
+        }
+        if used != 0 { body.push(byte); }
+        return;
+    }
     let begin = body.len();
     body.extend_from_slice(&[0; 4]);
     let bits = bit_width(max);
@@ -397,11 +415,14 @@ pub fn encode_physical_as(table: &PhysicalTable, preferred: crate::Encoding) -> 
             let offset = out.len();
             let mut body = Vec::new();
             let count = if leaf.max_def == 0 { table.rows } else { leaf.definitions.len() };
-            write_levels(&mut body, leaf.max_rep, &leaf.repetitions);
-            write_levels(&mut body, leaf.max_def, &leaf.definitions);
-            let encoding = if preferred == crate::Encoding::Dictionary && leaf.typ != 0 && !leaf.values.is_empty() {
-                crate::pack::dictionary(leaf, &mut out, &mut body)?;
-                8
+            let legacy = preferred == crate::Encoding::LegacyLevels;
+            let level_encoding = if legacy { 4 } else { 3 };
+            write_levels(&mut body, leaf.max_rep, &leaf.repetitions, legacy);
+            write_levels(&mut body, leaf.max_def, &leaf.definitions, legacy);
+            let legacy_dict = preferred == crate::Encoding::LegacyDictionary;
+            let encoding = if (legacy_dict || preferred == crate::Encoding::Dictionary) && leaf.typ != 0 && !leaf.values.is_empty() {
+                crate::pack::dictionary(leaf, legacy_dict, &mut out, &mut body)?;
+                if legacy_dict { 2 } else { 8 }
             } else {
                 crate::pack::values(leaf, preferred, &mut body)?
             };
@@ -413,11 +434,11 @@ pub fn encode_physical_as(table: &PhysicalTable, preferred: crate::Encoding) -> 
             out.push(0x2c);
             int(&mut out, 0x15, count);
             int(&mut out, 0x15, encoding);
-            out.extend_from_slice(&[0x15, 6, 0x15, 6, 0, 0]);
+            out.extend_from_slice(&[0x15, 2 * level_encoding, 0x15, 2 * level_encoding, 0, 0]);
             out.extend_from_slice(&body);
             chunk_meta(&mut footer, &leaf.path, leaf.typ, count, &ChunkMeta {
                 offset, size: out.len() - offset, codec: crate::Compression::Uncompressed,
-                saved: 0, encoding, dict_size,
+                saved: 0, encoding, dict_size, level_encoding,
             }, None);
         }
         int(&mut footer, 0x16, out.len() - 4);

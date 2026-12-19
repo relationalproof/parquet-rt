@@ -7,6 +7,10 @@ pub enum Encoding {
     Plain,
     Alp,
     Dictionary,
+    /// Compatibility with deprecated V1 readers. Prefer Dictionary for new files.
+    LegacyDictionary,
+    /// V1 BIT_PACKED levels with PLAIN values, for legacy interchange only.
+    LegacyLevels,
     ByteStreamSplit,
     Delta,
     DeltaLength,
@@ -144,7 +148,7 @@ pub fn values(leaf: &Leaf, encoding: Encoding, body: &mut Vec<u8>) -> Outcome<us
 
 // A physical dictionary is local to one column chunk. Sort the original
 // PLAIN slices so NaN payloads and signed zero remain distinct keys.
-pub fn dictionary(leaf: &Leaf, out: &mut Vec<u8>, body: &mut Vec<u8>) -> Outcome<()> {
+pub fn dictionary(leaf: &Leaf, legacy: bool, out: &mut Vec<u8>, body: &mut Vec<u8>) -> Outcome<()> {
     use crate::write::int;
     let mut r = Reader::new(&leaf.values);
     let mut values = Vec::new();
@@ -167,7 +171,7 @@ pub fn dictionary(leaf: &Leaf, out: &mut Vec<u8>, body: &mut Vec<u8>) -> Outcome
     int(out, 0x15, size);
     out.push(0x4c);
     int(out, 0x15, dict.len());
-    int(out, 0x15, 0);
+    int(out, 0x15, if legacy { 2 } else { 0 });
     out.extend_from_slice(&[0, 0]);
     for value in &dict { out.extend_from_slice(value); }
     let bits = (usize::BITS - (dict.len() - 1).leading_zeros()).max(1) as usize;

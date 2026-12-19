@@ -77,7 +77,9 @@ measure a percentage of the full standard. See [scope](../README.md).
 
 The catalog expands the Thrift enums and unions selected in
 [features.toml](../conformance/features.toml) plus explicit metadata fields.
-RLE examples include hybrid repetition and definition levels. Annotation links
+RLE examples include hybrid repetition and definition levels. Deprecated V1
+BIT_PACKED writes are checked against parquet-java. PyArrow 23 returns different
+values for the nested legacy fixture. Annotation links
 cover schema parsing, physical-type checks and preservation during rewrite.
 They do not establish logical value conversion, validation of individual
 values, all container layouts, or all combinations.

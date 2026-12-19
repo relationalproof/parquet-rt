@@ -242,3 +242,31 @@ class Physical(unittest.TestCase):
                 self.assertFalse(dst.exists())
             subprocess.run([PQR, "physical-runs", src, dst, "4096", "2304"], check=True, timeout=5)
             self.assertTrue(dst.stat().st_size)
+
+    def test_legacy_writes(self):
+        from conformance.test_matrix import java
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "in", Path(d) / "out"
+            table = pa.table({"c0": [1, None, -8, 15, None]})
+            pq.write_table(table, src, compression=None)
+            subprocess.run([PQR, "physical-legacy-levels", src, dst], check=True, timeout=5)
+            self.assertEqual(dst.read_bytes()[21], 0b10110000)
+            self.assertIn("BIT_PACKED", pq.ParquetFile(dst).metadata.row_group(0).column(0).encodings)
+            self.assertTrue(rewrite(dst, src).equals(table))
+            table = pa.table({"nested": pa.array([[1, None, 2], [], None, [3, 3], [None]] * 57,
+                                                 pa.list_(pa.int64())),
+                              "binary": [b"", b"foo", b"bar", None, b"foo"] * 57})
+            pq.write_table(table, src, compression=None)
+            for mode, label in (("dict", "PLAIN_DICTIONARY"), ("levels", "BIT_PACKED")):
+                with self.subTest(mode=mode):
+                    subprocess.run([PQR, "physical-legacy-" + mode, src, dst], check=True, timeout=5)
+                    group = pq.ParquetFile(dst).metadata.row_group(0)
+                    for i in range(group.num_columns):
+                        self.assertIn(label, group.column(i).encodings)
+                    if mode == "dict":
+                        self.assertTrue(pq.read_table(dst).equals(table))
+                    else:
+                        # The Java implementation reads deprecated V1 levels
+                        # MSB first. PyArrow 23 disagrees on this nested case.
+                        java("compare", src, dst)
+                    self.assertTrue(rewrite(dst, Path(d) / "modern").equals(table))

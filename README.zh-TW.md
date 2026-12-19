@@ -17,6 +17,8 @@
 - 讀取支援 metadata version 1 / 2、V1 / V2、CRC32、PLAIN、字典、hybrid levels、Delta 整數與位元組陣列、byte stream split、ALP、Snappy、LZ4_RAW、舊版 LZ4、原始 LZO1X、Brotli、GZIP 和無外部字典的 ZSTD。讀取器要求遞增的 Thrift field id、檔內按 schema 順序排列且不重疊的 chunks。解壓後每頁預設上限 512 MiB，schema 深度上限 32。尚缺其他壓縮格式、加密、索引篩選和完整格式驗證。僅用於可信測試資料。
 - [plain.rt](parquet/src/plain.rt) 用原生 Rattle 處理 PLAIN 整數，`page_size` 有 AnTT 合約，驗證正值與 signed i32 大小上限。[bounds.rt](parquet/src/bounds.rt) 驗證版本判斷與範圍檢查。其餘模組使用 Rattle 的 `dialect(Rust)`，保留執行期邊界與溢位檢查。Bazel 啟用 Rattle 證明檢查，測試涵蓋所列子集，尚無完整 Parquet 語意的端到端形式化證明。
 
+相容性測試可指定 `Encoding::LegacyDictionary` 或 `Encoding::LegacyLevels`。新版檔案建議使用標準字典和 hybrid levels。舊版 BIT_PACKED 巢狀測資與 parquet-java 比對一致，PyArrow 23 解出的值有差異。
+
 ## 使用
 
 在 Bazel 的 Rattle target 加上 `//parquet` 和 `@rattle//library/std` 依賴。API 都回傳 `Result<_, &'static str>`。整數 API 每個欄位用 `Vec<i64>` 擁有資料，欄名須非空且唯一，所有欄長度一致。

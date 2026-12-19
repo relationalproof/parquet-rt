@@ -186,6 +186,8 @@ fn run() -> Outcome<()> {
             let table = parquet::decode_physical(&data)?;
             match args[1].as_str() {
                 "physical" => parquet::encode_physical(&table)?,
+                "physical-legacy-dict" => parquet::encode_physical_as(&table, parquet::Encoding::LegacyDictionary)?,
+                "physical-legacy-levels" => parquet::encode_physical_as(&table, parquet::Encoding::LegacyLevels)?,
                 "physical-dict" => parquet::encode_physical_as(&table, parquet::Encoding::Dictionary)?,
                 "physical-alp" => parquet::encode_physical_as(&table, parquet::Encoding::Alp)?,
                 "physical-split" => parquet::encode_physical_as(&table, parquet::Encoding::ByteStreamSplit)?,
