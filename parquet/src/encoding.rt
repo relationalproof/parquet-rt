@@ -58,117 +58,135 @@ fn paired_deltas<const BITS: usize>(bytes: &[u8], width: usize, min: i64, mut pr
     prev
 }
 
-fn delta(r: &mut Reader, n: usize, width: usize, out: &mut Vec<i64>) -> Outcome<()> {
+// The parser owns the complete padded miniblock. Visitors only consume
+// the first count differences. Expose the first value as a single step
+// from zero, so readers and range filters share all wire checks.
+pub(crate) fn delta_blocks(r: &mut Reader, n: usize, width: usize,
+                           mut visit: impl FnMut(i64, usize, usize, &[u8])) -> Outcome<()> {
     let block = r.varint()?;
     let minis = r.varint()?;
     if block == 0 || block > 0x7fffffff || block % 128 != 0 || minis == 0
         || block % minis != 0 || (block / minis) % 32 != 0 || r.varint()? != n {
         return Err("invalid delta header");
     }
-    let end = out.len().checked_add(n).ok_or("delta output too large")?;
     let per = block / minis;
-    let mut prev = signed(r, width)?;
-    if n > 0 { out.push(prev); }
-    while out.len() < end {
+    let first = signed(r, width)?;
+    if n == 0 { return Ok(()); }
+    visit(first, 1, 0, &[]);
+    let mut remaining = n - 1;
+    while remaining != 0 {
         let min = signed(r, width)?;
         for &w in r.take(minis)? {
             // Unused widths have no payload and may have arbitrary values.
-            if out.len() == end { break; }
+            if remaining == 0 { break; }
             let bits = w as usize;
-            if bits > width * 8 {
-                return Err("delta bit width exceeds physical type");
-            }
+            if bits > width * 8 { return Err("delta bit width exceeds physical type"); }
             let bytes = r.take(per / 8 * bits)?;
-            let count = per.min(end - out.len());
-            if bits == 64 {
-                for &word in bytes[..count*8].as_chunks::<8>().0 {
-                    prev = prev.wrapping_add(min).wrapping_add(i64::from_le_bytes(word));
-                    out.push(prev);
-                }
-            } else if bits == 0 {
-                // An arithmetic progression needs no per-value payload.
-                let mut batch = [0i64; 16];
-                for _ in 0..count/16 {
-                    for (j, v) in batch.iter_mut().enumerate() {
-                        *v = narrow(prev.wrapping_add(min.wrapping_mul(j as i64 + 1)), width);
-                    }
-                    out.extend_from_slice(&batch);
-                    prev = batch[15];
-                }
-                for _ in 0..count%16 {
-                    prev = narrow(prev.wrapping_add(min), width);
-                    out.push(prev);
-                }
-            } else {
-                let mut i = 0;
-                if bits == 4 {
-                    // Four-bit residuals fit sixteen per word. Take the
-                    // prefix sum in registers, then append the whole group.
-                    for &packed in bytes[..count/16*8].as_chunks::<8>().0 {
-                        let mut word = u64::from_le_bytes(packed);
-                        let mut batch = [0i64; 16];
-                        for slot in &mut batch {
-                            prev = narrow(prev.wrapping_add(min).wrapping_add((word & 15) as i64), width);
-                            *slot = prev;
-                            word >>= 4;
-                        }
-                        out.extend_from_slice(&batch);
-                        i += 16;
-                    }
-                } else if bits <= 8 {
-                    // Each group of eight differences starts on a byte boundary.
-                    let mask = (1u64 << bits) - 1;
-                    while i + 8 <= count {
-                        let start = i/8 * bits;
-                        let mut word = [0; 8];
-                        word[..bits].copy_from_slice(&bytes[start..start+bits]);
-                        let mut packed = u64::from_le_bytes(word);
-                        let mut batch = [0i64; 8];
-                        for slot in &mut batch {
-                            prev = narrow(prev.wrapping_add(min).wrapping_add((packed & mask) as i64), width);
-                            *slot = prev;
-                            packed >>= bits;
-                        }
-                        out.extend_from_slice(&batch);
-                        i += 8;
-                    }
-                } else if bits <= 16 {
-                    let mask = (1u64 << bits) - 1;
-                    while i + 8 <= count {
-                        let start = i/8 * bits;
-                        let block = &bytes[start..start+bits];
-                        let (lo, hi) = halves(block, bits);
-                        let mut batch = [0i64; 8];
-                        for j in 0..4 {
-                            prev = narrow(prev.wrapping_add(min).wrapping_add(((lo >> (j*bits)) & mask) as i64), width);
-                            batch[j] = prev;
-                        }
-                        for j in 0..4 {
-                            prev = narrow(prev.wrapping_add(min).wrapping_add(((hi >> (j*bits)) & mask) as i64), width);
-                            batch[4+j] = prev;
-                        }
-                        out.extend_from_slice(&batch);
-                        i += 8;
-                    }
-                } else if matches!(bits, 20 | 24 | 28 | 32) {
-                    i = count / 8 * 8;
-                    let groups = &bytes[..i/8 * bits];
-                    prev = match bits {
-                        20 => paired_deltas::<20>(groups, width, min, prev, out),
-                        24 => paired_deltas::<24>(groups, width, min, prev, out),
-                        28 => paired_deltas::<28>(groups, width, min, prev, out),
-                        _ => paired_deltas::<32>(groups, width, min, prev, out),
-                    };
-                }
-                for j in i..count {
-                    let d = min.wrapping_add(unpack(bytes, j, bits) as i64);
-                    prev = narrow(prev.wrapping_add(d), width);
-                    out.push(prev);
-                }
-            }
+            let count = per.min(remaining);
+            visit(min, count, bits, bytes);
+            remaining -= count;
         }
     }
     Ok(())
+}
+
+fn delta(r: &mut Reader, n: usize, width: usize, out: &mut Vec<i64>) -> Outcome<()> {
+    out.len().checked_add(n).ok_or("delta output too large")?;
+    let mut prev = 0;
+    delta_blocks(r, n, width, |min, count, bits, bytes| {
+        prev = decode_miniblock(bytes, width, min, prev, count, bits, out);
+    })
+}
+
+pub(crate) fn decode_miniblock(bytes: &[u8], width: usize, min: i64, mut prev: i64,
+                               count: usize, bits: usize, out: &mut Vec<i64>) -> i64 {
+    if bits == 64 {
+        for &word in bytes[..count*8].as_chunks::<8>().0 {
+            prev = prev.wrapping_add(min).wrapping_add(i64::from_le_bytes(word));
+            out.push(prev);
+        }
+    } else if bits == 0 {
+        // An arithmetic progression needs no per-value payload.
+        let mut batch = [0i64; 16];
+        for _ in 0..count/16 {
+            for (j, v) in batch.iter_mut().enumerate() {
+                *v = narrow(prev.wrapping_add(min.wrapping_mul(j as i64 + 1)), width);
+            }
+            out.extend_from_slice(&batch);
+            prev = batch[15];
+        }
+        for _ in 0..count%16 {
+            prev = narrow(prev.wrapping_add(min), width);
+            out.push(prev);
+        }
+    } else {
+        let mut i = 0;
+        if bits == 4 {
+            // Four-bit residuals fit sixteen per word. Take the
+            // prefix sum in registers, then append the whole group.
+            for &packed in bytes[..count/16*8].as_chunks::<8>().0 {
+                let mut word = u64::from_le_bytes(packed);
+                let mut batch = [0i64; 16];
+                for slot in &mut batch {
+                    prev = narrow(prev.wrapping_add(min).wrapping_add((word & 15) as i64), width);
+                    *slot = prev;
+                    word >>= 4;
+                }
+                out.extend_from_slice(&batch);
+                i += 16;
+            }
+        } else if bits <= 8 {
+            // Each group of eight differences starts on a byte boundary.
+            let mask = (1u64 << bits) - 1;
+            while i + 8 <= count {
+                let start = i/8 * bits;
+                let mut word = [0; 8];
+                word[..bits].copy_from_slice(&bytes[start..start+bits]);
+                let mut packed = u64::from_le_bytes(word);
+                let mut batch = [0i64; 8];
+                for slot in &mut batch {
+                    prev = narrow(prev.wrapping_add(min).wrapping_add((packed & mask) as i64), width);
+                    *slot = prev;
+                    packed >>= bits;
+                }
+                out.extend_from_slice(&batch);
+                i += 8;
+            }
+        } else if bits <= 16 {
+            let mask = (1u64 << bits) - 1;
+            while i + 8 <= count {
+                let start = i/8 * bits;
+                let block = &bytes[start..start+bits];
+                let (lo, hi) = halves(block, bits);
+                let mut batch = [0i64; 8];
+                for j in 0..4 {
+                    prev = narrow(prev.wrapping_add(min).wrapping_add(((lo >> (j*bits)) & mask) as i64), width);
+                    batch[j] = prev;
+                }
+                for j in 0..4 {
+                    prev = narrow(prev.wrapping_add(min).wrapping_add(((hi >> (j*bits)) & mask) as i64), width);
+                    batch[4+j] = prev;
+                }
+                out.extend_from_slice(&batch);
+                i += 8;
+            }
+        } else if matches!(bits, 20 | 24 | 28 | 32) {
+            i = count / 8 * 8;
+            let groups = &bytes[..i/8 * bits];
+            prev = match bits {
+                20 => paired_deltas::<20>(groups, width, min, prev, out),
+                24 => paired_deltas::<24>(groups, width, min, prev, out),
+                28 => paired_deltas::<28>(groups, width, min, prev, out),
+                _ => paired_deltas::<32>(groups, width, min, prev, out),
+            };
+        }
+        for j in i..count {
+            let d = min.wrapping_add(unpack(bytes, j, bits) as i64);
+            prev = narrow(prev.wrapping_add(d), width);
+            out.push(prev);
+        }
+    }
+    prev
 }
 
 pub fn decode(encoding: usize, bytes: &[u8], n: usize, width: usize) -> Outcome<Vec<i64>> {
