@@ -52,3 +52,54 @@ class Annotations(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn(b"logical type incompatible", result.stderr)
             self.assertFalse(dst.exists())
+
+    def test_legacy_labels(self):
+        import struct
+        from conformance.test_wire import ONE
+        # Single V1 PLAIN value and independently encoded Compact Protocol
+        # schema annotations. Legacy INT_32 and INT_64 are normally omitted.
+        cases = [
+            (1, 7, struct.pack("<i", 1), "TIME_MILLIS"),
+            (2, 8, struct.pack("<q", 2), "TIME_MICROS"),
+            (1, 17, struct.pack("<i", -123), "INT_32"),
+            (2, 18, struct.pack("<q", -234), "INT_64"),
+            (6, 4, b"\x03\0\0\0red", "ENUM"),
+            (7, 21, struct.pack("<III", 1, 2, 3), "INTERVAL"),
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "in", Path(d) / "out"
+            for typ, label, word, name in cases:
+                with self.subTest(label=name):
+                    data = bytearray(ONE)
+                    data[7] = data[9] = len(word) * 2
+                    data[45] = data[63] = typ * 2
+                    data[78] = data[80] = data[86] = (17 + len(word)) * 2
+                    data[52:52] = bytes([0x25, label * 2])
+                    if name == "ENUM":
+                        # LogicalType field 10 after ConvertedType field 6.
+                        data[54:54] = bytes([0x4c, 0x4c, 0, 0])
+                    if typ == 7:
+                        data[46:47] = bytes([0x15, 24, 0x15])
+                    data[-8:-4] = struct.pack("<I", len(data) - 29 - 8)
+                    data[21:29] = word
+                    src.write_bytes(data)
+                    table = rewrite(src, dst)
+                    self.assertTrue(table.equals(pq.read_table(src)))
+                    self.assertEqual(dst.read_bytes(), src.read_bytes())
+
+    def test_legacy_groups(self):
+        # Impala uses ConvertedType without LogicalType. Check the Compact
+        # Protocol fields (num_children, converted_type) after each name.
+        with tempfile.TemporaryDirectory() as d:
+            dst = Path(d) / "out"
+            for name in ("nullable", "nonnullable"):
+                src = CORPUS / f"data/{name}.impala.parquet"
+                self.assertTrue(rewrite(src, dst).equals(pq.read_table(src)))
+                for path in (src, dst):
+                    data = path.read_bytes()
+                    footer = data[-8-int.from_bytes(data[-8:-4], "little"):-8]
+                    for group, children, converted in (
+                        (b"int_array", 1, 3), (b"int_map", 1, 1), (b"map", 2, 2),
+                    ):
+                        fields = bytes([0x15, children * 2, 0x15, converted * 2, 0])
+                        self.assertIn(group + fields, footer.lower())
