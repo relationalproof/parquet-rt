@@ -6,6 +6,7 @@ from pathlib import Path
 
 from bench import CASES, ROUNDS, SAMPLES, WARMUP
 from perf.compare import COLUMNS, PROFILES, summary
+from perf.report import FILES, section
 
 
 class Acceptance(unittest.TestCase):
@@ -58,12 +59,10 @@ class Acceptance(unittest.TestCase):
 
     def test_published_allocator_samples(self):
         root = Path(__file__).resolve().parents[1]
-        for name, segmented in (("allocator-matrix.csv", False), ("segments.csv", True)):
-            table, misses = summary(root / "results" / name, segmented)
-            report = (root / "reports/allocators.md").read_text()
-            self.assertIn(table, report)
-            total = len(CASES) * 2 * (len(PROFILES) - int(segmented))
-            self.assertIn(f"Rattle leads in {total - len(misses)} of {total} comparisons.", report)
+        report = (root / "reports/allocators.md").read_text()
+        for name, title in FILES:
+            expected = section(root / "results" / name, title, name == "segments.csv")
+            self.assertIn(expected, report)
 
     def test_segmented_outputs(self):
         import bench
