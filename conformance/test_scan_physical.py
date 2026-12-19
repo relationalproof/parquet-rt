@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
+import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
@@ -26,7 +27,7 @@ class PhysicalScan(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.src, self.dst, self.out = (Path(tmp.name)/name for name in ("input", "rewritten", "hits"))
 
-    def binary(self, path, low, high, column=0):
+    def binary(self, path, low, high, column=0, bloom=0):
         a, b = path.parent/"lo", path.parent/"hi"
         a.write_bytes(low)
         b.write_bytes(high)
@@ -38,7 +39,7 @@ class PhysicalScan(unittest.TestCase):
         process.check_returncode()
         data = self.out.read_bytes()
         groups, decoded, skipped = struct.unpack_from("<3Q", data)
-        self.assertEqual(groups, 0)
+        self.assertEqual(groups, bloom)
         pos, hits = 24, []
         while pos < len(data):
             row, n = struct.unpack_from("<2Q", data, pos)
@@ -215,3 +216,22 @@ class PhysicalScan(unittest.TestCase):
         pq.write_table(pa.table({"n": [1, 2]}), self.dst)
         with self.assertRaisesRegex(ValueError, "expected floating"):
             self.floating(self.dst, 0)
+
+    def test_decimal_bloom_aliases(self):
+        with duckdb.connect() as db:
+            db.execute(r"""COPY (SELECT (CASE WHEN i < 2048 THEN '\x00' ELSE '\xFF' END)::BLOB AS v
+                           FROM range(4096) t(i)) TO ? (FORMAT PARQUET, ROW_GROUP_SIZE 2048)""", [str(self.src)])
+        raw = self.src.read_bytes()
+        meta = footer(raw)
+        self.assertEqual([g.num_rows for g in meta.row_groups], [2048, 2048])
+        self.assertTrue(all(g.columns[0].meta_data.bloom_filter_offset is not None for g in meta.row_groups))
+        matches = [(i, b"\xff") for i in range(2048, 4096)]
+        self.assertEqual(self.binary(self.src, b"\xff", b"\xff", bloom=1), (1, 0, matches))
+        self.assertEqual(self.binary(self.src, b"\0\0", b"\0\0", bloom=2), (0, 0, []))
+        # Same physical bytes and filters, but equality is now numeric.
+        field = meta.schema[1]
+        field.converted_type, field.precision, field.scale = 5, 2, 0
+        self.dst.write_bytes(replace_footer(raw, meta))
+        self.assertEqual(self.binary(self.dst, b"\xff\xff", b"\xff\xff"), (2, 0, matches))
+        self.assertEqual(self.binary(self.dst, b"\0\0", b"\0\0"),
+                         (2, 0, [(i, b"\0") for i in range(2048)]))
