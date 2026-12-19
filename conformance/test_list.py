@@ -214,6 +214,8 @@ class Lists(unittest.TestCase):
             self.assertEqual(self.src.read_bytes(), self.out.read_bytes())
 
     def test_list_dictionary_prefix(self):
+        from conformance.test_details import details
+
         # Page two has no values. Page three exceeds the limit inside
         # one list. Page four only uses old keys but must stay PLAIN.
         rows = [[7, None, 8], [], None, [None], list(range(65537)), [7, None], [], [8], [4], [None]]
@@ -224,12 +226,16 @@ class Lists(unittest.TestCase):
                 with self.subTest(cmd=cmd, codec=codec):
                     run(PQR, cmd, self.src, self.dst, "2", "8", "2", "dict", codec)
                     data = self.dst.read_bytes()
-                    groups = footer(data).row_groups
+                    meta = footer(data)
+                    run(PQR, "details", self.dst, self.out)
+                    self.assertEqual(self.out.read_bytes(), details(meta))
+                    groups = meta.row_groups
                     self.assertEqual([g.num_rows for g in groups], [8, 2])
                     for rg, keys, codes, counts in zip(groups, ([7, 8], [4]), ([8, 8, 0, 0], [8]),
                                                        ([4, 2, 65539, 2], [2]), strict=True):
                         col = rg.columns[0].meta_data
                         self.assertEqual(set(col.encodings), {0, 3, 8})
+                        check_page_encodings(col, [(2, 0), *((3 if v2 else 0, code) for code in codes)])
                         pos = col.dictionary_page_offset
                         raw = 0
                         for i, code in enumerate([None, *codes]):
