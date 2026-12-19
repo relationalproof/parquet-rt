@@ -8,6 +8,8 @@ import unittest
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from conformance.idl import footer, replace_footer, spec
+from conformance.test_matrix import run
 from conformance.test_pages import PQR, CORPUS
 from conformance.test_physical import rewrite
 
@@ -33,6 +35,21 @@ class Annotations(unittest.TestCase):
             pq.write_table(table, src, store_decimal_as_integer=True, store_schema=False)
             result = rewrite(src, dst)
             self.assertTrue(result.equals(table))
+            schema = footer(src.read_bytes()).schema
+            self.assertEqual(footer(dst.read_bytes()).schema, schema)
+            for offset, unit in enumerate(("MILLIS", "MICROS", "NANOS")):
+                time = schema[3 + offset].logicalType.TIME
+                stamp = schema[6 + offset].logicalType.TIMESTAMP
+                self.assertIsNotNone(getattr(time.unit, unit))
+                self.assertIsNotNone(getattr(stamp.unit, unit))
+                self.assertFalse(time.isAdjustedToUTC)
+                self.assertEqual(stamp.isAdjustedToUTC, offset < 2)
+            for index, bits, signed in ((9, 8, True), (12, 16, False), (14, 64, False)):
+                integer = schema[index].logicalType.INTEGER
+                self.assertEqual((integer.bitWidth, integer.isSigned), (bits, signed))
+            field = schema[-2]
+            self.assertEqual((field.precision, field.scale, field.type_length), (19, 5, 9))
+            self.assertEqual((field.logicalType.DECIMAL.precision, field.logicalType.DECIMAL.scale), (19, 5))
             original, written = pq.ParquetFile(src).schema, pq.ParquetFile(dst).schema
             self.assertTrue(original.equals(written))
             for i, field in enumerate(result.schema):
@@ -186,3 +203,23 @@ class Annotations(unittest.TestCase):
                 ])
                 for i in range(6):
                     self.assertEqual(result["vector_float"][i].as_py(), [i + 0.5, -0.0, 2**-149, -0.25, 100.0])
+
+    def test_extended_annotations(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "input", Path(d) / "out"
+            variant = CORPUS / "shredded_variant/case-001.parquet"
+            run(PQR, "physical", variant, dst)
+            schema = footer(variant.read_bytes()).schema
+            self.assertEqual(schema[2].logicalType.VARIANT.specification_version, 1)
+            self.assertEqual(footer(dst.read_bytes()).schema, schema)
+            pq.write_table(pa.table({"shape": [b""], "region": [b""]}), src, store_schema=False)
+            data = src.read_bytes()
+            meta = footer(data)
+            meta.schema[1].logicalType = spec.LogicalType(GEOMETRY=spec.GeometryType(crs="OGC:CRS84"))
+            for name, code in spec.EdgeInterpolationAlgorithm._NAMES_TO_VALUES.items():
+                with self.subTest(algorithm=name):
+                    geo = spec.GeographyType(crs="EPSG:4326", algorithm=code)
+                    meta.schema[2].logicalType = spec.LogicalType(GEOGRAPHY=geo)
+                    src.write_bytes(replace_footer(data, meta))
+                    run(PQR, "physical", src, dst)
+                    self.assertEqual(footer(dst.read_bytes()).schema, meta.schema)
