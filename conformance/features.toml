@@ -8,6 +8,12 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
             "RowGroup.sorting_columns", "SchemaElement.field_id"]
 
 [read]
+"Type.BOOLEAN" = "test_physical_types"
+"Type.INT96" = "test_physical_types"
+"Type.FLOAT" = "test_physical_types"
+"Type.DOUBLE" = "test_physical_types"
+"Type.BYTE_ARRAY" = "test_physical_types"
+"Type.FIXED_LEN_BYTE_ARRAY" = "test_physical_types"
 "PageType.DICTIONARY_PAGE" = "test_dictionary"
 "Encoding.RLE_DICTIONARY" = "test_dictionary"
 "Encoding.PLAIN_DICTIONARY" = "test_legacy_dictionary"
@@ -30,6 +36,12 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
 "PageHeader.crc" = "test_checksum"
 
 [write]
+"Type.BOOLEAN" = "test_physical_types"
+"Type.INT96" = "test_physical_types"
+"Type.FLOAT" = "test_physical_types"
+"Type.DOUBLE" = "test_physical_types"
+"Type.BYTE_ARRAY" = "test_physical_types"
+"Type.FIXED_LEN_BYTE_ARRAY" = "test_physical_types"
 "Type.INT32" = "test_write_table"
 "FieldRepetitionType.OPTIONAL" = "test_write_table"
 "Encoding.RLE" = "test_write_table"

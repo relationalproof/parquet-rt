@@ -9,6 +9,8 @@ mod crc;
 mod encoding;
 mod levels;
 mod plain;
+mod physical;
+pub use physical::{decode_physical, encode_physical, PhysicalTable, Leaf};
 mod read;
 mod wire;
 mod write;

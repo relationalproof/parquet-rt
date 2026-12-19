@@ -1,7 +1,7 @@
 # Feature evidence
 
 Reference [parquet-format 2.14.0](https://github.com/apache/parquet-format/blob/04d56f291ff963e98bc37ab8100e2fc133ff583c/src/main/thrift/parquet.thrift).
-20 read and 12 write entries have passing examples
+26 read and 18 write entries have passing examples
 among 87 tracked items. Each link covers the **tested subset** only.
 A dash means no positive claim. Counts include legacy features and do not
 measure a percentage of the full standard. See [scope](../README.md).
@@ -13,14 +13,14 @@ signed legacy representation. No claim is made for all combinations.
 
 | Item | Reader evidence | Writer evidence |
 |---|---|---|
-| `Type.BOOLEAN` | — | — |
+| `Type.BOOLEAN` | [test_physical_types](../conformance/test_physical.py) | [test_physical_types](../conformance/test_physical.py) |
 | `Type.INT32` | [test_apache_int32_checksums](../conformance/test_pages.py) | [test_write_table](../conformance/test_writer.py) |
 | `Type.INT64` | [test_five_engines](../conformance/test_matrix.py) | [test_five_engines](../conformance/test_matrix.py) |
-| `Type.INT96` | — | — |
-| `Type.FLOAT` | — | — |
-| `Type.DOUBLE` | — | — |
-| `Type.BYTE_ARRAY` | — | — |
-| `Type.FIXED_LEN_BYTE_ARRAY` | — | — |
+| `Type.INT96` | [test_physical_types](../conformance/test_physical.py) | [test_physical_types](../conformance/test_physical.py) |
+| `Type.FLOAT` | [test_physical_types](../conformance/test_physical.py) | [test_physical_types](../conformance/test_physical.py) |
+| `Type.DOUBLE` | [test_physical_types](../conformance/test_physical.py) | [test_physical_types](../conformance/test_physical.py) |
+| `Type.BYTE_ARRAY` | [test_physical_types](../conformance/test_physical.py) | [test_physical_types](../conformance/test_physical.py) |
+| `Type.FIXED_LEN_BYTE_ARRAY` | [test_physical_types](../conformance/test_physical.py) | [test_physical_types](../conformance/test_physical.py) |
 | `FieldRepetitionType.REQUIRED` | [test_empty_pages](../conformance/test_pages.py) | [test_five_engines](../conformance/test_matrix.py) |
 | `FieldRepetitionType.OPTIONAL` | [test_null_page](../conformance/test_pages.py) | [test_write_table](../conformance/test_writer.py) |
 | `FieldRepetitionType.REPEATED` | — | — |

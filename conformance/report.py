@@ -9,6 +9,7 @@ import unittest
 
 from conformance.performance import performance
 from conformance.test_corpus import BAD_CRC, GOLDEN, scan
+from conformance.test_physical import PHYSICAL
 from conformance.test_matrix import ENGINES
 from conformance.test_pages import ROOT, CORPUS, PQR
 
@@ -95,14 +96,17 @@ def compatibility():
     matrix += ["", "## Apache corpus", "",
                f"[Pinned corpus](https://github.com/apache/parquet-testing/tree/{revision(CORPUS)}). "
                f"Scanned {len(results)} .parquet and .parquet.encrypted files.",
-               f"{len(GOLDEN)} positive files have value checks. One corrupt page has an explicit CRC rejection check.",
+               f"{len(GOLDEN | PHYSICAL)} distinct files have passing value checks across the two APIs.",
+               f"The integer API scans every file. The physical API rewrites {len(PHYSICAL)} selected files for independent value checks.",
+               "One corrupt page has an explicit CRC rejection check.",
                "All other rejections are observations, including unsupported features and malformed fixtures.",
                "Rejection alone does not establish correct error handling for a format feature.", "",
-               "| File | Observation |", "|---|---|"]
+               "| File | Integer API | Physical rewrite |", "|---|---|---|"]
     for name, observed in results.items():
         label = "values checked" if name in GOLDEN else (
             "CRC rejection checked" if name == BAD_CRC else f"rejected — {observed}")
-        matrix.append(f"| `{name}` | {label} |")
+        physical = "values checked" if name in PHYSICAL else "—"
+        matrix.append(f"| `{name}` | {label} | {physical} |")
     return """# Compatibility
 
 The [matrix test](../conformance/test_matrix.py) exchanges two columns of 257

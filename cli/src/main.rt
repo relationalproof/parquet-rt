@@ -61,9 +61,11 @@ fn inspect(file: &[u8]) -> Outcome<Vec<u8>> {
 
 fn run() -> Outcome<()> {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() == 4 && (args[1] == "inspect" || args[1] == "rewrite") {
+    if args.len() == 4 && (args[1] == "inspect" || args[1] == "rewrite" || args[1] == "physical") {
         let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
-        let bytes = if args[1] == "rewrite" {
+        let bytes = if args[1] == "physical" {
+            parquet::encode_physical(&parquet::decode_physical(&data)?)?
+        } else if args[1] == "rewrite" {
             let (cols, fields) = parquet::decode_table(&data)?;
             parquet::encode_table(&cols, &fields, 257, 63)?
         } else {

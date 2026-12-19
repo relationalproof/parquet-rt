@@ -56,7 +56,7 @@ pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, width: 
     let encoding;
     if kind == 2 {
         encoding = r.integer(1, 2, 5)?;
-        if (encoding != 0 && encoding != 2) || size != n * width {
+        if (encoding != 0 && encoding != 2) || (width > 0 && size != n * width) {
             return Err("invalid PLAIN dictionary");
         }
         r.end(2, 0)?;
@@ -90,7 +90,7 @@ pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, width: 
     }
     r.end(field, 0)?;
     let page_size = r.pos - begin + size;
-    if page_size > chunk.budget || (encoding == 0 && size > n * (width + 6) + 16) || size > 536870912 {
+    if page_size > chunk.budget || (encoding == 0 && width > 0 && size > n * (width + 6) + 16) || size > 536870912 {
         return Err("invalid uncompressed size");
     }
     chunk.budget -= page_size;
@@ -167,7 +167,9 @@ pub fn chunk<'a>(meta: &mut Reader, data: &'a [u8], name: &str, typ: usize,
     }
     // A zero dictionary offset is a legacy sentinel. Empty chunks may have
     // just a dictionary and a zero data offset.
-    let offset = if dict_offset == 0 { data_offset } else { dict_offset };
+    let offset = if n == 0 && size == 0 && data_offset == 0 && dict_offset == 0 {
+        *next
+    } else if dict_offset == 0 { data_offset } else { dict_offset };
     let dictionary_bytes = if data_offset == 0 && n == 0 { size } else {
         if data_offset < offset { return Err("backwards data offset"); }
         data_offset - offset
