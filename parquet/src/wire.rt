@@ -132,7 +132,7 @@ pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, repeate
         if !compressed && size != stored { return Err("bad index page size"); }
         &body[..0]
     } else if compressed && (size > levels || stored > levels) {
-        *decoded = crate::codec::decompress(codec, &body[levels..], size - levels)?;
+        crate::codec::decompress_into(codec, &body[levels..], size - levels, decoded)?;
         &decoded[..]
     } else {
         if size != stored {

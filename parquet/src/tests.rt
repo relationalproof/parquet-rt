@@ -785,3 +785,30 @@ fn list_i64_buffers_and_bounds() {
     col.repetitions.pop();
     assert!(bad(&col));
 }
+
+#[test]
+fn snappy_word_copies_and_reuse() {
+    let mut scratch = Vec::new();
+    for len in 1..=8 {
+        let mut packed = vec![32+2*len, 60];
+        packed.extend_from_slice(b"0123456789abcdef");
+        packed.extend_from_slice(&[(len-1)*4+2, 16, 0, (len-1)*4]);
+        packed.extend_from_slice(&b"abcdefgh"[..len as usize]);
+        packed.push(60);
+        packed.extend_from_slice(b"0123456789abcdef");
+        let mut expected = b"0123456789abcdef".to_vec();
+        expected.extend_from_slice(&b"01234567"[..len as usize]);
+        expected.extend_from_slice(&b"abcdefgh"[..len as usize]);
+        expected.extend_from_slice(b"0123456789abcdef");
+        codec::decompress_into(1, &packed, expected.len(), &mut scratch).unwrap();
+        assert_eq!(scratch, expected);
+        if len >= 4 {
+            packed[18] = (len-4)*4+1;
+            packed.remove(20);
+            codec::decompress_into(1, &packed, expected.len(), &mut scratch).unwrap();
+            assert_eq!(scratch, expected);
+        }
+        packed[19] = 17;
+        assert!(codec::decompress_into(1, &packed, expected.len(), &mut scratch).is_err());
+    }
+}
