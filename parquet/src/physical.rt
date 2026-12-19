@@ -487,6 +487,13 @@ fn read_table(file: &[u8], limits: PhysicalLimits, mut repairs: Option<&mut Repa
     Ok(PhysicalTable { rows, leaves, schema, orders, sorting })
 }
 
+#[derive(Clone, Copy)]
+enum Layout {
+    V1(crate::Encoding),
+    V2,
+    IndexedV2,
+}
+
 /// Re-encode physical values as a single uncompressed PLAIN row group.
 /// Preserves schema annotations, omits statistics and file key-value metadata.
 pub fn encode_physical(table: &PhysicalTable) -> Outcome<Vec<u8>> {
@@ -503,7 +510,7 @@ pub fn encode_physical_as(table: &PhysicalTable, preferred: crate::Encoding) -> 
     int(&mut footer, 0x16, table.rows);
     structs(&mut footer, (table.rows > 0) as usize);
     if table.rows > 0 {
-        write_group(&mut out, &mut footer, &table.leaves, table.rows, &table.sorting, preferred, None, false, None)?;
+        write_group(&mut out, &mut footer, &table.leaves, table.rows, &table.sorting, Layout::V1(preferred), None, &[])?;
     }
     finish(out, footer, &table.orders, false)
 }
@@ -512,22 +519,22 @@ pub fn encode_physical_as(table: &PhysicalTable, preferred: crate::Encoding) -> 
 /// key/value pairs, supported statistics and ordering hints. Rebuild encoding
 /// counts and offsets. Page indexes, Bloom filters and unknown fields are omitted.
 pub fn rewrite_with_properties(file: &[u8], preferred: crate::Encoding) -> Outcome<Vec<u8>> {
-    rewrite(file, preferred, false, false)
+    rewrite(file, Layout::V1(preferred))
 }
 
 /// Rewrite trusted unencrypted data as uncompressed V2 PLAIN pages with
 /// separate level sections. Each page inherits the source chunk statistics.
 pub fn rewrite_v2(file: &[u8]) -> Outcome<Vec<u8>> {
-    rewrite(file, crate::Encoding::Plain, true, false)
+    rewrite(file, Layout::V2)
 }
 
 /// As rewrite_v2, with fresh offset indexes and eligible TYPE_ORDER column
 /// indexes in place of inline page statistics.
 pub fn rewrite_v2_indexed(file: &[u8]) -> Outcome<Vec<u8>> {
-    rewrite(file, crate::Encoding::Plain, true, true)
+    rewrite(file, Layout::IndexedV2)
 }
 
-fn rewrite(file: &[u8], preferred: crate::Encoding, v2: bool, indexed: bool) -> Outcome<Vec<u8>> {
+fn rewrite(file: &[u8], layout: Layout) -> Outcome<Vec<u8>> {
     use crate::write::{int, structs};
     let mut info = crate::metadata(file)?;
     let (data, mut r) = wire::footer(file)?;
@@ -556,24 +563,29 @@ fn rewrite(file: &[u8], preferred: crate::Encoding, v2: bool, indexed: bool) -> 
             }
         }
         r.end(1, 0)?;
-        if v2 {
+        if !matches!(layout, Layout::V1(_)) {
             for (leaf, col) in leaves.iter().zip(&mut g.columns) {
                 if let Some(n) = crate::page_index::nan_count(leaf) {
                     col.statistics.get_or_insert_with(crate::Statistics::default).nan_count = Some(n);
                 }
             }
         }
-        let orders = if indexed { Some(info.orders.as_slice()) } else { None };
-        write_group(&mut out, &mut footer, &leaves, g.rows, &g.sorting, preferred, Some(g), v2, orders)?;
+        write_group(&mut out, &mut footer, &leaves, g.rows, &g.sorting, layout, Some(g), &info.orders)?;
     }
     crate::properties::file(&mut footer, &info);
     finish(out, footer, &info.orders, true)
 }
 
 fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: usize,
-               sorting: &[crate::SortKey], preferred: crate::Encoding, group: Option<&crate::GroupInfo>,
-               v2: bool, index_orders: Option<&[usize]>) -> Outcome<()> {
-    use crate::write::{int, structs, chunk_meta, ChunkMeta};
+               sorting: &[crate::SortKey], layout: Layout, group: Option<&crate::GroupInfo>,
+               orders: &[usize]) -> Outcome<()> {
+    use crate::write::{int, structs, chunk_meta, ChunkMeta, ChunkProperties};
+    let preferred = match layout {
+        Layout::V1(encoding) => encoding,
+        _ => crate::Encoding::Plain,
+    };
+    let v2 = !matches!(layout, Layout::V1(_));
+    let indexed = matches!(layout, Layout::IndexedV2);
     let group_start = out.len();
     let mut chunks = Vec::new();
     structs(footer, leaves.len());
@@ -616,7 +628,7 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
             out.extend_from_slice(&[0x15, 2 * level_encoding, 0x15, 2 * level_encoding]);
         }
         // The sole data page spans the entire chunk.
-        if let Some(stats) = info.and_then(|c| c.statistics.as_ref()).filter(|_| index_orders.is_none()) {
+        if let Some(stats) = info.and_then(|c| c.statistics.as_ref()).filter(|_| !indexed) {
             out.push(0x1c);
             crate::properties::stats(out, stats);
         }
@@ -632,13 +644,14 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
     for (i, (meta, nulls, count)) in chunks.into_iter().enumerate() {
         let leaf = &leaves[i];
         let info = group.map(|g| &g.columns[i]);
-        let locations = match (index_orders, info) {
-            (Some(orders), Some(col)) if rows > 0 => {
+        let locations = match info {
+            Some(col) if indexed && rows > 0 => {
                 Some(crate::page_index::single(out, &meta, leaf, col, nulls, count, orders.get(i) == Some(&1))?)
             }
             _ => None,
         };
-        chunk_meta(footer, &leaf.path, leaf.typ, count, &meta, None, info.map(|c| (c, v2, locations.as_ref())));
+        let properties = info.map(|source| ChunkProperties { source, v2, locations });
+        chunk_meta(footer, &leaf.path, leaf.typ, count, &meta, None, properties.as_ref());
     }
     int(footer, 0x16, group_size);
     int(footer, 0x16, rows);
