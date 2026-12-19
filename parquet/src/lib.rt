@@ -1,0 +1,22 @@
+//! In-memory Parquet for flat, required, unannotated INT64 columns.
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+mod compact;
+mod plain;
+mod read;
+mod write;
+
+pub use read::{decode, decode_into};
+pub use write::{encode, encode_into};
+
+pub type Outcome<T> = Result<T, &'static str>;
+
+#[derive(Debug)]
+pub struct Column {
+    pub name: String,
+    pub values: Vec<i64>,
+}
+
+#[cfg(test)]
+mod tests;

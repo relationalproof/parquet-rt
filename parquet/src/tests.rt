@@ -1,0 +1,69 @@
+use super::*;
+
+fn col(name: &str, values: &[i64]) -> Column {
+    Column { name: name.to_string(), values: values.to_vec() }
+}
+
+#[test]
+fn multiple_groups_and_partial_pages() {
+    let cols = [
+        col("計數", &[i64::MIN, i64::MAX, -1, 0, 1, -42, 24]),
+        col("other", &[25, 5, -3, 7, 9, 11, 0]),
+    ];
+    let bytes = encode(&cols, 5, 2).unwrap();
+    let result = decode(&bytes).unwrap();
+    assert_eq!(result.len(), 2);
+    for i in 0..2 {
+        assert_eq!(result[i].name, cols[i].name);
+        assert_eq!(result[i].values, cols[i].values);
+    }
+}
+
+#[test]
+fn empty_table() {
+    let bytes = encode(&[col("x", &[])], 1, 1).unwrap();
+    let cols = decode(&bytes).unwrap();
+    assert_eq!(cols.len(), 1);
+    assert!(cols[0].values.is_empty());
+}
+
+#[test]
+fn invalid_tables() {
+    assert!(encode(&[], 1, 1).is_err());
+    assert!(encode(&[col("", &[1])], 1, 1).is_err());
+    assert!(encode(&[col("x", &[1]), col("x", &[2])], 1, 1).is_err());
+    assert!(encode(&[col("x", &[1]), col("y", &[])], 1, 1).is_err());
+    assert!(encode(&[col("x", &[1])], 0, 1).is_err());
+    assert!(encode(&[col("x", &[1])], 1, 0).is_err());
+    assert!(encode(&[col("x", &[1])], 1, 268435456).is_err());
+}
+
+#[test]
+fn bad_footer_or_page() {
+    let bytes = encode(&[col("n", &[0, -1, 1])], 2, 1).unwrap();
+    for end in 0..bytes.len() {
+        assert!(decode(&bytes[..end]).is_err());
+    }
+    for i in [0, 5, 7, 9, 12, 14, bytes.len() - 5, bytes.len() - 1] {
+        let mut bad = bytes.clone();
+        bad[i] = 0x7e;
+        assert!(decode(&bad).is_err());
+    }
+    let mut bad = bytes.clone();
+    bad[5..15].fill(255);
+    assert!(decode(&bad).is_err());
+}
+
+#[test]
+fn reuse_across_schemas() {
+    let mut bytes = Vec::new();
+    let mut table = Vec::new();
+    encode_into(&[col("x", &[2, 3]), col("y", &[-1, 3])], 1, 1, &mut bytes).unwrap();
+    decode_into(&bytes, &mut table).unwrap();
+    assert_eq!(table.len(), 2);
+    encode_into(&[col("z", &[12])], 1, 1, &mut bytes).unwrap();
+    decode_into(&bytes, &mut table).unwrap();
+    assert_eq!(table.len(), 1);
+    assert_eq!(table[0].name, "z");
+    assert_eq!(table[0].values, vec![12]);
+}

@@ -1,0 +1,6 @@
+/bazel-*
+/arrow/target/
+__pycache__/
+/samples.csv
+/reuse.csv
+/glibc.csv

@@ -1,0 +1,99 @@
+//! The benchmark transport is column-major little-endian i64, without headers.
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+use parquet::{Column, Outcome};
+use std::{fs, hint::black_box, time::Instant};
+
+fn columns(input: &[u8], count: usize) -> Outcome<Vec<Column>> {
+    if count == 0 || count > 0x7fffffff || input.len() % (8 * count) != 0 {
+        return Err("invalid raw column size");
+    }
+    let size = input.len() / count;
+    let mut cols = Vec::new();
+    for i in 0..count {
+        let (words, _) = input[i * size..(i + 1) * size].as_chunks::<8>();
+        let mut values = Vec::with_capacity(words.len());
+        for &word in words {
+            values.push(i64::from_le_bytes(word));
+        }
+        cols.push(Column { name: format!("c{}", i), values });
+    }
+    Ok(cols)
+}
+
+fn timed<T>(n: usize, mut f: impl FnMut() -> Outcome<T>) -> Outcome<T> {
+    for i in 0..n {
+        let start = Instant::now();
+        let v = black_box(f()?);
+        let ns = start.elapsed().as_nanos();
+        println!("{}", ns);
+        if i + 1 == n {
+            return Ok(v);
+        }
+    }
+    Err("expected at least one repetition")
+}
+
+fn number(s: &str) -> Outcome<usize> {
+    s.parse().map_err(|_| "invalid number")
+}
+
+fn run() -> Outcome<()> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() != 5 && args.len() != 8 {
+        return Err("usage: pqrt read IN.parquet OUT.raw REPS | pqrt write IN.raw OUT.parquet REPS COLS GROUP_ROWS PAGE_ROWS");
+    }
+    let input = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
+    let n = number(&args[4])?;
+    let reuse = args[1].starts_with("reuse-");
+    let op = args[1].strip_prefix("reuse-").unwrap_or(args[1].as_str());
+    let out = if op == "write" && args.len() == 8 {
+        let cols = columns(&input, number(&args[5])?)?;
+        let group = number(&args[6])?;
+        let page = number(&args[7])?;
+        if reuse {
+            let mut bytes = Vec::new();
+            timed(n, || {
+                parquet::encode_into(&cols, group, page, &mut bytes)?;
+                black_box(&bytes);
+                Ok(())
+            })?;
+            bytes
+        } else {
+            timed(n, || parquet::encode(&cols, group, page))?
+        }
+    } else if op == "read" && args.len() == 5 {
+        let cols = if reuse {
+            let mut table = Vec::new();
+            timed(n, || {
+                parquet::decode_into(&input, &mut table)?;
+                black_box(&table);
+                Ok(())
+            })?;
+            table
+        } else {
+            timed(n, || parquet::decode(&input))?
+        };
+        let mut raw = Vec::with_capacity(input.len());
+        for col in &cols {
+            for v in &col.values {
+                raw.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        raw
+    } else {
+        return Err("unknown operation or argument count");
+    };
+    fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write output")
+}
+
+fn main() -> u8 {
+    match run() {
+        Ok(()) => 0,
+        Err(message) => {
+            eprintln!("{}", message);
+            1
+        }
+    }
+}

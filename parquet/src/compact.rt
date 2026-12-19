@@ -1,0 +1,147 @@
+//! Bounded reader for the Compact Protocol subset used in Parquet metadata.
+//! Expect increasing field ids. Skip optional statistics, indexes etc. recursively.
+use crate::Outcome;
+
+pub struct Reader<'a> {
+    pub data: &'a [u8],
+    pub pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(data: &'a [u8]) -> Self {
+        Self { data, pos: 0 }
+    }
+
+    pub fn take(&mut self, n: usize) -> Outcome<&'a [u8]> {
+        if n > self.data.len() - self.pos {
+            return Err("truncated input");
+        }
+        let start = self.pos;
+        self.pos += n;
+        Ok(&self.data[start..self.pos])
+    }
+
+    fn byte(&mut self) -> Outcome<u8> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn varint(&mut self) -> Outcome<usize> {
+        let mut x = 0usize;
+        let mut shift = 0;
+        loop {
+            let b = self.byte()?;
+            if shift == 63 && b > 1 {
+                return Err("varint overflow");
+            }
+            x |= ((b & 127) as usize) << shift;
+            if b < 128 {
+                return Ok(x);
+            }
+            shift += 7;
+        }
+    }
+
+    // Sizes, offsets, counts and enum tags must all be nonnegative.
+    pub fn number(&mut self) -> Outcome<usize> {
+        let n = self.varint()?;
+        if n & 1 != 0 {
+            return Err("negative metadata integer");
+        }
+        Ok(n >> 1)
+    }
+
+    pub fn binary(&mut self) -> Outcome<&'a [u8]> {
+        let n = self.varint()?;
+        self.take(n)
+    }
+
+    fn list_header(&mut self) -> Outcome<(usize, u8)> {
+        let b = self.byte()?;
+        let n = if b >= 240 { self.varint()? } else { (b >> 4) as usize };
+        if n > self.data.len() - self.pos {
+            return Err("impossible list length");
+        }
+        Ok((n, b & 15))
+    }
+
+    pub fn list(&mut self, kind: u8) -> Outcome<usize> {
+        let (n, ty) = self.list_header()?;
+        if ty != kind {
+            return Err("unexpected list element type");
+        }
+        Ok(n)
+    }
+
+    pub fn field(&mut self, prev: usize) -> Outcome<(usize, u8)> {
+        let b = self.byte()?;
+        if b == 0 {
+            return Ok((0, 0));
+        }
+        let delta = (b >> 4) as usize;
+        let id = if delta == 0 { self.number()? } else { prev + delta };
+        if id <= prev || id > 32767 {
+            return Err("invalid or unordered field id");
+        }
+        Ok((id, b & 15))
+    }
+
+    pub fn required(&mut self, mut prev: usize, id: usize, kind: u8) -> Outcome<()> {
+        loop {
+            let (field, ty) = self.field(prev)?;
+            if field == id && ty == kind {
+                return Ok(());
+            }
+            if field == 0 || field >= id {
+                return Err("missing or invalid required field");
+            }
+            self.skip(ty, 0)?;
+            prev = field;
+        }
+    }
+
+    pub fn integer(&mut self, prev: usize, id: usize, kind: u8) -> Outcome<usize> {
+        self.required(prev, id, kind)?;
+        let n = self.number()?;
+        if kind == 5 && n > 0x7fffffff {
+            return Err("i32 overflow");
+        }
+        Ok(n)
+    }
+
+    pub fn end(&mut self, mut prev: usize, depth: usize) -> Outcome<()> {
+        loop {
+            let (id, ty) = self.field(prev)?;
+            if id == 0 {
+                return Ok(());
+            }
+            self.skip(ty, depth)?;
+            prev = id;
+        }
+    }
+
+    pub fn skip(&mut self, kind: u8, depth: usize) -> Outcome<()> {
+        if depth >= 24 {
+            return Err("metadata nesting too deep");
+        }
+        match kind {
+            1 | 2 => {} // bool stored in field header
+            3 => { self.take(1)?; }
+            4 | 5 | 6 => { self.varint()?; }
+            7 => { self.take(8)?; }
+            8 => { self.binary()?; }
+            9 | 10 => {
+                let (n, ty) = self.list_header()?;
+                for _ in 0..n {
+                    if ty == 1 || ty == 2 {
+                        self.byte()?;
+                    } else {
+                        self.skip(ty, depth + 1)?;
+                    }
+                }
+            }
+            12 => self.end(0, depth + 1)?,
+            _ => return Err("unsupported compact type"),
+        }
+        Ok(())
+    }
+}

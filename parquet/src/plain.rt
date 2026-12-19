@@ -1,0 +1,27 @@
+//! The PLAIN INT64 data path in the native Rattle dialect.
+#![dialect(Rattle)]
+
+/// A non-empty payload must fit the signed i32 page size in PageHeader.
+#[total]
+pub fn page_size(rows: usize) -> Option<usize>
+    ensures valid { (n : ℕ) → result ≡ Some n ↔ ((0 < rows) × (n ≡ rows * 8) × (n < 2 ^ 31)) }
+    ensures invalid { result ≡ None ↔ ((rows ≡ 0) ⊎ (2 ^ 31 ≤ rows * 8)) }
+{
+    if rows == 0 || rows > 268435455 {
+        None
+    } else {
+        Some(rows * 8)
+    }
+}
+
+pub fn append_values(values: &mut Vec<i64>, words: &[[u8; 8]]) {
+    for &word in words {
+        values.push(i64::from_le_bytes(word));
+    }
+}
+
+pub fn put_values(words: &mut [[u8; 8]], values: &[i64]) {
+    for (word, &v) in words.iter_mut().zip(values) {
+        *word = v.to_le_bytes();
+    }
+}

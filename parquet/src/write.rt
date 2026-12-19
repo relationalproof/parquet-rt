@@ -1,0 +1,139 @@
+use crate::{Column, Outcome};
+
+// Compact Protocol. Field headers encode (field id delta << 4) | type.
+// All metadata integers we emit are nonnegative, so zigzag is just 2*n.
+fn varint(out: &mut Vec<u8>, mut x: usize) {
+    while x >= 128 {
+        out.push((x as u8) | 128);
+        x >>= 7;
+    }
+    out.push(x as u8);
+}
+
+fn int(out: &mut Vec<u8>, header: u8, n: usize) {
+    out.push(header);
+    varint(out, n * 2);
+}
+
+fn binary(out: &mut Vec<u8>, s: &str) {
+    varint(out, s.len());
+    out.extend_from_slice(s.as_bytes());
+}
+
+fn structs(out: &mut Vec<u8>, count: usize) {
+    out.push(0x19);
+    if count < 15 {
+        out.push(((count as u8) << 4) | 12);
+    } else {
+        out.push(0xfc);
+        varint(out, count);
+    }
+}
+
+fn page(out: &mut Vec<u8>, values: &[i64]) {
+    int(out, 0x15, 0); // DATA_PAGE v1
+    int(out, 0x15, values.len() * 8);
+    int(out, 0x15, values.len() * 8);
+    out.push(0x2c); // field 5: DataPageHeader
+    int(out, 0x15, values.len());
+    int(out, 0x15, 0); // PLAIN
+    int(out, 0x15, 3); // RLE, no level bytes for required flat columns
+    int(out, 0x15, 3);
+    out.extend_from_slice(&[0, 0]);
+
+    let start = out.len();
+    out.resize(start + values.len() * 8, 0);
+    let (words, _) = out[start..].as_chunks_mut::<8>();
+    crate::plain::put_values(words, values);
+}
+
+fn chunk_meta(out: &mut Vec<u8>, name: &str, rows: usize, offset: usize, size: usize) {
+    int(out, 0x26, 0); // deprecated file_offset
+    out.push(0x1c); // ColumnMetaData
+    int(out, 0x15, 2); // INT64
+    out.extend_from_slice(&[0x19, 0x25, 0, 6]); // encodings [PLAIN, RLE]
+    out.extend_from_slice(&[0x19, 0x18]); // path_in_schema
+    binary(out, name);
+    int(out, 0x15, 0); // UNCOMPRESSED
+    int(out, 0x16, rows);
+    int(out, 0x16, size);
+    int(out, 0x16, size);
+    int(out, 0x26, offset);
+    out.extend_from_slice(&[0, 0]);
+}
+
+fn schema(out: &mut Vec<u8>, cols: &[Column]) {
+    structs(out, cols.len() + 1);
+    out.push(0x48); // root name
+    binary(out, "schema");
+    int(out, 0x15, cols.len());
+    out.push(0);
+    for col in cols {
+        int(out, 0x15, 2); // INT64
+        int(out, 0x25, 0); // REQUIRED
+        out.push(0x18);
+        binary(out, &col.name);
+        out.push(0);
+    }
+}
+
+/// Encode a table. Both size limits count rows per column.
+pub fn encode(cols: &[Column], group_rows: usize, page_rows: usize) -> Outcome<Vec<u8>> {
+    let mut out = Vec::new();
+    encode_into(cols, group_rows, page_rows, &mut out)?;
+    Ok(out)
+}
+
+/// Overwrite an existing buffer. Discard the contents on error.
+pub fn encode_into(cols: &[Column], group_rows: usize, page_rows: usize, out: &mut Vec<u8>) -> Outcome<()> {
+    if cols.is_empty() || group_rows == 0 || crate::plain::page_size(page_rows).is_none() {
+        return Err("invalid column count or group/page size");
+    }
+    let rows = cols[0].values.len();
+    for (i, col) in cols.iter().enumerate() {
+        if col.values.len() != rows || col.name.is_empty() || col.name.len() > 0x7fffffff {
+            return Err("invalid name or unequal column lengths");
+        }
+        if cols[..i].iter().any(|prev| prev.name == col.name) {
+            return Err("duplicate column");
+        }
+    }
+    let groups = rows / group_rows + (rows % group_rows != 0) as usize;
+    if cols.len() >= 0x7fffffff || groups > 0x7fffffff {
+        return Err("too many columns or row groups");
+    }
+    let bytes = rows * cols.len() * 8;
+    out.clear();
+    out.reserve(bytes + bytes / 128 + 4096);
+    out.extend_from_slice(b"PAR1");
+    let mut footer = Vec::new();
+    int(&mut footer, 0x15, 1);
+    schema(&mut footer, cols);
+    int(&mut footer, 0x16, rows);
+    structs(&mut footer, groups);
+    let mut start = 0;
+    while start < rows {
+        let count = group_rows.min(rows - start);
+        let group_offset = out.len();
+        structs(&mut footer, cols.len());
+        for col in cols {
+            let offset = out.len();
+            for values in col.values[start..start + count].chunks(page_rows) {
+                page(out, values);
+            }
+            chunk_meta(&mut footer, &col.name, count, offset, out.len() - offset);
+        }
+        int(&mut footer, 0x16, out.len() - group_offset);
+        int(&mut footer, 0x16, count);
+        footer.push(0);
+        start += count;
+    }
+    footer.push(0);
+    if footer.len() > 0xffffffff {
+        return Err("footer too large");
+    }
+    out.extend_from_slice(&footer);
+    out.extend_from_slice(&(footer.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"PAR1");
+    Ok(())
+}
