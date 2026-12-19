@@ -169,3 +169,25 @@ class FlatBench(unittest.TestCase):
                     csv.writer(f).writerows([rows[0], row, *rows[2:]])
                 with self.assertRaises(ValueError):
                     flat.load(changed, lists="v2")
+
+    def test_snappy_v2_inputs(self):
+        mode = flat.V2_SNAPPY
+        cases = flat.cases_for(False, mode)
+        self.assertEqual(len(cases), 27)
+        self.assertEqual(flat.command("reuse", "write", lists=mode), "list-reuse-v2-nocrc-write")
+        self.assertEqual(flat.command("default", "read", lists=mode), "list-read")
+        for name, (opt, enc, _) in flat.LIST_V2.items():
+            self.assertEqual(cases[name], (opt, enc, "snappy"))
+        for label in flat.LIST_LENGTHS:
+            original = flat.fixture(label)
+            n = 8 + 4 * sum(len(r) if r else 1 for r in original)
+            levels = transport(original)[:n]
+            for kind in ("PLAIN", "dict", "delta", "split"):
+                name = f"{label} / V2 {kind} periodic"
+                self.assertEqual(flat.dimensions(name), flat.dimensions(label))
+                self.assertEqual(cases[name], (True, kind.lower(), "snappy"))
+                values = flat.fixture(name)
+                self.assertEqual(transport(values)[:n], levels)
+                period = 64 if kind == "dict" else 256
+                nums = [v for row in values if row for v in row if v is not None]
+                self.assertEqual(nums, [i % period for i in range(len(nums))])

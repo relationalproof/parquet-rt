@@ -51,7 +51,22 @@ LIST_V2 = {
 }
 
 
+# Pair the original V2 inputs with a compressible series for each encoding.
+V2_SNAPPY = "v2-snappy"
+V2_MODES = ("v2", V2_SNAPPY)
+LIST_V2_SNAPPY = {
+    name: (True, enc, "snappy") for name, (_, enc, _) in LIST_V2.items()
+}
+LIST_V2_SNAPPY.update({
+    f"{length} / V2 {label} periodic": (True, enc, "snappy")
+    for length in LIST_LENGTHS
+    for label, enc in (("PLAIN", "plain"), ("dict", "dict"), ("split", "split"), ("delta", "delta"))
+})
+
+
 def cases_for(batch, lists):
+    if lists == V2_SNAPPY:
+        return LIST_V2_SNAPPY
     if lists == "v2":
         return LIST_V2
     if lists == "codecs":
@@ -60,7 +75,7 @@ def cases_for(batch, lists):
 
 
 def dimensions(name):
-    if name in LISTS or name in LIST_CODECS or name in LIST_V2:
+    if name in LISTS or name in LIST_CODECS or name in LIST_V2_SNAPPY:
         rows = ROWS // LIST_LENGTHS[name.partition(" / ")[0]]
         return 1, rows, rows // 4, rows // 4
     if name in BATCHES:
@@ -78,9 +93,19 @@ HEADER = ["case", "optional", "encoding", "codec", "rows", "group_rows", "page_r
 
 
 def fixture(name):
-    if name in LIST_CODECS or name in LIST_V2:
+    if name in LIST_CODECS or name in LIST_V2_SNAPPY:
         # Keep list boundaries and nulls byte-identical across all policies.
         source = fixture(name.partition(" / ")[0])
+        if name.endswith(" periodic"):
+            period = 64 if LIST_V2_SNAPPY[name][1] == "dict" else 256
+            index = 0
+            for row in source:
+                if row:
+                    for i, v in enumerate(row):
+                        if v is not None:
+                            row[i] = index % period
+                            index += 1
+            return source
         if name.endswith("delta increasing"):
             total = 0
             for row in source:
@@ -118,7 +143,7 @@ def fixture(name):
 
 def command(profile, op, batch=False, lists=False):
     if lists:
-        if lists == "v2" and op == "write":
+        if lists in V2_MODES and op == "write":
             op = "v2-nocrc-write"
         return ("list-reuse-" if profile == "reuse" else "list-") + op
     if batch:
@@ -126,7 +151,9 @@ def command(profile, op, batch=False, lists=False):
     return ("flat-reuse-" if profile == "reuse" else "flat-") + op
 
 
-def header(batch):
+def header(batch, lists=False):
+    if lists == V2_SNAPPY:
+        return ["compressed_data_pages", *HEADER]
     return ["columns", *HEADER] if batch else HEADER
 
 
@@ -142,7 +169,7 @@ def measure(cpu, path, batch=False, lists=False):
         raw, result = Path(tmp) / "input", Path(tmp) / "result"
         files = {e: Path(tmp) / e for e in ENGINES}
         writer = csv.writer(f, lineterminator="\n")
-        writer.writerow(header(batch))
+        writer.writerow(header(batch, lists))
         for name, (optional, enc, codec) in cases.items():
             print(name, file=sys.stderr, flush=True)
             width, rows, group, page = dimensions(name)
@@ -157,10 +184,13 @@ def measure(cpu, path, batch=False, lists=False):
             for k in SETTINGS:
                 os.environ.pop(k, None)
             bench.ENGINES["rattle"] = (bench.RT, "")
+            compressed = {}
             for engine, dst in files.items():
                 bench.invoke(engine, command("default", "write", batch, lists), raw, dst, 1, *args)
                 if lists:
-                    test_list.layout(dst.read_bytes(), values, *args, v2=lists == "v2")
+                    compressed[engine] = test_list.layout(dst.read_bytes(), values, *args, v2=lists in V2_MODES)
+                    if lists == V2_SNAPPY and name.endswith(" periodic") and compressed[engine] != 4:
+                        raise ValueError(f"{engine} left periodic V2 data pages uncompressed")
                 else:
                     layout(dst.read_bytes(), rows, flags, *args)
                 if pq.ParquetFile(dst).read().to_pydict() != {f"c{i}": v for i, v in enumerate(columns)}:
@@ -180,26 +210,34 @@ def measure(cpu, path, batch=False, lists=False):
                     for run in range(bench.ROUNDS):
                         order = ENGINES if run % 2 == 0 else ENGINES[::-1]
                         for engine in order:
-                            file = files["typed" if op == "read" else engine]
+                            producer = "typed" if op == "read" else engine
+                            file = files[producer]
                             if op == "read":
                                 times = bench.invoke(engine, cmd, file, result, REPS)
                                 bench.same(raw, result)
                             else:
                                 times = bench.invoke(engine, cmd, raw, result, REPS, *args)
                                 bench.same(file, result)
-                            writer.writerow(([width] if batch else []) + [name, int(optional), enc, codec, rows, group, page,
+                            prefix = [compressed[producer]] if lists == V2_SNAPPY else [width] if batch else []
+                            writer.writerow(prefix + [name, int(optional), enc, codec, rows, group, page,
                                              cpu, model, profile, engine, cmd, file.stat().st_size, run, *times])
                 f.flush()
 
 
 def load(path, batch=False, lists=False):
+    return _load(path, batch, lists)[:3]
+
+
+def _load(path, batch, lists):
+    compressed = {}
     cases = cases_for(batch, lists)
     samples, sizes, cpus = {}, {}, set()
     with path.open() as f:
         records = csv.reader(f)
-        if next(records, None) != header(batch):
+        if next(records, None) != header(batch, lists):
             raise ValueError("wrong flat sample header")
         for row in records:
+            pages = int(row.pop(0)) if lists == V2_SNAPPY else None
             width = int(row.pop(0)) if batch else 1
             name, opt, enc, codec, rows, group, page, cpu, model, profile, engine, cmd, size, run, *ns = row
             key = name, profile, engine, cmd, int(run)
@@ -212,16 +250,19 @@ def load(path, batch=False, lists=False):
             file = name, "typed" if cmd.endswith("read") else engine
             if int(size) <= 0 or sizes.setdefault(file, int(size)) != int(size):
                 raise ValueError(f"inconsistent file size {key}")
+            if pages is not None and (not 0 <= pages <= 4 or compressed.setdefault(file, pages) != pages
+                                      or (name.endswith(" periodic") and pages != 4)):
+                raise ValueError(f"invalid compressed page count {key}")
             samples[key] = timings[bench.WARMUP:]
     expected = {(name, p, e, command(p, op, batch, lists), i) for name in cases for p in PROFILES
                 for e in ENGINES for op in ("read", "write") for i in range(bench.ROUNDS)}
     if samples.keys() != expected or len(cpus) != 1 or min(cpus)[0] < 0 or not min(cpus)[1]:
         raise ValueError("expected a complete flat matrix on one CPU")
-    return samples, sizes, cpus.pop()
+    return samples, sizes, cpus.pop(), compressed
 
 
 def report(path, revision, batch=False, lists=False):
-    samples, sizes, (cpu, model) = load(path, batch, lists)
+    samples, sizes, (cpu, model), compressed = _load(path, batch, lists)
     cases = cases_for(batch, lists)
     title = "Multi-column nullable" if batch else "Compact"
     archive = "nullable.csv" if batch else "flat.csv"
@@ -238,13 +279,23 @@ def report(path, revision, batch=False, lists=False):
             "Each range describes nonempty lists. The inputs also include null and empty lists",
             "and 20% null probability per element. Row counts are 131,072, 32,768 and 4,096.",
         ]
-        if lists == "v2":
+        if lists in V2_MODES:
             title, archive = "V2 LIST of", "list-v2.csv"
             shape = "Four row groups per file and one uncompressed V2 data page per group"
             representation.extend([
                 "The wire check requires V2 data pages without CRCs from both writers.",
                 "PLAIN, split and random delta use identical signed INT64 values. Increasing delta",
                 "uses steps of 1 to 16. Dictionary inputs have 64 keys. All share the same levels.",
+            ])
+        if lists == V2_SNAPPY:
+            title, archive = "Snappy V2 LIST of", "list-v2-snappy.csv"
+            shape = "Four row groups per file with the Snappy codec and one V2 data page per group"
+            representation.extend([
+                "Periodic inputs cycle through 0–255 (0–63 for dictionary) at non-null positions.",
+                "Both writers compress every periodic data page. For other inputs a writer can store",
+                "the original value bytes if compression would expand them. Levels remain uncompressed.",
+                "Page counts below exclude dictionary pages. They come from the V2 compression flag",
+                "and independent Snappy decoding of the value bytes before timing.",
             ])
         if lists == "codecs":
             title, archive = "PLAIN and dictionary LIST of", "list-codecs.csv"
@@ -296,6 +347,11 @@ def report(path, revision, batch=False, lists=False):
                   "| Case | parquet-rt | arrow-rs |", "|---|---:|---:|"])
     for name in cases:
         lines.append(f"| {name} | {sizes[name, 'rattle']:,} | {sizes[name, 'typed']:,} |")
+    if compressed:
+        lines.extend(["", "## Snappy-compressed data pages out of four", "",
+                      "| Case | parquet-rt | arrow-rs |", "|---|---:|---:|"])
+        for name in cases:
+            lines.append(f"| {name} | {compressed[name, 'rattle']} | {compressed[name, 'typed']} |")
     if close:
         labels = " | ".join(f"Round {i+1}" for i in range(bench.ROUNDS))
         lines.extend(["", "## Cases with a tie or loss in at least one round or overall", "",
@@ -315,6 +371,8 @@ if __name__ == "__main__":
     modes.add_argument("--lists", action="store_true", help="measure nullable lists of nullable integers")
     modes.add_argument("--list-v2", dest="lists", action="store_const", const="v2",
                        help="measure uncompressed V2 LIST encodings without page CRCs")
+    modes.add_argument("--list-v2-snappy", dest="lists", action="store_const", const=V2_SNAPPY,
+                       help="measure Snappy V2 LIST encodings and track compressed data pages")
     modes.add_argument("--list-codecs", dest="lists", action="store_const", const="codecs",
                        help="measure PLAIN and dictionary lists with and without Snappy")
     modes.add_argument("--batch", action="store_true", help="measure 2 to 128 optional columns")
