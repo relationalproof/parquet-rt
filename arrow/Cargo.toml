@@ -6,6 +6,6 @@ publish = false
 
 [dependencies]
 bytes = "1"
-parquet = { version = "=60.2.0", default-features = false, features = ["arrow"] }
+parquet = { version = "=60.2.0", default-features = false, features = ["arrow", "snap"] }
 arrow-array = "=60.2.0"
 arrow-schema = "=60.2.0"
