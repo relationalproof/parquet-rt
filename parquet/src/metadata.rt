@@ -18,6 +18,7 @@ pub struct Statistics {
 pub struct ColumnInfo {
     pub values: usize,
     pub data_offset: usize,
+    pub index_page_offset: Option<usize>,
     pub dictionary_offset: Option<usize>,
     pub statistics: Option<Statistics>,
     pub bloom_offset: Option<usize>,

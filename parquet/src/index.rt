@@ -128,7 +128,7 @@ pub fn write(out: &mut Vec<u8>, footer: &mut Vec<u8>, cols: &[Column], fields: &
                 pages.push(Page { bounds, offset: begin, size, first });
                 first += values.len();
             }
-            let meta = ChunkMeta { offset, size: out.len() - offset, saved, codec, encoding: 0, dict_size: 0, level_encoding: 3 };
+            let meta = ChunkMeta { offset, size: out.len() - offset, saved, codec, encoding: 0, dict_size: 0, root_index: None, level_encoding: 3 };
             chunks.push(Chunk { pages, meta });
         }
         start += count;

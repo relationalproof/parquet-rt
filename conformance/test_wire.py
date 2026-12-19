@@ -147,3 +147,32 @@ class Wire(unittest.TestCase):
             src.write_bytes(data)
             with self.assertRaisesRegex(ValueError, "page checksum mismatch"):
                 decode(src)
+
+    def test_write_index_page(self):
+        import zlib
+        from conformance.test_matrix import java, run
+        with tempfile.TemporaryDirectory() as d:
+            raw, dst, page, plain = (Path(d) / name for name in ("raw", "out", "payload", "plain"))
+            raw.write_bytes(struct.pack("<q", 1))
+            plain.write_bytes(ONE)
+            body = b"index"
+            page.write_bytes(body)
+            run(PQR, "index-page", raw, dst, page, "1")
+            crc = zlib.crc32(body)
+            zigzag = ((crc << 1) ^ -(crc >> 31)) & 0xffffffff
+            check = bytearray()
+            while zigzag >= 128:
+                check.append((zigzag & 127) | 128)
+                zigzag >>= 7
+            check.append(zigzag)
+            envelope = b"\x15\x02\x15\x0a\x15\x0a\x15" + check + b"\x2c\0\0" + body
+            expected = bytearray(ONE)
+            for offset in (78, 80, 86):
+                expected[offset] += len(envelope) * 2
+            expected[-8] += 2
+            expected[83:83] = b"\x16" + number(29)  # ColumnMetaData.index_page_offset
+            expected[29:29] = envelope
+            self.assertEqual(dst.read_bytes(), expected)
+            self.assertEqual(decode(dst), raw.read_bytes())
+            self.assertEqual(pq.read_table(dst).to_pydict(), {"c0": [1]})
+            java("compare", dst, plain)

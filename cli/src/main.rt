@@ -190,6 +190,12 @@ fn run() -> Outcome<()> {
         };
         return fs::write(args[3].as_str(), &output[..]).map_err(|_| "cannot write output");
     }
+    if args.len() == 6 && args[1] == "index-page" {
+        let raw = fs::read(args[2].as_str()).map_err(|_| "cannot read integers")?;
+        let payload = fs::read(args[4].as_str()).map_err(|_| "cannot read index page")?;
+        let bytes = parquet::encode_with_index_pages(&columns(&raw, 1)?, number(&args[5])?, 1, &[payload])?;
+        return fs::write(args[3].as_str(), &bytes[..]).map_err(|_| "cannot write output");
+    }
     if args.len() >= 5 && args[1] == "bloom" {
         let bytes = fs::read(args[2].as_str()).map_err(|_| "cannot read Bloom filter")?;
         let filter = parquet::BloomFilter::decode(&bytes)?;

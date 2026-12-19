@@ -510,3 +510,24 @@ fn plain_tile_boundaries() {
         values.push(v);
     }
 }
+
+#[test]
+fn opaque_index_page_locations() {
+    let cols = [col("a", &[1, 2, 3]), col("b", &[4, 5, 6])];
+    let pages = [vec![7], vec![8], vec![], vec![9; 333]];
+    assert!(encode_with_index_pages(&cols, 2, 1, &pages[..3]).is_err());
+    let bytes = encode_with_index_pages(&cols, 2, 1, &pages).unwrap();
+    let meta = metadata(&bytes).unwrap();
+    assert_eq!(meta.groups.len(), 2);
+    for i in 0..4 {
+        let info = &meta.groups[i / 2].columns[i % 2];
+        let root = info.index_page_offset.unwrap();
+        assert!(root > info.data_offset);
+        let mut r = compact::Reader::new(&bytes[root..]);
+        assert_eq!(r.integer(0, 1, 5).unwrap(), 1);
+        r.end(1, 0).unwrap();
+        assert_eq!(r.take(pages[i].len()).unwrap(), &pages[i][..]);
+    }
+    let table = decode(&bytes).unwrap();
+    assert_eq!(table[1].values, cols[1].values);
+}

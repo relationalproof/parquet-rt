@@ -190,6 +190,7 @@ pub fn chunk<'a>(meta: &mut Reader, data: &'a [u8], path: &[String], typ: usize,
             dict_offset = meta.number()?;
         } else if let Some(ref mut col) = info {
             match (id, ty) {
+                (10, 6) => col.index_page_offset = Some(meta.number()?),
                 (12, 12) => col.statistics = Some(crate::metadata::stats(meta)?),
                 (14, 6) => col.bloom_offset = Some(meta.number()?),
                 (15, 5) => col.bloom_length = Some(meta.number()?),
@@ -211,6 +212,9 @@ pub fn chunk<'a>(meta: &mut Reader, data: &'a [u8], path: &[String], typ: usize,
     };
     let state = Chunk { codec, budget: unpacked, max_page_bytes: 536870912, dict: Vec::new(), dictionary_bytes };
     if let Some(col) = info {
+        if let Some(root) = col.index_page_offset {
+            if root < offset || root - offset >= size { return Err("invalid root index offset"); }
+        }
         col.values = n;
         col.data_offset = data_offset;
         if dict_offset != 0 { col.dictionary_offset = Some(dict_offset); }

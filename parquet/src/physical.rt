@@ -439,7 +439,7 @@ pub fn encode_physical_as(table: &PhysicalTable, preferred: crate::Encoding) -> 
             out.extend_from_slice(&body);
             chunk_meta(&mut footer, &leaf.path, leaf.typ, count, &ChunkMeta {
                 offset, size: out.len() - offset, codec: crate::Compression::Uncompressed,
-                saved: 0, encoding, dict_size, level_encoding,
+                saved: 0, encoding, dict_size, level_encoding, root_index: None,
             }, None);
         }
         int(&mut footer, 0x16, out.len() - 4);
