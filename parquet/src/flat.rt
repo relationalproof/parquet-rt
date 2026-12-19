@@ -11,8 +11,21 @@ pub struct FlatI64 {
     pub values: Vec<i64>,
 }
 
+// Keep keys borrowed from the file or the dictionary decode buffer while
+// data pages use a separate scratch buffer. A legacy dictionary without
+// a declared offset is discovered in the normal page loop instead.
+pub(crate) fn read_dictionary<'a>(header: &'a mut Reader<'_>, chunk: &mut wire::Chunk,
+                                  buffer: &'a mut Vec<u8>) -> Outcome<Option<&'a [[u8; 8]]>> {
+    if chunk.dictionary_bytes == 0 { return Ok(None); }
+    // Dictionary pages contain no levels. The page reader verifies both
+    // the declared boundary and the PLAIN payload length for INT64.
+    let page = wire::page(header, 0, false, false, 8, chunk, buffer)?;
+    if page.kind != 2 { return Err("missing INT64 dictionary page"); }
+    Ok(Some(page.payload.as_chunks::<8>().0))
+}
+
 pub(crate) fn append_i64(encoding: usize, data: &[u8], present: usize, chunk: &wire::Chunk,
-                         values: &mut Vec<i64>) -> Outcome<()> {
+                         keys: Option<&[[u8; 8]]>, values: &mut Vec<i64>) -> Outcome<()> {
     match encoding {
         0 => {
             if data.len() != present * 8 { return Err("bad INT64 page length"); }
@@ -20,7 +33,12 @@ pub(crate) fn append_i64(encoding: usize, data: &[u8], present: usize, chunk: &w
         }
         2 | 8 => {
             if chunk.dictionary_bytes == 0 { return Err("missing dictionary"); }
-            crate::encoding::dictionary_into(data, present, &chunk.dict, values)?;
+            if let Some(dict) = keys {
+                crate::encoding::map_dictionary(data, present, dict.len(), values,
+                                                |id| i64::from_le_bytes(dict[id]))?;
+            } else {
+                crate::encoding::dictionary_into(data, present, &chunk.dict, values)?;
+            }
         }
         _ => crate::encoding::decode_into(encoding, data, present, 8, values)?,
     }
@@ -69,17 +87,9 @@ impl FlatI64 {
                 dict: Vec::new(),
             };
             let mut left = group.rows;
-            // A dictionary with a declared offset is always first. Keep its
-            // payload borrowed from the file or a dedicated decode buffer.
-            // The page reader verifies both the byte boundary and key count.
             let mut header = Reader::new(r.data);
-            let keys = if chunk.dictionary_bytes != 0 {
-                let page = wire::page(&mut header, left, leaf.max_def != 0, false, 8,
-                                      &mut chunk, &mut dictionary_buffer)?;
-                if page.kind != 2 { return Err("missing INT64 dictionary page"); }
-                r.pos = chunk.dictionary_bytes;
-                Some(page.payload.as_chunks::<8>().0)
-            } else { None };
+            let keys = read_dictionary(&mut header, &mut chunk, &mut dictionary_buffer)?;
+            r.pos = chunk.dictionary_bytes;
             while r.pos < r.data.len() {
                 let page = wire::page(&mut r, left, leaf.max_def != 0, false, 8, &mut chunk, &mut scratch)?;
                 if page.kind == 1 { continue; }
@@ -110,12 +120,7 @@ impl FlatI64 {
                 };
                 if page.kind == 3 && page.n - present != page.nulls { return Err("wrong V2 null count"); }
                 let data = &body.data[body.pos..];
-                if let (2 | 8, Some(dict)) = (page.encoding, keys) {
-                    crate::encoding::map_dictionary(data, present, dict.len(), &mut self.values,
-                                                    |id| i64::from_le_bytes(dict[id]))?;
-                } else {
-                    append_i64(page.encoding, data, present, &chunk, &mut self.values)?;
-                }
+                append_i64(page.encoding, data, present, &chunk, keys, &mut self.values)?;
                 left -= page.n;
             }
             if left != 0 || chunk.budget != 0 { return Err("incomplete INT64 chunk"); }

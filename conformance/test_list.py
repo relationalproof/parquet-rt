@@ -729,6 +729,33 @@ class Lists(unittest.TestCase):
         self.assertEqual(data[4+n:6+n], bytes([145, 2]))  # 136 packed groups
         self.assertEqual(pq.read_table(self.dst).column(0).to_pylist(), rows)
 
+    def test_list_dictionary_offsets(self):
+        rows = [row for base in (-10000, 0, 50000) for row in
+                (None, [base, None], [base+i for i in range(900)], [], [base, base+1]*9)]
+        expected = transport(rows)
+        self.src.write_bytes(expected)
+        for cmd in ("list-write", "list-v2-write"):
+            for codec in ("none", "snappy"):
+                run(PQR, cmd, self.src, self.dst, "1", "5", "2", "dict", codec)
+                data = self.dst.read_bytes()
+                for sentinel in (0, None):
+                    meta = footer(data)
+                    col = meta.row_groups[1].columns[0].meta_data
+                    col.data_page_offset = col.dictionary_page_offset
+                    col.dictionary_page_offset = sentinel
+                    self.dst.write_bytes(replace_footer(data, meta))
+                    run(PQR, "list-reuse-read", self.dst, self.out, "2")
+                    self.assertEqual(self.out.read_bytes(), expected)
+                self.out.unlink()
+                for shift in (-1, 1):
+                    meta = footer(data)
+                    meta.row_groups[1].columns[0].meta_data.data_page_offset += shift
+                    self.dst.write_bytes(replace_footer(data, meta))
+                    bad = subprocess.run([PQR, "list-read", self.dst, self.out, "1"], capture_output=True, timeout=5)
+                    self.assertEqual(bad.returncode, 1)
+                    self.assertIn(b"dictionary size", bad.stderr)
+                    self.assertFalse(self.out.exists())
+
     def test_list_encoding_counts(self):
         rows = [[1, 2], None, [3], [], [None], [4], [2, 1]]
         self.src.write_bytes(transport(rows))

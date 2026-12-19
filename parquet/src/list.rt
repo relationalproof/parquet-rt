@@ -151,6 +151,7 @@ impl ListI64 {
         self.definitions.reserve(n + 7);
         self.values.reserve(n);
         let mut scratch = Vec::new();
+        let mut dictionary_buffer = Vec::new();
         for group in &meta.groups {
             let col = &group.columns[0];
             let start = col.end - col.compressed_size;
@@ -160,6 +161,9 @@ impl ListI64 {
                 dictionary_bytes: if col.data_offset == 0 { col.compressed_size } else { col.data_offset - start },
                 dict: Vec::new(),
             };
+            let mut header = Reader::new(r.data);
+            let keys = crate::flat::read_dictionary(&mut header, &mut chunk, &mut dictionary_buffer)?;
+            r.pos = chunk.dictionary_bytes;
             let mut left = col.values;
             let mut rows = 0;
             let mut previous = 0;
@@ -196,7 +200,7 @@ impl ListI64 {
                 if parts.len() > 1 {
                     append_fragments(data, &parts[1..], present, &mut self.values)?;
                 } else {
-                    crate::flat::append_i64(page.encoding, data, present, &chunk, &mut self.values)?;
+                    crate::flat::append_i64(page.encoding, data, present, &chunk, keys, &mut self.values)?;
                 }
                 rows += starts;
                 left -= page.n;
