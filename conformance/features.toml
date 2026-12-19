@@ -94,6 +94,7 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
 "PageHeader.crc" = "test_checksum"
 
 [write]
+"CompressionCodec.LZ4" = "test_legacy_lz4_write"
 "Encoding.PLAIN_DICTIONARY" = "test_legacy_writes"
 "Encoding.BIT_PACKED" = "test_legacy_writes"
 "ColumnOrder.IEEE_754_TOTAL_ORDER" = "test_rewrite_ordering"

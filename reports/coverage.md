@@ -1,7 +1,7 @@
 # Feature evidence
 
 Reference [parquet-format 2.14.0](https://github.com/apache/parquet-format/blob/04d56f291ff963e98bc37ab8100e2fc133ff583c/src/main/thrift/parquet.thrift).
-84 read and 83 write entries have passing examples
+84 read and 84 write entries have passing examples
 among 87 tracked items. Each link covers the **tested subset** only.
 A dash means no positive claim. Counts include legacy features and do not
 measure a percentage of the full standard. See [scope](../README.md).
@@ -88,7 +88,7 @@ and arrow-rs membership queries. Neither direction tests pruning or ordering com
 | `CompressionCodec.GZIP` | [test_gzip](../conformance/test_encodings.py) | [test_write_compressed](../conformance/test_writer.py) |
 | `CompressionCodec.LZO` | [test_lzo_read](../conformance/test_lzo.py) | [test_lzo_write](../conformance/test_lzo.py) |
 | `CompressionCodec.BROTLI` | [test_brotli](../conformance/test_encodings.py) | [test_write_compressed](../conformance/test_writer.py) |
-| `CompressionCodec.LZ4` | [test_physical_fixtures](../conformance/test_physical.py) | — |
+| `CompressionCodec.LZ4` | [test_physical_fixtures](../conformance/test_physical.py) | [test_legacy_lz4_write](../conformance/test_writer.py) |
 | `CompressionCodec.ZSTD` | [test_zstd](../conformance/test_encodings.py) | [test_write_compressed](../conformance/test_writer.py) |
 | `CompressionCodec.LZ4_RAW` | [test_block_codecs](../conformance/test_encodings.py) | [test_write_compressed](../conformance/test_writer.py) |
 | `PageType.DATA_PAGE` | [test_empty_pages](../conformance/test_pages.py) | [test_five_engines](../conformance/test_matrix.py) |

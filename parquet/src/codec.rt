@@ -81,6 +81,7 @@ fn lz4(r: &mut Reader, out: &mut Vec<u8>, size: usize) -> Outcome<()> {
 // Deprecated LZ4 is found both as raw blocks and with Hadoop's framing.
 // Each big-endian output length is followed by one or more sized blocks.
 fn legacy(r: &mut Reader, out: &mut Vec<u8>, size: usize) -> Outcome<()> {
+    if size == 0 && r.data.is_empty() { return Ok(()); }
     if r.data.len() < 8 || u32::from_be_bytes(r.data[..4].try_into().unwrap()) as usize > size {
         return lz4(r, out, size);
     }

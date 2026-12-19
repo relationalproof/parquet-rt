@@ -20,13 +20,13 @@ An experimental, in-memory Apache Parquet library written in [Rattle](https://gi
 | File metadata version | 1 and 2 | 1 |
 | Data pages | V1 and V2, empty pages, optional CRC32 | V1 and V2 |
 | Encoding | PLAIN, hybrid and legacy BIT_PACKED levels, dictionary, delta integers and byte arrays, byte stream split, ALP | PLAIN, hybrid and legacy BIT_PACKED levels, dictionary, delta integers and byte arrays, byte stream split, ALP |
-| Compression | Uncompressed, Snappy, LZ4_RAW, legacy LZ4, raw LZO1X, Brotli, GZIP and dictionary-free ZSTD | Uncompressed, Snappy, raw LZO1X, Brotli, GZIP, ZSTD, LZ4_RAW on V2 integers |
+| Compression | Uncompressed, Snappy, LZ4_RAW, legacy LZ4, raw LZO1X, Brotli, GZIP and dictionary-free ZSTD | Uncompressed, Snappy, raw LZO1X, Brotli, GZIP, ZSTD, LZ4_RAW and legacy Hadoop LZ4 on V2 integers |
 
 Use trusted test data. The reader expects increasing Thrift field IDs and non-overlapping in-file chunks in schema order. Limits include 67,108,864 table cells, 512 MiB per decoded page by default and 32 levels of schema nesting. The typed API accepts unannotated integers and matching legacy signed annotations. The physical API parses common logical annotations, checks physical-type compatibility and preserves the serialized schema. Each leaf exposes annotations along its path. Physical rewrites retain known column order tags and single-group sorting keys. Merging groups drops their local sorting keys. FILE groups are checked for field names, types and optionality. The reader does not fetch referenced files or validate their contents. It does not convert individual logical values or reconstruct shredded Variant objects. Encryption, additional codecs, index-based filtering and full format validation remain open.
 
 For trusted large inputs, `decode_physical_with_limits(file, PhysicalLimits { max_page_bytes, max_dictionary_output })` accepts explicit byte counts. Each defaults to 512 MiB. The second bound checks the accumulated leaf size when appending dictionary values. Neither is an aggregate memory cap. The full tests need several GiB of free RAM for the Apache large map fixture.
 
-For compatibility tests, `Encoding::LegacyDictionary` and `Encoding::LegacyLevels` explicitly select deprecated V1 tags. Use the standard dictionary and hybrid encodings for new files. The nested BIT_PACKED fixture agrees with parquet-java. PyArrow 23 decodes different values for that fixture.
+Use `Compression::Lz4Raw` for new files. `Compression::LegacyLz4` emits deprecated Hadoop framing. For compatibility tests, `Encoding::LegacyDictionary` and `Encoding::LegacyLevels` explicitly select deprecated V1 tags. Use the standard dictionary and hybrid encodings for new files. The nested BIT_PACKED fixture agrees with parquet-java. PyArrow 23 decodes different values for that fixture.
 
 ## Library
 

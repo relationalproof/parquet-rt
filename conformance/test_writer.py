@@ -100,3 +100,26 @@ class Writer(unittest.TestCase):
                     self.assertLess(col.total_compressed_size, col.total_uncompressed_size)
                     self.assertTrue(pq.read_table(dst, page_checksum_verification=True).equals(table))
                     self.assertEqual(inspect(dst), expected(table))
+
+    def test_legacy_lz4_write(self):
+        import struct
+        import pyarrow as pa
+        from conformance.test_wire import single_page
+        from conformance.test_pages import decode
+
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "in", Path(d) / "out"
+            raw = bytes(range(256)) * 120
+            src.write_bytes(single_page(raw, raw, 0))
+            subprocess.run([PQR, "legacy-lz4", src, dst, "8192", "8192"], check=True)
+            metadata = pq.ParquetFile(dst).metadata.row_group(0).column(0)
+            self.assertIn(b"c0\x15\x0a\x16", dst.read_bytes())  # Compact codec tag 5
+            self.assertLess(metadata.total_compressed_size, metadata.total_uncompressed_size)
+            page = dst.read_bytes()[4:4 + metadata.total_compressed_size]
+            start = page.index(struct.pack(">I", len(raw)))
+            length = struct.unpack_from(">I", page, start + 4)[0]
+            block = page[start + 8:]
+            self.assertEqual(length, len(block))
+            self.assertEqual(pa.Codec("lz4_raw").decompress(block, len(raw), asbytes=True), raw)
+            self.assertEqual(decode(dst), raw)
+            self.assertTrue(pq.read_table(dst, page_checksum_verification=True).equals(pq.read_table(src)))

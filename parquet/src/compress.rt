@@ -4,6 +4,8 @@ pub enum Compression {
     Uncompressed,
     Snappy,
     Lz4Raw,
+    /// Deprecated Hadoop block framing, for interoperability tests only.
+    LegacyLz4,
     Gzip,
     Brotli,
     Lzo,
@@ -16,6 +18,7 @@ impl Compression {
             Self::Uncompressed => 0,
             Self::Snappy => 1,
             Self::Lz4Raw => 7,
+            Self::LegacyLz4 => 5,
             Self::Gzip => 2,
             Self::Brotli => 4,
             Self::Lzo => 3,
@@ -178,6 +181,11 @@ pub fn block(codec: Compression, input: &[u8]) -> Vec<u8> {
     if codec == Compression::Brotli { return crate::brotli::compress(input); }
     if codec == Compression::Zstd { return crate::zstd::compress(input); }
     let mut out = Vec::new();
+    if codec == Compression::LegacyLz4 {
+        if input.is_empty() { return out; }
+        out.extend_from_slice(&(input.len() as u32).to_be_bytes());
+        out.extend_from_slice(&[0; 4]);
+    }
     if codec == Compression::Snappy { crate::write::varint(&mut out, input.len()); }
     let gzip = codec == Compression::Gzip;
     let mut bits = BitWriter::default();
@@ -220,6 +228,10 @@ pub fn block(codec: Compression, input: &[u8]) -> Vec<u8> {
         out.extend_from_slice(&(input.len() as u32).to_le_bytes());
     } else {
         sequence(&mut out, codec, &input[start..], 0, 0);
+    }
+    if codec == Compression::LegacyLz4 {
+        let len = (out.len() - 8) as u32;
+        out[4..8].copy_from_slice(&len.to_be_bytes());
     }
     out
 }
