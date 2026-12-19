@@ -238,7 +238,7 @@ def load(path, nullable=False, blobs=False):
 def report(path, revision, nullable=False, blobs=False):
     cases, rows = matrix(nullable, blobs)
     samples, sizes, (cpu, model) = load(path, nullable, blobs)
-    archive = "binary" if blobs else "nullable-floats" if nullable else "floats"
+    archive = path.stem if blobs else "nullable-floats" if nullable else "floats"
     shape = (f"One optional column of {rows:,} rows, {PAGE:,} per V2 page and 20% null probability."
              if nullable else f"One required column of {rows:,} values in one V2 data page.")
     title = "binary" if blobs else "floating-point"
