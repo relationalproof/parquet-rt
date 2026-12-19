@@ -328,7 +328,9 @@ fn main() {
     }
     let n = args[4].parse().unwrap();
     let out = match args[1].as_str() {
-        "flat-read" | "flat-write" | "flat-reuse-read" | "flat-reuse-write" => flat::run(&args, input, n),
+        "flat-read" | "flat-write" | "flat-reuse-read" | "flat-reuse-write" => {
+            flat::run(&args, input, n)
+        }
         op @ ("read" | "reuse-read") => {
             let cols = timed_output(n, op == "reuse-read", |out| decode(input.clone(), out));
             raw(&cols)
