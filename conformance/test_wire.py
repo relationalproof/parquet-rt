@@ -180,3 +180,30 @@ class Wire(unittest.TestCase):
             run(PQR, "details", dst, page)
             self.assertEqual(page.read_bytes(), details(footer(dst.read_bytes())))
             java("compare", dst, plain)
+
+    def test_binary_extension(self):
+        from conformance.idl import footer
+        from conformance.test_matrix import run
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "extended", Path(d) / "out"
+
+            def append(field):
+                # Preserve the final STOP and update the little-endian footer length.
+                length = int.from_bytes(ONE[-8:-4], "little")
+                return ONE[:-9] + field + b"\x00" + struct.pack("<I", length + len(field)) + b"PAR1"
+
+            # Compact Protocol field IDs in long form are zigzag-encoded i16s.
+            prefix = b"\x08" + number(32767)
+            payload = bytes(range(256))
+            data = append(prefix + b"\x80\x02" + payload)
+            self.assertEqual(footer(data), footer(ONE))
+            src.write_bytes(data)
+            self.assertEqual(decode(src), struct.pack("<q", 1))
+            self.assertEqual(pq.read_table(src).to_pydict(), {"c0": [1]})
+            run(PQR, "physical-properties", src, dst)
+            self.assertNotIn(payload, dst.read_bytes())
+            self.assertEqual(decode(dst), struct.pack("<q", 1))
+            for bad in (prefix + b"\x80\x02" + payload[:12], b"\x08" + number(32768) + b"\x00"):
+                src.write_bytes(append(bad))
+                with self.assertRaises(ValueError):
+                    decode(src)
