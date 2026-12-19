@@ -102,11 +102,11 @@ fn page_v2(out: &mut Vec<u8>, values: &[i64], field: &Field, start: usize, codec
     Ok(saved)
 }
 
-pub fn chunk_meta(out: &mut Vec<u8>, path: &[String], typ: usize, rows: usize, offset: usize, size: usize, codec: Compression, saved: usize) {
+pub fn chunk_meta(out: &mut Vec<u8>, path: &[String], typ: usize, rows: usize, offset: usize, size: usize, codec: Compression, saved: usize, encoding: usize) {
     int(out, 0x26, 0); // deprecated file_offset
     out.push(0x1c); // ColumnMetaData
     int(out, 0x15, typ);
-    out.extend_from_slice(&[0x19, 0x25, 0, 6]); // encodings [PLAIN, RLE]
+    out.extend_from_slice(&[0x19, 0x25, (encoding * 2) as u8, 6]); // values and levels
     out.push(0x19); // path_in_schema
     if path.len() < 15 {
         out.push(((path.len() as u8) << 4) | 8);
@@ -235,7 +235,7 @@ fn write(cols: &[Column], fields: Option<&[Field]>, group_rows: usize, page_rows
                     page(out, values);
                 }
             }
-            chunk_meta(&mut footer, std::slice::from_ref(&col.name), width / 4, count, base + offset, out.len() - offset, codec, saved);
+            chunk_meta(&mut footer, std::slice::from_ref(&col.name), width / 4, count, base + offset, out.len() - offset, codec, saved, 0);
             group_saved += saved;
         }
         int(&mut footer, 0x16, out.len() - group_offset + group_saved);

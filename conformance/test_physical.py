@@ -127,3 +127,26 @@ class Physical(unittest.TestCase):
                                        write_batch_size=8, data_page_version=version,
                                        use_dictionary=dictionary, write_page_checksum=True)
                         self.assertTrue(rewrite(src, dst).equals(table))
+
+    def test_write_encodings(self):
+        from conformance.test_encodings import integers
+        table = integers()
+        items = [b"prefix" + (i // 5).to_bytes(2, "big") if i % 8 else None for i in range(len(table))]
+        table = table.append_column("fixed", pa.array(items, pa.binary(8)))
+        table = table.append_column("bin", pa.array(items, pa.binary()))
+        table = table.append_column("float", pa.array([i / 128 for i in range(len(table))]))
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "in", Path(d) / "out"
+            pq.write_table(table, src)
+            for mode, encodings in [
+                ("split", {0: "BYTE_STREAM_SPLIT", 3: "BYTE_STREAM_SPLIT", 5: "BYTE_STREAM_SPLIT"}),
+                ("delta", {0: "DELTA_BINARY_PACKED", 3: "DELTA_BYTE_ARRAY", 4: "DELTA_BYTE_ARRAY"}),
+                ("length", {4: "DELTA_LENGTH_BYTE_ARRAY"}),
+            ]:
+                with self.subTest(mode=mode):
+                    subprocess.run([PQR, f"physical-{mode}", src, dst], check=True, timeout=10)
+                    group = pq.ParquetFile(dst).metadata.row_group(0)
+                    for index, encoding in encodings.items():
+                        self.assertIn(encoding, group.column(index).encodings)
+                    self.assertTrue(pq.read_table(dst).equals(table))
+                    self.assertTrue(rewrite(dst, src.with_name("again")).equals(table))

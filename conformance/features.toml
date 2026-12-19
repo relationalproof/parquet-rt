@@ -41,6 +41,10 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
 "PageHeader.crc" = "test_checksum"
 
 [write]
+"Encoding.DELTA_BINARY_PACKED" = "test_write_encodings"
+"Encoding.DELTA_BYTE_ARRAY" = "test_write_encodings"
+"Encoding.DELTA_LENGTH_BYTE_ARRAY" = "test_write_encodings"
+"Encoding.BYTE_STREAM_SPLIT" = "test_write_encodings"
 "CompressionCodec.SNAPPY" = "test_write_compressed"
 "CompressionCodec.LZ4_RAW" = "test_write_compressed"
 "FieldRepetitionType.REPEATED" = "test_nested"

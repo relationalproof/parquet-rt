@@ -61,10 +61,17 @@ fn inspect(file: &[u8]) -> Outcome<Vec<u8>> {
 
 fn run() -> Outcome<()> {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() == 4 && (args[1] == "inspect" || args[1] == "rewrite" || args[1] == "physical" || args[1] == "snappy" || args[1] == "lz4") {
+    if args.len() == 4 && (args[1] == "inspect" || args[1] == "rewrite" || args[1].starts_with("physical") || args[1] == "snappy" || args[1] == "lz4") {
         let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
-        let bytes = if args[1] == "physical" {
-            parquet::encode_physical(&parquet::decode_physical(&data)?)?
+        let bytes = if args[1].starts_with("physical") {
+            let table = parquet::decode_physical(&data)?;
+            match args[1].as_str() {
+                "physical" => parquet::encode_physical(&table)?,
+                "physical-split" => parquet::encode_physical_as(&table, parquet::Encoding::ByteStreamSplit)?,
+                "physical-delta" => parquet::encode_physical_as(&table, parquet::Encoding::Delta)?,
+                "physical-length" => parquet::encode_physical_as(&table, parquet::Encoding::DeltaLength)?,
+                _ => return Err("unknown physical encoding"),
+            }
         } else if args[1] == "rewrite" {
             let (cols, fields) = parquet::decode_table(&data)?;
             parquet::encode_table(&cols, &fields, 257, 63)?

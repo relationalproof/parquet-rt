@@ -1,0 +1,137 @@
+//! Value encoders used by the physical rewrite API.
+use crate::{Leaf, Outcome, compact::Reader, write::varint};
+
+/// Select a preferred value encoding. Other physical types fall back to PLAIN.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Encoding {
+    Plain,
+    ByteStreamSplit,
+    Delta,
+    DeltaLength,
+}
+
+fn signed(out: &mut Vec<u8>, v: i64) {
+    varint(out, ((v as u64) << 1 ^ (v >> 63) as u64) as usize);
+}
+
+fn narrow(v: i64, width: usize) -> i64 {
+    if width == 4 { v as i32 as i64 } else { v }
+}
+
+fn pack(out: &mut Vec<u8>, values: &[u64], bits: usize) {
+    let mut byte = 0;
+    let mut used = 0;
+    for &v in values {
+        let mut shift = 0;
+        while shift < bits {
+            let n = (bits - shift).min(8 - used);
+            byte |= ((v >> shift) as u8) << used;
+            used += n;
+            shift += n;
+            if used == 8 {
+                out.push(byte);
+                byte = 0;
+                used = 0;
+            }
+        }
+    }
+    if used > 0 { out.push(byte); }
+}
+
+fn delta(values: &[i64], width: usize, out: &mut Vec<u8>) {
+    varint(out, 128);
+    varint(out, 4);
+    varint(out, values.len());
+    let mut prev = values.first().copied().unwrap_or(0);
+    signed(out, prev);
+    if values.is_empty() { return; }
+    for block in values[1..].chunks(128) {
+        let mut diffs = [0i64; 128];
+        let mut min = i64::MAX;
+        for (i, &v) in block.iter().enumerate() {
+            let d = narrow(v.wrapping_sub(prev), width);
+            diffs[i] = d;
+            min = min.min(d);
+            prev = v;
+        }
+        signed(out, min);
+        let base = out.len();
+        out.extend_from_slice(&[0; 4]);
+        let mut adjusted = [0u64; 128];
+        for i in 0..block.len() {
+            adjusted[i] = diffs[i].wrapping_sub(min) as u64;
+        }
+        for (i, mini) in adjusted.chunks(32).enumerate() {
+            let mut union = 0u64;
+            for &v in mini { union |= v; }
+            let bits = 64 - union.leading_zeros() as usize;
+            out[base + i] = bits as u8;
+            pack(out, mini, bits);
+        }
+    }
+}
+
+fn byte_arrays(leaf: &Leaf, prefix: bool, out: &mut Vec<u8>) -> Outcome<()> {
+    let mut r = Reader::new(&leaf.values);
+    let mut prefixes = Vec::new();
+    let mut lengths = Vec::new();
+    let mut suffixes = Vec::new();
+    let mut prev = &r.data[..0];
+    while r.pos < r.data.len() {
+        let len = if leaf.typ == 6 {
+            u32::from_le_bytes(r.take(4)?.try_into().unwrap()) as usize
+        } else { leaf.width };
+        let value = r.take(len)?;
+        let mut keep = 0;
+        if prefix {
+            while keep < prev.len().min(len) && value[keep] == prev[keep] { keep += 1; }
+            prefixes.push(keep as i64);
+        }
+        lengths.push((len - keep) as i64);
+        suffixes.extend_from_slice(&value[keep..]);
+        prev = value;
+    }
+    if prefix { delta(&prefixes, 4, out); }
+    delta(&lengths, 4, out);
+    out.extend_from_slice(&suffixes);
+    Ok(())
+}
+
+pub fn values(leaf: &Leaf, encoding: Encoding, body: &mut Vec<u8>) -> Outcome<usize> {
+    let typ = leaf.typ;
+    let width = leaf.width;
+    if encoding == Encoding::ByteStreamSplit && width > 0 && typ != 3 && !leaf.values.is_empty() {
+        for j in 0..width {
+            for v in leaf.values.chunks(width) { body.push(v[j]); }
+        }
+        return Ok(9);
+    }
+    if encoding == Encoding::Delta && (typ == 1 || typ == 2) {
+        let mut numbers = Vec::new();
+        for bytes in leaf.values.chunks(width) {
+            let mut word = [0; 8];
+            word[..width].copy_from_slice(bytes);
+            numbers.push(narrow(i64::from_le_bytes(word), width));
+        }
+        delta(&numbers, width, body);
+        return Ok(5);
+    }
+    if encoding == Encoding::Delta && (typ == 6 || typ == 7) {
+        byte_arrays(leaf, true, body)?;
+        return Ok(7);
+    }
+    if encoding == Encoding::DeltaLength && typ == 6 {
+        byte_arrays(leaf, false, body)?;
+        return Ok(6);
+    }
+    if typ == 0 {
+        for group in leaf.values.chunks(8) {
+            let mut byte = 0;
+            for (i, &v) in group.iter().enumerate() { byte |= v << i; }
+            body.push(byte);
+        }
+    } else {
+        body.extend_from_slice(&leaf.values);
+    }
+    Ok(0)
+}
