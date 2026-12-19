@@ -89,6 +89,15 @@ pub fn scan_temporal_range(file: &[u8], column: usize, low: i64, high: i64) -> O
     scan(file, column, low, high, crate::logical::temporal)
 }
 
+/// Inclusive range of unscaled INT32 or INT64 DECIMAL values. Both bounds
+/// use the column's scale, so 123 represents 1.23 for a scale of two.
+pub fn scan_unscaled_range(file: &[u8], column: usize, low: i64, high: i64) -> Outcome<Matches> {
+    scan(file, column, low, high, |leaf| {
+        matches!(crate::logical::label(leaf), Some(crate::LogicalType::Decimal { .. })) &&
+            matches!(leaf.annotations[0].converted, None | Some(5))
+    })
+}
+
 fn scan<T: Value>(file: &[u8], column: usize, low: T, high: T,
                   accepts: fn(&crate::Leaf) -> bool) -> Outcome<Matches<T>> {
     if low > high { return Err("reversed range"); }

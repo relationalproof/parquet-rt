@@ -405,7 +405,7 @@ fn run() -> Outcome<()> {
         };
         return fs::write(args[3].as_str(), &output[..]).map_err(|_| "cannot write output");
     }
-    if args.len() == 7 && matches!(args[1].as_str(), "scan" | "scan-unsigned" | "scan-temporal") {
+    if args.len() == 7 && matches!(args[1].as_str(), "scan" | "scan-unsigned" | "scan-temporal" | "scan-unscaled") {
         let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
         let column = number(&args[4])?;
         let out = if args[1] == "scan-unsigned" {
@@ -416,6 +416,7 @@ fn run() -> Outcome<()> {
             let low = args[5].parse::<i64>().map_err(|_| "invalid lower bound")?;
             let high = args[6].parse::<i64>().map_err(|_| "invalid upper bound")?;
             let hits = match args[1].as_str() {
+                "scan-unscaled" => parquet::scan_unscaled_range(&data, column, low, high)?,
                 "scan-temporal" => parquet::scan_temporal_range(&data, column, low, high)?,
                 _ => parquet::scan_range(&data, column, low, high)?,
             };

@@ -1,4 +1,5 @@
 """Selective integer scan checks, including proof of page skipping."""
+from decimal import Decimal
 from pathlib import Path
 import struct
 import subprocess
@@ -12,7 +13,7 @@ import pyarrow.parquet as pq
 from conformance.idl import exact, footer, replace_footer, spec
 from conformance.test_matrix import run
 from conformance.test_page_index import modify, region
-from conformance.test_pages import PQR
+from conformance.test_pages import CORPUS, PQR
 
 
 def scan(src, column, low, high, bloom=None, *, kind="scan"):
@@ -189,6 +190,47 @@ class Scan(unittest.TestCase):
             src.write_bytes(replace_footer(data, meta))
             with self.assertRaisesRegex(ValueError, "unsupported integer annotation"):
                 scan(src, 3, 0, 1, kind="scan-temporal")
+
+    def test_apache_decimal_scan(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "input"
+            for name in ("int32_decimal", "int64_decimal"):
+                src.write_bytes((CORPUS / "data" / (name + ".parquet")).read_bytes())
+                values = pq.read_table(src)[0]
+                expected = [(i, int(v.scaleb(values.type.scale))) for i, v in enumerate(values.to_pylist())
+                            if Decimal("2.01") <= v <= Decimal("6.00")]
+                self.assertEqual(scan(src, 0, 201, 600, kind="scan-unscaled")[2], expected)
+            for name in ("fixed_length_decimal", "byte_array_decimal"):
+                src.write_bytes((CORPUS / "data" / (name + ".parquet")).read_bytes())
+                with self.assertRaisesRegex(ValueError, "expected flat integer"):
+                    scan(src, 0, 201, 600, kind="scan-unscaled")
+
+    def test_unscaled_scan(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "input", Path(d) / "output"
+            for precision, scale in ((9, 2), (18, 6)):
+                limit = 10**precision - 1
+                raw = [-limit, None, -125, None, None, None, -7, 0, 12, 13, 124, limit]
+                amounts = [None if v is None else Decimal(v).scaleb(-scale) for v in raw]
+                array = pa.array(amounts, pa.decimal128(precision, scale))
+                pq.write_table(pa.table({"amount": array}), src, store_decimal_as_integer=True,
+                               write_page_index=True, data_page_version="2.0", store_schema=False,
+                               max_rows_per_page=3, write_batch_size=3)
+                for enc in (None, "plain", "dict", "delta", "split"):
+                    path = src
+                    if enc:
+                        run(PQR, "physical-indexed", src, dst, enc, "snappy", "3")
+                        path = dst
+                    with self.subTest(precision=precision, enc=enc):
+                        self.assertEqual(scan(path, 0, -7, 12, kind="scan-unscaled"),
+                                         (1, 3, [(6, -7), (7, 0), (8, 12)]))
+                        self.assertEqual(scan(path, 0, -limit, -125, kind="scan-unscaled"),
+                                         (1, 3, [(0, -limit), (2, -125)]))
+                        self.assertEqual(scan(path, 0, limit, limit, kind="scan-unscaled"),
+                                         (1, 3, [(11, limit)]))
+                        for kind in ("scan", "scan-temporal", "scan-unsigned"):
+                            with self.assertRaisesRegex(ValueError, "unsupported integer annotation"):
+                                scan(path, 0, 0, 1, kind=kind)
 
     def test_skip_crc_only_for_pruned_pages(self):
         with tempfile.TemporaryDirectory() as d:
