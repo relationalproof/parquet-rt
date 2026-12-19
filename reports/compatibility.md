@@ -19,6 +19,8 @@ These cells reflect this fixture only.
 202 distinct files have passing value checks across the two APIs.
 The integer API scans every file. The physical API rewrites 197 selected files for independent value checks.
 The 137 shredded Variant cases check stored fields and values, without reconstructing Variant objects.
+Separately, the [Variant validator](../conformance/test_variant.py) accepts 137 binary reference
+records and rejects all 14 invalid metadata/value pairs extracted from unannotated binary columns.
 Both APIs have explicit corrupt-page CRC rejection checks.
 All other rejections are observations, including unsupported features and malformed fixtures.
 Rejection alone does not establish correct error handling for a format feature.
@@ -34,20 +36,20 @@ Rejection alone does not establish correct error handling for a format feature.
 | `bad_data/ARROW-RS-GH-6229-DICTHEADER.parquet` | rejected — expected flat INT32 or INT64 | — |
 | `bad_data/ARROW-RS-GH-6229-LEVELS.parquet` | rejected — nested schema | — |
 | `bad_data/PARQUET-1481.parquet` | rejected — negative metadata integer | — |
-| `bad_data/variants/duplicate_field_offsets.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `bad_data/variants/field_id_out_of_range.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `bad_data/variants/int_overflow_in_bounds_check.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `bad_data/variants/malformed_child_inside_well_formed_parent.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `bad_data/variants/negative_dictionary_size.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `bad_data/variants/out_of_range_child_offset.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `bad_data/variants/out_of_range_dictionary_size.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `bad_data/variants/out_of_range_element_count.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `bad_data/variants/over_deep_nested_children.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `bad_data/variants/oversized_primitive_size.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `bad_data/variants/short_string_length_exceeds_buffer.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `bad_data/variants/truncated_primitive_size.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `bad_data/variants/unknown_primitive_type.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `bad_data/variants/variant_version_2_header.parquet` | rejected — expected flat INT32 or INT64 | — |
+| `bad_data/variants/duplicate_field_offsets.parquet` | rejected — expected flat INT32 or INT64 | separate Variant validator rejected payload |
+| `bad_data/variants/field_id_out_of_range.parquet` | rejected — expected flat INT32 or INT64 | separate Variant validator rejected payload |
+| `bad_data/variants/int_overflow_in_bounds_check.parquet` | rejected — expected flat INT32 or INT64 | separate Variant validator rejected payload |
+| `bad_data/variants/malformed_child_inside_well_formed_parent.parquet` | rejected — expected flat INT32 or INT64 | separate Variant validator rejected payload |
+| `bad_data/variants/negative_dictionary_size.parquet` | rejected — expected flat INT32 or INT64 | separate Variant validator rejected payload |
+| `bad_data/variants/out_of_range_child_offset.parquet` | rejected — expected flat INT32 or INT64 | separate Variant validator rejected payload |
+| `bad_data/variants/out_of_range_dictionary_size.parquet` | rejected — expected flat INT32 or INT64 | separate Variant validator rejected payload |
+| `bad_data/variants/out_of_range_element_count.parquet` | rejected — expected flat INT32 or INT64 | separate Variant validator rejected payload |
+| `bad_data/variants/over_deep_nested_children.parquet` | rejected — expected flat INT32 or INT64 | separate Variant validator rejected payload |
+| `bad_data/variants/oversized_primitive_size.parquet` | rejected — expected flat INT32 or INT64 | separate Variant validator rejected payload |
+| `bad_data/variants/short_string_length_exceeds_buffer.parquet` | rejected — expected flat INT32 or INT64 | separate Variant validator rejected payload |
+| `bad_data/variants/truncated_primitive_size.parquet` | rejected — expected flat INT32 or INT64 | separate Variant validator rejected payload |
+| `bad_data/variants/unknown_primitive_type.parquet` | rejected — expected flat INT32 or INT64 | separate Variant validator rejected payload |
+| `bad_data/variants/variant_version_2_header.parquet` | rejected — expected flat INT32 or INT64 | separate Variant validator rejected payload |
 | `data/aes256/encrypt_columns_and_footer.parquet.encrypted` | rejected — invalid Parquet magic | — |
 | `data/aes256/encrypt_columns_and_footer_ctr.parquet.encrypted` | rejected — invalid Parquet magic | — |
 | `data/aes256/encrypt_columns_and_footer_disable_aad_storage.parquet.encrypted` | rejected — invalid Parquet magic | — |

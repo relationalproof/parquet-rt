@@ -9,6 +9,7 @@ import unittest
 
 from conformance.performance import performance
 from conformance.test_corpus import BAD_CRC, GOLDEN, scan
+from conformance.test_variant import BAD_VARIANTS
 from conformance.test_physical import PHYSICAL
 from conformance.test_matrix import ENGINES
 from conformance.test_pages import ROOT, CORPUS, PQR
@@ -105,6 +106,8 @@ def compatibility():
                f"{len(GOLDEN | PHYSICAL)} distinct files have passing value checks across the two APIs.",
                f"The integer API scans every file. The physical API rewrites {len(PHYSICAL)} selected files for independent value checks.",
                "The 137 shredded Variant cases check stored fields and values, without reconstructing Variant objects.",
+               "Separately, the [Variant validator](../conformance/test_variant.py) accepts 137 binary reference",
+               "records and rejects all 14 invalid metadata/value pairs extracted from unannotated binary columns.",
                "Both APIs have explicit corrupt-page CRC rejection checks.",
                "All other rejections are observations, including unsupported features and malformed fixtures.",
                "Rejection alone does not establish correct error handling for a format feature.", "",
@@ -113,6 +116,8 @@ def compatibility():
         label = "values checked" if name in GOLDEN else (
             "CRC rejection checked" if name == BAD_CRC else f"rejected — {observed}")
         physical = "values checked" if name in PHYSICAL else "—"
+        if name in BAD_VARIANTS:
+            physical = "separate Variant validator rejected payload"
         if name == "data/rle-dict-uncompressed-corrupt-checksum.parquet":
             physical = "CRC rejection checked"
         matrix.append(f"| `{name}` | {label} | {physical} |")

@@ -40,6 +40,7 @@ fn main() {
 }
 ```
 
+- `validate_variant_parts(metadata, value)` validates the binary structure and dictionary references of an unshredded Variant. `validate_variant(record)` accepts concatenated bytes. The validator limits nesting to 128 and runs separately from column decoding.
 - `metadata(&bytes)` reads the schema, row groups, sort keys, raw statistics, column order tags and index locations without decoding data pages. Missing counts remain absent. Bounds and sort declarations come from the file and are not checked against data values.
 - `decode_physical(&bytes)` returns a table with `rows()` and `columns()`. Each leaf records its path, physical type number, width, level maxima, definition and repetition levels, and dense non-null values. A zero maximum has an empty level vector. BOOLEAN uses one byte per value in memory. Other values use PLAIN bytes, including BYTE_ARRAY length prefixes.
 - `encode_physical(&table)` rewrites an existing table with its original schema, one row group and one page per column for nonempty tables. It drops file metadata such as key-value pairs, statistics and indexes. It is intended for small test files. `encode_physical_as(&table, encoding)` selects `Encoding::Plain`, `Dictionary`, `Delta`, `DeltaLength`, `ByteStreamSplit` or `Alp` with PLAIN fallback for incompatible types.

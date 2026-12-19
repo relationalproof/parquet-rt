@@ -23,6 +23,8 @@ pub use pack::Encoding;
 mod physical;
 pub use physical::{decode_physical, encode_physical, encode_physical_as, PhysicalTable, Leaf};
 mod read;
+mod variant;
+pub use variant::{validate_variant, validate_variant_parts};
 mod wire;
 mod xxhash;
 mod zstd;

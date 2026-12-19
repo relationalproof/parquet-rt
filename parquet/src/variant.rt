@@ -1,0 +1,113 @@
+//! Structural validation of unshredded Variant metadata and values.
+use crate::{Outcome, compact::Reader};
+
+fn number(r: &mut Reader, n: usize) -> Outcome<usize> {
+    let mut word = [0; 4];
+    word[..n].copy_from_slice(r.take(n)?);
+    Ok(u32::from_le_bytes(word) as usize)
+}
+
+fn text(bytes: &[u8]) -> Outcome<&str> {
+    std::str::from_utf8(bytes).map_err(|_| "invalid Variant UTF-8")
+}
+
+fn dictionary<'a>(r: &mut Reader<'a>) -> Outcome<Vec<&'a str>> {
+    let header = number(r, 1)?;
+    if header & 15 != 1 { return Err("unknown Variant version"); }
+    let width = (header >> 6) + 1;
+    let n = number(r, width)?;
+    let mut offsets = Reader::new(r.take((n + 1) * width)?);
+    if number(&mut offsets, width)? != 0 { return Err("invalid first dictionary offset"); }
+    let mut prev = 0;
+    let mut dict = Vec::new();
+    for i in 0..n {
+        let end = number(&mut offsets, width)?;
+        if end < prev { return Err("decreasing Variant dictionary offset"); }
+        let name = text(r.take(end - prev)?)?;
+        if i > 0 && header & 16 != 0 && dict[i - 1] >= name {
+            return Err("unsorted Variant dictionary");
+        }
+        dict.push(name);
+        prev = end;
+    }
+    Ok(dict)
+}
+
+fn value(bytes: &[u8], dict: &[&str], depth: usize) -> Outcome<()> {
+    if depth >= 128 { return Err("Variant nesting limit"); }
+    let mut r = Reader::new(bytes);
+    let header = number(&mut r, 1)?;
+    let tag = header >> 2;
+    match header & 3 {
+        0 => {
+            let size = match tag {
+                0..=2 => 0,
+                3 => 1,
+                4 => 2,
+                5 | 11 | 14 => 4,
+                6 | 7 | 12 | 13 | 17..=19 => 8,
+                8..=10 => {
+                    if number(&mut r, 1)? > 38 { return Err("invalid Variant decimal scale"); }
+                    4 << (tag - 8)
+                }
+                15 | 16 => number(&mut r, 4)?,
+                20 => 16,
+                _ => return Err("unknown Variant primitive"),
+            };
+            let data = r.take(size)?;
+            if tag == 16 { text(data)?; }
+        }
+        1 => { text(r.take(tag)?)?; }
+        kind => {
+            let object = kind == 2;
+            let large = if object { 16 } else { 4 };
+            let n = number(&mut r, if tag & large == 0 { 1 } else { 4 })?;
+            let width = 1 + (tag & 3);
+            if object {
+                let id_size = 1 + ((tag >> 2) & 3);
+                let mut prev = None;
+                for _ in 0..n {
+                    let id = number(&mut r, id_size)?;
+                    if id >= dict.len() { return Err("Variant dictionary index out of range"); }
+                    if let Some(name) = prev {
+                        if name >= dict[id] { return Err("duplicate or unordered Variant key"); }
+                    }
+                    prev = Some(dict[id]);
+                }
+            }
+            let mut offsets = Reader::new(r.take((n + 1) * width)?);
+            let mut starts = Vec::new();
+            for _ in 0..n { starts.push(number(&mut offsets, width)?); }
+            // Field names must be ordered, but object values can be
+            // physically stored in a different order. Arrays cannot.
+            if object { starts.sort_unstable(); }
+            let size = number(&mut offsets, width)?;
+            starts.push(size);
+            if starts[0] != 0 { return Err("invalid first Variant offset"); }
+            let data = r.take(size)?;
+            for i in 0..n {
+                if starts[i] >= starts[i + 1] || starts[i + 1] > size {
+                    return Err("invalid Variant child range");
+                }
+                value(&data[starts[i]..starts[i + 1]], dict, depth + 1)?;
+            }
+        }
+    }
+    if r.pos != bytes.len() { return Err("extra Variant bytes"); }
+    Ok(())
+}
+
+/// Validate a concatenated metadata and value record.
+pub fn validate_variant(record: &[u8]) -> Outcome<()> {
+    let mut r = Reader::new(record);
+    let dict = dictionary(&mut r)?;
+    value(&record[r.pos..], &dict, 0)
+}
+
+/// Validate separate metadata and value slices from a Parquet row.
+pub fn validate_variant_parts(metadata: &[u8], payload: &[u8]) -> Outcome<()> {
+    let mut r = Reader::new(metadata);
+    let dict = dictionary(&mut r)?;
+    if r.pos != metadata.len() { return Err("extra Variant metadata"); }
+    value(payload, &dict, 0)
+}

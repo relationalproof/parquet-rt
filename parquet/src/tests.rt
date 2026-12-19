@@ -391,3 +391,18 @@ fn alp_exceptions() {
         assert!(crate::alp::decode(&bad, 1, 4, &mut Vec::new()).is_err());
     }
 }
+
+#[test]
+fn variant_keys_and_offsets() {
+    let m = [17, 2, 0, 1, 2, 97, 98];
+    let value = [2, 2, 0, 1, 1, 0, 2, 4, 8];
+    assert!(validate_variant_parts(&m, &value).is_ok());
+    for i in 0..value.len() { assert!(validate_variant_parts(&m, &value[..i]).is_err()); }
+    let mut bad = value;
+    bad[3] = 0;
+    assert!(validate_variant_parts(&m, &bad).is_err());
+    assert!(validate_variant_parts(&[17,2,0,1,2,98,97], &value).is_err());
+    assert!(validate_variant_parts(&[1,0,0,0], &[0]).is_err());
+    assert!(validate_variant_parts(&[1,0,0], &[5,255]).is_err());
+    assert!(validate_variant_parts(&[1,0,0], &[32,39,0,0,0,0]).is_err());
+}

@@ -108,6 +108,15 @@ fn metadata(file: &[u8]) -> Outcome<Vec<u8>> {
 
 fn run() -> Outcome<()> {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() == 3 && args[1] == "variant" {
+        let bytes = fs::read(args[2].as_str()).map_err(|_| "cannot read Variant record")?;
+        return parquet::validate_variant(&bytes);
+    }
+    if args.len() == 4 && args[1] == "variant-parts" {
+        let m = fs::read(args[2].as_str()).map_err(|_| "cannot read Variant metadata")?;
+        let v = fs::read(args[3].as_str()).map_err(|_| "cannot read Variant value")?;
+        return parquet::validate_variant_parts(&m, &v);
+    }
     if args.len() == 4 && (args[1] == "metadata" || args[1] == "inspect" || args[1] == "rewrite" || args[1].starts_with("physical") || args[1] == "snappy" || args[1] == "lz4") {
         let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
         let bytes = if args[1] == "metadata" {
