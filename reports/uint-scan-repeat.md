@@ -1,6 +1,6 @@
 # Indexed UINT64 scans versus typed arrow-rs
 
-[Driver](https://github.com/relationalproof/parquet-rt/tree/c9e7e53a5986763e78221e5c4f0af145ff2767c3) · [Raw nanoseconds](../results/uint-scan-repeat.csv) · [Method](../perf/README.md#indexed-uint64-scans)
+[Driver](https://github.com/relationalproof/parquet-rt/tree/8d3ccec31b55dbf364f2bfba1e053aca27b0ad62) · [Raw nanoseconds](../results/uint-scan-repeat.csv) · [Method](../perf/README.md#indexed-uint64-scans)
 
 AMD RYZEN AI MAX+ 395 w/ Radeon 8060S, CPU 6. Both engines read the same PyArrow file, one required UINT64 column,
 262,144 rows in 4 groups with 4,096 rows per V2 page.
@@ -11,88 +11,64 @@ with 6 warmups and 12 timed calls each. Above 1 favors parquet-rt.
 
 | Input | Query | Decoded pages | Hits | Default | Reuse | Both tuned | glibc only |
 |---|---|---:|---:|---:|---:|---:|---:|
-| sorted plain none | absent | 0 | 0 | 1.349× | 1.374× | 1.355× | 1.345× |
-| sorted plain none | narrow | 2 | 2,048 | 1.066× | 1.001× | 1.025× | 0.985× |
-| sorted plain none | half | 32 | 131,072 | 2.399× | 0.912× | 0.994× | 0.977× |
-| sorted plain snappy | absent | 0 | 0 | 1.345× | 1.439× | 1.341× | 1.350× |
-| sorted plain snappy | narrow | 2 | 2,048 | 1.349× | 1.341× | 1.332× | 1.304× |
-| sorted plain snappy | half | 32 | 131,072 | 1.919× | 1.264× | 1.321× | 1.209× |
-| sorted delta none | absent | 0 | 0 | 1.167× | 1.297× | 1.405× | 1.377× |
-| sorted delta none | narrow | 2 | 2,048 | 1.042× | 1.154× | 1.053× | 1.042× |
-| sorted delta none | half | 32 | 131,072 | 2.204× | 0.919× | 1.055× | 1.108× |
-| sorted delta snappy | absent | 0 | 0 | 1.394× | 1.423× | 1.420× | 1.300× |
-| sorted delta snappy | narrow | 2 | 2,048 | 1.011× | 1.064× | 1.069× | 1.022× |
-| sorted delta snappy | half | 32 | 131,072 | 1.809× | 0.685× | 1.008× | 1.028× |
-| permuted plain none | absent | 0 | 0 | 1.324× | 1.379× | 1.384× | 1.306× |
-| permuted plain none | narrow | 64 | 2,048 | 0.707× | 0.690× | 0.787× | 0.781× |
-| permuted plain none | half | 64 | 131,072 | 1.946× | 0.824× | 0.822× | 0.870× |
-| permuted plain snappy | absent | 0 | 0 | 1.349× | 1.388× | 1.419× | 1.382× |
-| permuted plain snappy | narrow | 64 | 2,048 | 0.821× | 0.804× | 0.796× | 0.828× |
-| permuted plain snappy | half | 64 | 131,072 | 1.043× | 0.900× | 0.825× | 0.784× |
-| permuted delta none | absent | 0 | 0 | 1.337× | 1.387× | 1.323× | 1.650× |
-| permuted delta none | narrow | 64 | 2,048 | 0.278× | 0.231× | 0.364× | 0.309× |
-| permuted delta none | half | 64 | 131,072 | 0.555× | 0.311× | 0.363× | 0.266× |
-| permuted delta snappy | absent | 0 | 0 | 1.670× | 1.727× | 1.668× | 1.633× |
-| permuted delta snappy | narrow | 64 | 2,048 | 0.359× | 0.265× | 0.429× | 0.347× |
-| permuted delta snappy | half | 64 | 131,072 | 0.656× | 0.488× | 0.376× | 0.393× |
+| sorted plain none | absent | 0 | 0 | 1.376× | 1.452× | 1.409× | 1.280× |
+| sorted plain none | narrow | 2 | 2,048 | 0.959× | 1.165× | 1.252× | 1.298× |
+| sorted plain none | half | 32 | 131,072 | 2.975× | 1.264× | 1.354× | 1.335× |
+| sorted plain snappy | absent | 0 | 0 | 1.335× | 1.382× | 1.372× | 1.397× |
+| sorted plain snappy | narrow | 2 | 2,048 | 1.321× | 1.302× | 1.329× | 1.325× |
+| sorted plain snappy | half | 32 | 131,072 | 2.001× | 1.320× | 1.367× | 1.488× |
+| sorted delta none | absent | 0 | 0 | 1.396× | 1.421× | 1.390× | 1.433× |
+| sorted delta none | narrow | 2 | 2,048 | 1.106× | 1.044× | 0.999× | 1.065× |
+| sorted delta none | half | 32 | 131,072 | 2.543× | 1.039× | 1.110× | 1.162× |
+| sorted delta snappy | absent | 0 | 0 | 1.447× | 1.341× | 1.385× | 1.371× |
+| sorted delta snappy | narrow | 2 | 2,048 | 1.060× | 1.007× | 1.067× | 1.083× |
+| sorted delta snappy | half | 32 | 131,072 | 2.443× | 1.062× | 1.117× | 1.159× |
+| permuted plain none | absent | 0 | 0 | 1.248× | 1.332× | 1.295× | 1.294× |
+| permuted plain none | narrow | 64 | 2,048 | 1.202× | 1.177× | 1.256× | 1.237× |
+| permuted plain none | half | 64 | 131,072 | 2.949× | 1.146× | 1.240× | 1.362× |
+| permuted plain snappy | absent | 0 | 0 | 1.254× | 1.428× | 1.373× | 1.315× |
+| permuted plain snappy | narrow | 64 | 2,048 | 0.877× | 0.916× | 0.907× | 0.906× |
+| permuted plain snappy | half | 64 | 131,072 | 1.216× | 0.919× | 0.897× | 0.959× |
+| permuted delta none | absent | 0 | 0 | 1.374× | 1.354× | 1.408× | 1.366× |
+| permuted delta none | narrow | 64 | 2,048 | 1.098× | 1.044× | 1.023× | 1.022× |
+| permuted delta none | half | 64 | 131,072 | 1.992× | 1.120× | 1.135× | 1.178× |
+| permuted delta snappy | absent | 0 | 0 | 1.446× | 1.582× | 1.303× | 1.374× |
+| permuted delta snappy | narrow | 64 | 2,048 | 0.974× | 1.003× | 0.943× | 0.958× |
+| permuted delta snappy | half | 64 | 131,072 | 1.661× | 1.015× | 1.067× | 1.022× |
 
 | Profile | Pooled leads | Median | Minimum |
 |---|---:|---:|---:|
-| default | 18/24 | 1.331× | 0.278× |
-| reuse | 13/24 | 1.032× | 0.231× |
-| both-tuned | 15/24 | 1.054× | 0.363× |
-| glibc-only | 14/24 | 1.035× | 0.266× |
-| all | 60/96 | 1.065× | 0.231× |
+| default | 21/24 | 1.354× | 0.877× |
+| reuse | 22/24 | 1.171× | 0.916× |
+| both-tuned | 20/24 | 1.254× | 0.897× |
+| glibc-only | 21/24 | 1.287× | 0.906× |
+| all | 84/96 | 1.272× | 0.877× |
 
-parquet-rt led in every round and overall for 50/96 comparisons.
+parquet-rt led in every round and overall for 74/96 comparisons.
 
 ## Ties or losses overall or in any round
 
 | Input | Query | Profile | Pooled | Round 1 | Round 2 | Round 3 |
 |---|---|---|---:|---:|---:|---:|
-| sorted plain none | narrow | reuse | 1.001× | 0.970× | 1.032× | 1.011× |
-| sorted plain none | narrow | both-tuned | 1.025× | 1.042× | 0.973× | 1.007× |
-| sorted plain none | narrow | glibc-only | 0.985× | 0.866× | 1.045× | 1.005× |
-| sorted plain none | half | reuse | 0.912× | 0.970× | 0.884× | 0.878× |
-| sorted plain none | half | both-tuned | 0.994× | 1.037× | 1.051× | 0.950× |
-| sorted plain none | half | glibc-only | 0.977× | 1.041× | 1.028× | 0.909× |
-| sorted delta none | narrow | default | 1.042× | 1.073× | 1.018× | 0.970× |
-| sorted delta none | half | reuse | 0.919× | 0.909× | 0.913× | 0.957× |
-| sorted delta none | half | both-tuned | 1.055× | 1.116× | 0.998× | 1.040× |
-| sorted delta none | half | glibc-only | 1.108× | 1.113× | 1.158× | 0.969× |
-| sorted delta snappy | narrow | default | 1.011× | 1.000× | 0.975× | 1.034× |
-| sorted delta snappy | narrow | both-tuned | 1.069× | 0.981× | 1.029× | 1.121× |
-| sorted delta snappy | narrow | glibc-only | 1.022× | 1.021× | 0.998× | 1.053× |
-| sorted delta snappy | half | reuse | 0.685× | 0.664× | 0.635× | 0.856× |
-| sorted delta snappy | half | both-tuned | 1.008× | 0.887× | 1.032× | 0.995× |
-| permuted plain none | narrow | default | 0.707× | 0.721× | 0.707× | 0.695× |
-| permuted plain none | narrow | reuse | 0.690× | 0.741× | 0.597× | 0.691× |
-| permuted plain none | narrow | both-tuned | 0.787× | 0.803× | 0.818× | 0.730× |
-| permuted plain none | narrow | glibc-only | 0.781× | 0.855× | 0.783× | 0.704× |
-| permuted plain none | half | reuse | 0.824× | 0.845× | 1.088× | 0.688× |
-| permuted plain none | half | both-tuned | 0.822× | 0.835× | 0.819× | 0.806× |
-| permuted plain none | half | glibc-only | 0.870× | 0.839× | 0.874× | 0.883× |
-| permuted plain snappy | narrow | default | 0.821× | 0.787× | 0.974× | 0.797× |
-| permuted plain snappy | narrow | reuse | 0.804× | 0.883× | 0.700× | 0.784× |
-| permuted plain snappy | narrow | both-tuned | 0.796× | 0.803× | 0.715× | 0.811× |
-| permuted plain snappy | narrow | glibc-only | 0.828× | 0.828× | 0.815× | 0.823× |
-| permuted plain snappy | half | reuse | 0.900× | 0.874× | 1.009× | 0.890× |
-| permuted plain snappy | half | both-tuned | 0.825× | 0.853× | 0.796× | 0.893× |
-| permuted plain snappy | half | glibc-only | 0.784× | 1.114× | 0.756× | 0.861× |
-| permuted delta none | absent | both-tuned | 1.323× | 1.378× | 1.363× | 0.931× |
-| permuted delta none | narrow | default | 0.278× | 0.227× | 0.281× | 0.320× |
-| permuted delta none | narrow | reuse | 0.231× | 0.379× | 0.217× | 0.209× |
-| permuted delta none | narrow | both-tuned | 0.364× | 0.432× | 0.316× | 0.296× |
-| permuted delta none | narrow | glibc-only | 0.309× | 0.293× | 0.322× | 0.301× |
-| permuted delta none | half | default | 0.555× | 0.784× | 0.583× | 0.388× |
-| permuted delta none | half | reuse | 0.311× | 0.415× | 0.280× | 0.282× |
-| permuted delta none | half | both-tuned | 0.363× | 0.480× | 0.360× | 0.362× |
-| permuted delta none | half | glibc-only | 0.266× | 0.264× | 0.260× | 0.374× |
-| permuted delta snappy | narrow | default | 0.359× | 0.370× | 0.349× | 0.404× |
-| permuted delta snappy | narrow | reuse | 0.265× | 0.361× | 0.261× | 0.336× |
-| permuted delta snappy | narrow | both-tuned | 0.429× | 0.500× | 0.412× | 0.316× |
-| permuted delta snappy | narrow | glibc-only | 0.347× | 0.361× | 0.334× | 0.341× |
-| permuted delta snappy | half | default | 0.656× | 0.714× | 0.656× | 0.524× |
-| permuted delta snappy | half | reuse | 0.488× | 0.448× | 0.508× | 0.528× |
-| permuted delta snappy | half | both-tuned | 0.376× | 0.302× | 0.339× | 0.405× |
-| permuted delta snappy | half | glibc-only | 0.393× | 0.397× | 0.382× | 0.405× |
+| sorted plain none | absent | glibc-only | 1.280× | 1.281× | 1.435× | 0.919× |
+| sorted plain none | narrow | default | 0.959× | 0.851× | 1.307× | 0.957× |
+| sorted plain none | narrow | reuse | 1.165× | 1.159× | 0.930× | 1.132× |
+| sorted delta none | narrow | default | 1.106× | 0.955× | 1.146× | 1.021× |
+| sorted delta none | narrow | both-tuned | 0.999× | 1.062× | 1.020× | 1.017× |
+| sorted delta none | half | reuse | 1.039× | 1.044× | 1.127× | 0.961× |
+| sorted delta snappy | narrow | reuse | 1.007× | 1.018× | 1.033× | 0.998× |
+| permuted plain none | absent | reuse | 1.332× | 2.167× | 1.321× | 0.936× |
+| permuted plain snappy | narrow | default | 0.877× | 0.872× | 0.909× | 0.796× |
+| permuted plain snappy | narrow | reuse | 0.916× | 0.908× | 0.792× | 0.901× |
+| permuted plain snappy | narrow | both-tuned | 0.907× | 0.798× | 0.935× | 1.045× |
+| permuted plain snappy | narrow | glibc-only | 0.906× | 0.861× | 0.924× | 0.886× |
+| permuted plain snappy | half | reuse | 0.919× | 0.892× | 0.918× | 0.931× |
+| permuted plain snappy | half | both-tuned | 0.897× | 0.910× | 0.838× | 0.956× |
+| permuted plain snappy | half | glibc-only | 0.959× | 1.092× | 0.921× | 1.020× |
+| permuted delta snappy | narrow | default | 0.974× | 0.914× | 1.005× | 0.964× |
+| permuted delta snappy | narrow | reuse | 1.003× | 1.055× | 0.942× | 1.066× |
+| permuted delta snappy | narrow | both-tuned | 0.943× | 0.952× | 0.935× | 0.891× |
+| permuted delta snappy | narrow | glibc-only | 0.958× | 0.966× | 0.934× | 0.964× |
+| permuted delta snappy | half | reuse | 1.015× | 1.030× | 1.003× | 0.994× |
+| permuted delta snappy | half | both-tuned | 1.067× | 1.078× | 1.104× | 0.982× |
+| permuted delta snappy | half | glibc-only | 1.022× | 1.105× | 1.020× | 0.965× |
