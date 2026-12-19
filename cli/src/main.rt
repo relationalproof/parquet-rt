@@ -82,6 +82,25 @@ fn run() -> Outcome<()> {
     }
     let input = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
     let n = number(&args[4])?;
+    if args[1] == "seg-write" && args.len() == 8 {
+        let cols = columns(&input, number(&args[5])?)?;
+        let group = number(&args[6])?;
+        let page = number(&args[7])?;
+        let parts = timed(n, || parquet::encode_segments(&cols, group, page))?;
+        let mut out = Vec::new();
+        for part in parts { out.extend_from_slice(&part); }
+        return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write output");
+    }
+    if args[1] == "seg-read" && args.len() == 5 {
+        let batches = timed(n, || parquet::decode_batches(&input))?;
+        let mut raw = Vec::new();
+        for i in 0..batches[0].len() {
+            for batch in &batches {
+                for value in &batch[i].values { raw.extend_from_slice(&value.to_le_bytes()); }
+            }
+        }
+        return fs::write(args[3].as_str(), &raw[..]).map_err(|_| "cannot write output");
+    }
     let reuse = args[1].starts_with("reuse-");
     let op = args[1].strip_prefix("reuse-").unwrap_or(args[1].as_str());
     let out = if op == "write" && args.len() == 8 {

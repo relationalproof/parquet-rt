@@ -229,3 +229,20 @@ fn compression_round_trips() {
         }
     }
 }
+
+#[test]
+fn batched_tables() {
+    let values: Vec<i64> = (0..524293).collect();
+    let cols = [col("a", &values), col("b", &values)];
+    let parts = encode_segments(&cols, 131072, 16384).unwrap();
+    assert_eq!(parts.len(), 3);
+    let mut file = Vec::new();
+    for part in parts { file.extend_from_slice(&part); }
+    assert_eq!(file, encode(&cols, 131072, 16384).unwrap());
+    let batches = decode_batches(&file).unwrap();
+    assert_eq!(batches.len(), 2);
+    for i in 0..2 {
+        assert_eq!(batches[0][i].values, values[..524288]);
+        assert_eq!(batches[1][i].values, values[524288..]);
+    }
+}

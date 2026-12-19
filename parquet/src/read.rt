@@ -156,7 +156,7 @@ pub fn decode(file: &[u8]) -> Outcome<Vec<Column>> {
 
 /// Reuse column allocations by position. Discard column contents on error.
 pub fn decode_into(file: &[u8], cols: &mut Vec<Column>) -> Outcome<()> {
-    let fields = read(file, cols)?;
+    let fields = read(file, cols, None)?;
     if fields.iter().any(|field| field.valid.contains(&false)) {
         return Err("null value requires decode_table");
     }
@@ -167,11 +167,24 @@ pub fn decode_into(file: &[u8], cols: &mut Vec<Column>) -> Outcome<()> {
 /// placeholder and must be interpreted with the corresponding validity vector.
 pub fn decode_table(file: &[u8]) -> Outcome<(Vec<Column>, Vec<Field>)> {
     let mut cols = Vec::new();
-    let fields = read(file, &mut cols)?;
+    let fields = read(file, &mut cols, None)?;
     Ok((cols, fields))
 }
 
-fn read(file: &[u8], cols: &mut Vec<Column>) -> Outcome<Vec<Field>> {
+/// Materialize whole row groups in owned batches. Each column targets
+/// 4 MiB per batch. The last group may push a batch past that target.
+pub fn decode_batches(file: &[u8]) -> Outcome<Vec<Vec<Column>>> {
+    let mut batches = Vec::new();
+    let mut cols = Vec::new();
+    let fields = read(file, &mut cols, Some(&mut batches))?;
+    if fields.iter().any(|field| field.valid.contains(&false)) {
+        return Err("null value requires decode_table");
+    }
+    batches.push(cols);
+    Ok(batches)
+}
+
+fn read(file: &[u8], cols: &mut Vec<Column>, mut batches: Option<&mut Vec<Vec<Column>>>) -> Outcome<Vec<Field>> {
     let (data, mut meta) = wire::footer(file)?;
     let mut fields = schema(&mut meta, cols)?;
     let rows = meta.integer(2, 3, 6)?;
@@ -180,12 +193,14 @@ fn read(file: &[u8], cols: &mut Vec<Column>) -> Outcome<Vec<Field>> {
         return Err("table exceeds cell limit");
     }
     let reserve = rows <= (data.len() - 4) / 4 / cols.len();
+    let limit = if batches.is_some() { 524288 } else { rows };
     for col in cols.iter_mut() {
-        if reserve { col.values.reserve(rows); }
+        if reserve { col.values.reserve(rows.min(limit)); }
     }
     meta.required(3, 4, 9)?;
     let mut left = rows;
     let mut next = 4;
+    let mut batch_rows = 0;
     for _ in 0..meta.list(12)? {
         meta.required(0, 1, 9)?;
         if meta.list(12)? != cols.len() {
@@ -200,9 +215,21 @@ fn read(file: &[u8], cols: &mut Vec<Column>) -> Outcome<Vec<Field>> {
             return Err("too many rows in group");
         }
         left -= count;
+        batch_rows += count;
         for col in cols.iter() {
-            if col.values.len() != rows - left {
+            if col.values.len() != batch_rows {
                 return Err("column length mismatch");
+            }
+        }
+        if left != 0 && batch_rows >= limit {
+            if let Some(ref mut output) = batches {
+                let mut next_cols = Vec::new();
+                for col in cols.iter() {
+                    let cap = if reserve { left.min(limit) } else { 0 };
+                    next_cols.push(Column { name: col.name.clone(), values: Vec::with_capacity(cap) });
+                }
+                output.push(std::mem::replace(cols, next_cols));
+                batch_rows = 0;
             }
         }
         meta.end(3, 0)?;

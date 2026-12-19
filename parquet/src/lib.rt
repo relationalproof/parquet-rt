@@ -17,8 +17,8 @@ mod read;
 mod wire;
 mod write;
 
-pub use read::{decode, decode_into, decode_table, Field};
-pub use write::{encode, encode_into, encode_table, encode_table_compressed};
+pub use read::{decode, decode_batches, decode_into, decode_table, Field};
+pub use write::{encode, encode_segments, encode_into, encode_table, encode_table_compressed};
 
 pub type Outcome<T> = Result<T, &'static str>;
 
