@@ -61,3 +61,32 @@ class Widths(unittest.TestCase):
             p = subprocess.run([PQR, "matrix-read", src, out, "1"], capture_output=True)
             self.assertEqual(p.returncode, 1)
             self.assertIn(b"expected required matrix columns", p.stderr)
+
+    def test_matrix_metadata_errors(self):
+        import subprocess
+        import tempfile
+
+        import bench
+        from conformance.idl import footer, replace_footer
+        from conformance.test_pages import PQR
+
+        with tempfile.TemporaryDirectory() as folder:
+            raw, src, dst = [Path(folder) / k for k in ("input", "source", "output")]
+            bench.fixture(raw, 37, 2)
+            bench.invoke("typed", "write", raw, src, 1, 2, 16, 7)
+            original = src.read_bytes()
+            for error in ("group", "table", "columns", "cells"):
+                meta = footer(original)
+                if error == "group":
+                    meta.row_groups[-1].num_rows -= 1
+                elif error == "table":
+                    meta.num_rows += 1
+                elif error == "columns":
+                    meta.row_groups[-1].columns.pop()
+                else:
+                    meta.num_rows = 1 << 30
+                src.write_bytes(replace_footer(original, meta))
+                p = subprocess.run([PQR, "matrix-read", src, dst, "1"], capture_output=True, timeout=5)
+                self.assertEqual(p.returncode, 1, error)
+                self.assertTrue(p.stderr)
+                self.assertFalse(dst.exists())
