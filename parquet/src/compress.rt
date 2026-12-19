@@ -5,6 +5,7 @@ pub enum Compression {
     Snappy,
     Lz4Raw,
     Gzip,
+    Lzo,
     Zstd,
 }
 
@@ -15,6 +16,7 @@ impl Compression {
             Self::Snappy => 1,
             Self::Lz4Raw => 7,
             Self::Gzip => 2,
+            Self::Lzo => 3,
             Self::Zstd => 6,
         }
     }
@@ -44,8 +46,49 @@ fn extra(out: &mut Vec<u8>, mut n: usize) {
     }
 }
 
+// Extended counts use zero for each full 255 before the final 1..255.
+fn lzo_count(out: &mut Vec<u8>, mut n: usize) {
+    while n > 255 {
+        n -= 255;
+        out.push(0);
+    }
+    out.push(n as u8);
+}
+
+fn lzo(out: &mut Vec<u8>, literals: &[u8], offset: u16, len: usize) {
+    let n = literals.len();
+    if n != 0 {
+        if out.is_empty() && n <= 238 {
+            out.push((17 + n) as u8);
+        } else if n <= 3 {
+            // A short literal run is stored in the preceding M3 distance.
+            let i = out.len() - 2;
+            out[i] |= n as u8;
+        } else if n <= 18 {
+            out.push((n - 3) as u8);
+        } else {
+            out.push(0);
+            lzo_count(out, n - 18);
+        }
+        out.extend_from_slice(literals);
+    }
+    if len == 0 {
+        out.extend_from_slice(&[17, 0, 0]);
+    } else {
+        if len <= 33 {
+            out.push(32 + (len - 2) as u8);
+        } else {
+            out.push(32);
+            lzo_count(out, len - 33);
+        }
+        out.extend_from_slice(&((offset - 1) << 2).to_le_bytes());
+    }
+}
+
 fn sequence(out: &mut Vec<u8>, codec: Compression, literals: &[u8], offset: u16, mut len: usize) {
-    if codec == Compression::Snappy {
+    if codec == Compression::Lzo {
+        lzo(out, literals, offset, len);
+    } else if codec == Compression::Snappy {
         literal(out, literals);
         while len > 0 {
             let take = len.min(64);
@@ -132,7 +175,7 @@ pub fn block(codec: Compression, input: &[u8]) -> Vec<u8> {
         out.extend_from_slice(&[31, 139, 8, 0, 0, 0, 0, 0, 0, 255]);
         bits.put(&mut out, 3, 3);
     }
-    let distance = if gzip { 32768 } else { 65535 };
+    let distance = match codec { Compression::Gzip => 32768, Compression::Lzo => 16384, _ => 65535 };
     let mut last = vec![usize::MAX; 4096];
     let mut pos = 0;
     let mut start = 0;

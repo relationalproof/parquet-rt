@@ -133,6 +133,7 @@ fn run() -> Outcome<()> {
     let codec = match command {
         "snappy" => Some(parquet::Compression::Snappy),
         "zstd" => Some(parquet::Compression::Zstd),
+        "lzo" => Some(parquet::Compression::Lzo),
         "gzip" => Some(parquet::Compression::Gzip),
         "lz4" => Some(parquet::Compression::Lz4Raw),
         _ => None,

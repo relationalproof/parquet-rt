@@ -31,3 +31,41 @@ class Lzo(unittest.TestCase):
                 with self.subTest(size=len(data)):
                     path.write_bytes(single_page(data, lzo(data), 3))
                     self.assertEqual(decode(path), data)
+
+    def test_lzo_write(self):
+        import subprocess
+        import zlib
+        import pyarrow.parquet as pq
+        from conformance.test_pages import PQR
+
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "src", Path(d) / "dst"
+            noise = random.Random(332).randbytes(8192)
+            for raw in (bytes(8192), (b"foo1234Xfoo1234Y" * 256), noise + noise + bytes(16384)):
+                src.write_bytes(single_page(raw, raw, 0))
+                subprocess.run([PQR, "lzo", src, dst, "8192", "8192"], check=True, timeout=5)
+                col = pq.ParquetFile(dst).metadata.row_group(0).column(0)
+                self.assertEqual(col.compression, "LZO")
+                self.assertLess(col.total_compressed_size, col.total_uncompressed_size)
+                # One V2 page, required INT64, no level bytes. Parse the
+                # first four Compact fields and locate the body from the end.
+                start = col.data_page_offset
+                page = dst.read_bytes()[start:start + col.total_compressed_size]
+                it = iter(page)
+
+                def integer():
+                    self.assertEqual(next(it), 0x15)
+                    n = 0
+                    for shift in range(0, 35, 7):
+                        b = next(it)
+                        n |= (b & 127) << shift
+                        if b < 128:
+                            return (n >> 1) ^ -(n & 1)
+                    self.fail("invalid i32")
+
+                self.assertEqual(integer(), 3)
+                self.assertEqual(integer(), len(raw))
+                body = page[-integer():]
+                self.assertEqual(integer() & 0xffffffff, zlib.crc32(body))
+                self.assertEqual(lzo(body, len(raw)), raw)
+                self.assertEqual(decode(dst), raw)

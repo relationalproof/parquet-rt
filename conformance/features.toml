@@ -93,6 +93,7 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
 "PageHeader.crc" = "test_checksum"
 
 [write]
+"CompressionCodec.LZO" = "test_lzo_write"
 "CompressionCodec.ZSTD" = "test_write_compressed"
 "CompressionCodec.GZIP" = "test_write_compressed"
 "ConvertedType.INT_32" = "test_legacy_labels"
