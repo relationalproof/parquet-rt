@@ -8,7 +8,7 @@ import unittest
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from conformance.idl import footer, replace_footer, spec
+from conformance.idl import footer, parse, replace_footer, spec
 from conformance.test_pages import PQR
 
 
@@ -92,3 +92,25 @@ class RepeatedVariant(unittest.TestCase):
         self.check(path, "invalid Variant value layout")
         self.check(path, entry(0, 1) + entry(0, 0) + entry(0, 2)
                    + entry(1, 3, struct.pack("<Bi", 20, 23)), "variant-entries-compatible")
+
+    def test_variant_ancestor_consistency(self):
+        typ = pa.struct([pa.field(k, pa.binary(), nullable=False) for k in ("metadata", "value")])
+        item = {"metadata": META, "value": b"\0"}
+        rows = [[], [item, item], [item]]
+        table = pa.table({"events": pa.array(rows, pa.list_(typ))})
+        pq.write_table(table, self.src, store_schema=False, use_dictionary=False, compression="none")
+        annotate(self.src, 3)
+        original = self.src.read_bytes()
+        # Preserve the number of top-level rows and present values. Moving a
+        # continuation can still contradict an ancestor or a sibling column.
+        for i, bits, error in [(0, 2, "invalid Variant ancestor continuation"),
+                               (1, 8, "inconsistent Variant repetition")]:
+            data = bytearray(original)
+            col = footer(data).row_groups[0].columns[i].meta_data
+            pos = col.data_page_offset
+            _, n = parse(spec.PageHeader, data[pos:])
+            self.assertEqual(data[pos+n:pos+n+6], struct.pack("<IBB", 2, 3, 4))
+            data[pos+n+5] = bits
+            self.src.write_bytes(data)
+            for cmd in ("variant-entries", "variant-entries-compatible"):
+                self.check(PATH[:3], error, cmd)
