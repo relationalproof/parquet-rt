@@ -78,19 +78,22 @@ class FloatBench(unittest.TestCase):
         _, repeat_sizes, repeat_cpu = floats.load(root/"binary-repeat.csv", True, True)
         self.assertEqual((sizes, cpu), (repeat_sizes, repeat_cpu))
 
-    def check_archive(self, name, revision, nullable, blobs=False):
+    def test_mixed_binary_archive(self):
+        self.check_archive("binary-mixed", "89bc76e177afdbb86a876768982eb2229b6b6e0c", True, blobs=True, mixed=True)
+
+    def check_archive(self, name, revision, nullable, blobs=False, mixed=False):
         root = Path(__file__).resolve().parents[1]
         path = root/f"results/{name}.csv"
-        text, losses = floats.report(path, revision, nullable, blobs)
+        text, losses = floats.report(path, revision, nullable, blobs, mixed)
         self.assertEqual((root/f"reports/{name}.md").read_text(), text)
         with self.assertRaisesRegex(ValueError, "header"):
             floats.load(path, not nullable)
-        self.assertEqual(losses, 0)
+        self.assertEqual(losses, 23 if mixed else 0)
         with tempfile.TemporaryDirectory() as tmp:
             changed = Path(tmp)/"timings"
             rows = list(csv.reader(path.read_text().splitlines()))
             self.assertEqual(len(rows), 1 + 128*2*bench.ROUNDS)
-            errors = [("type", "FIXED_LEN_BYTE_ARRAY" if blobs else "DOUBLE"), ("input", "periodic"),
+            errors = [("type", "FIXED_LEN_BYTE_ARRAY" if blobs else "DOUBLE"), ("input", "prefix" if mixed else "periodic"),
                       ("command", floats.command("reuse", "read", nullable, blobs)),
                       ("rows", "1"), ("file_bytes", "12"), ("compressed", "1"),
                       ("sample_0_ns", "0"), ("cpu", "2")]
@@ -102,12 +105,12 @@ class FloatBench(unittest.TestCase):
                 with changed.open("w", newline="") as f:
                     csv.writer(f).writerows([rows[0], row, *rows[2:]])
                 with self.subTest(field=field), self.assertRaises(ValueError):
-                    floats.load(changed, nullable, blobs)
+                    floats.load(changed, nullable, blobs, mixed)
             for invalid in (rows[:-1], rows + [rows[1]]):
                 with changed.open("w", newline="") as f:
                     csv.writer(f).writerows(invalid)
                 with self.assertRaises(ValueError):
-                    floats.load(changed, nullable, blobs)
+                    floats.load(changed, nullable, blobs, mixed)
 
     def test_nullable_float_interop(self):
         rows, page = 16711, 8192
