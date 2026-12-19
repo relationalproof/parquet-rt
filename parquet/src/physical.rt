@@ -157,6 +157,34 @@ fn plain(bytes: &[u8], n: usize, typ: usize, width: usize, out: &mut Vec<u8>) ->
     Ok(())
 }
 
+// Interleave 128 values at a time, keeping the original floating-point bits.
+fn unsplit(bytes: &[u8], width: usize, n: usize, out: &mut Vec<u8>) {
+    out.reserve(bytes.len());
+    let mut pos = 0;
+    if width == 4 || width == 8 {
+        let mut tile = [0u8; 1024];
+        while pos + 128 <= n {
+            let lane = |j: usize| &bytes[j*n+pos..j*n+pos+128];
+            let (a,b,c,d) = (lane(0),lane(1),lane(2),lane(3));
+            if width == 4 {
+                for i in 0..128 {
+                    tile[4*i..4*i+4].copy_from_slice(&[a[i], b[i], c[i], d[i]]);
+                }
+            } else {
+                let (e,f,g,h) = (lane(4),lane(5),lane(6),lane(7));
+                for i in 0..128 {
+                    tile[8*i..8*i+8].copy_from_slice(&[a[i], b[i], c[i], d[i], e[i], f[i], g[i], h[i]]);
+                }
+            }
+            out.extend_from_slice(&tile[..width*128]);
+            pos += 128;
+        }
+    }
+    for i in pos..n {
+        for j in 0..width { out.push(bytes[j*n+i]); }
+    }
+}
+
 fn values(leaf: &mut Leaf, encoding: usize, bytes: &[u8], n: usize) -> Outcome<()> {
     let typ = leaf.typ;
     let width = leaf.width;
@@ -181,9 +209,7 @@ fn values(leaf: &mut Leaf, encoding: usize, bytes: &[u8], n: usize) -> Outcome<(
         10 if typ == 4 || typ == 5 => crate::alp::decode(bytes, n, width, out)?,
         9 if width > 0 && typ != 3 => {
             if bytes.len() != width * n { return Err("wrong split stream length"); }
-            for i in 0..n {
-                for j in 0..width { out.push(bytes[j * n + i]); }
-            }
+            unsplit(bytes, width, n, out);
         }
         _ => return Err("unsupported physical encoding"),
     }
@@ -672,7 +698,8 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
         // Required PLAIN values already have exactly the on-disk representation
         // except for BOOLEAN. Avoid staging a second copy of the entire page.
         let direct = v2 && preferred == crate::Encoding::Plain && leaf.typ != 0 &&
-                     body.is_empty() && codec == crate::Compression::Uncompressed;
+                     body.is_empty() && (codec == crate::Compression::Uncompressed ||
+                     (codec == crate::Compression::Snappy && leaf.width > 0 && crate::flat::skip_snappy(&leaf.values)));
         let mut raw_dict = 0;
         let encoding = if direct { 0 } else if (legacy_dict || preferred == crate::Encoding::Dictionary) && leaf.typ != 0 && !leaf.values.is_empty() {
             raw_dict = crate::pack::dictionary(leaf, legacy_dict, out, &mut body, codec, crc)?;
@@ -695,7 +722,11 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
             if direct {
                 crate::write::stored_v2(out, &leaf.values, raw_size, page, stats);
             } else {
-                saved = crate::write::data_v2_with_stats(out, &mut body, codec, page, stats)?;
+                let store = if codec == crate::Compression::Snappy && encoding == 9 &&
+                               crate::flat::skip_snappy(&body[rep_bytes+def_bytes..]) {
+                    crate::Compression::Uncompressed
+                } else { codec };
+                saved = crate::write::data_v2_with_stats(out, &mut body, store, page, stats)?;
             }
         } else {
             int(out, 0x15, 0);

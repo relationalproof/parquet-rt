@@ -1186,3 +1186,22 @@ fn physical_v2_buffers_and_schema_changes() {
     assert!(read_physical_into(&wide[..wide.len()-1], &mut table).is_err());
     assert!(table.is_none());
 }
+
+#[test]
+fn physical_split_tiles_and_tails() {
+    for n in [127, 128, 129, 255, 256, 257, 8192] {
+        let values: Vec<i64> = (0..n).map(|i| (i*11 % 713) as i64 - 251).collect();
+        for width in [4, 8] {
+            let fields = [Field { width, optional: false, valid: Vec::new() }];
+            let file = encode_table(&[col("x", &values)], &fields, n, n).unwrap();
+            let table = decode_physical(&file).unwrap();
+            let mut out = Vec::new();
+            for codec in [Compression::Uncompressed, Compression::Snappy] {
+                table.write_v2(&mut out, PhysicalV2 { encoding: Encoding::ByteStreamSplit, codec, crc: true }).unwrap();
+                let result = decode_physical(&out).unwrap();
+                assert_eq!(result.columns()[0].values, table.columns()[0].values);
+                assert_eq!(decode(&out).unwrap()[0].values, values);
+            }
+        }
+    }
+}
