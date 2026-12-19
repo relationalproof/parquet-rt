@@ -140,6 +140,8 @@ cmp input.raw decoded.raw
 
 [可空 LIST 比較](reports/lists.md) 涵蓋三種長度分布、null 清單、空清單與可空 INT64 元素。這台機器上，24 組比較在三輪中都領先 arrow-rs 低階 API。合併中位數比值為讀取 1.52–2.47 倍、寫入 3.46–6.80 倍。每個 row group 只有一個未壓縮 V1 PLAIN 頁面，未量測 Variant 重組。
 
+[LIST 編碼與壓縮比較](reports/list-codecs.md) 重測 PLAIN 並加入字典編碼，兩者都測無壓縮和 Snappy。三輪都在 96 組比較中領先。將讀寫各 48 組的合併中位數比值再取中位數，讀取為 1.70 倍，寫入為 3.24 倍。最長清單的兩種未壓縮檔案都比 arrow-rs 大。測試在共用主機上固定單一 CPU，個別時間會隨負載波動。每個 row group 使用一個 V1 資料頁，未量測 V2、Delta 和 ByteStreamSplit。
+
 ## 測試與計時方式
 
 [bench.py](bench.py) 用固定種子產生資料，包含 i64 兩端、0、±1 和隨機位元。每組資料經過三個 writer 與三個 reader 的九種配對，逐位元組比較解碼結果。[arrow-rs 程式](arrow/src/main.rs) 另外檢查欄名、型別、必填層級、row group 和每個 data page 的實際筆數、編碼、壓縮及統計資訊設定。`--check-only` 跑四組邊界案例，完整 benchmark 再跑五組效能案例。
