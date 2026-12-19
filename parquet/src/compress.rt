@@ -349,3 +349,15 @@ pub(crate) fn snappy_lengths(input: &[u8]) -> Option<Vec<u8>> {
     literal(&mut out, &input[start..]);
     Some(out)
 }
+
+/// Strided word samples can miss periodic binary values. Probe contiguous
+/// regions instead, including the final lanes of a split stream.
+pub(crate) fn skip_fixed_snappy(values: &[u8]) -> bool {
+    let span = 8192;
+    if values.len() < 8 * span { return false; }
+    let last = values.len() - span;
+    for start in [0, last/2, last] {
+        if block(Compression::Snappy, &values[start..start+span]).len() < span { return false; }
+    }
+    true
+}

@@ -1302,3 +1302,21 @@ fn snappy_short_binary_lengths() {
     data.extend_from_slice(&[42; 256]);
     assert!(compress::snappy_lengths(&data).is_none());
 }
+
+#[test]
+fn snappy_fixed_binary_sampling() {
+    let mut state = 123456789u64;
+    let mut data = Vec::new();
+    for _ in 0..8193 {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        data.extend_from_slice(&state.to_le_bytes());
+    }
+    assert!(!compress::skip_fixed_snappy(&data[..65535]));
+    assert!(compress::skip_fixed_snappy(&data[..65536]));
+    assert!(compress::skip_fixed_snappy(&data));
+    for pos in [0, 28672, data.len()-8192] {
+        let mut mixed = data.clone();
+        mixed[pos..pos+8192].copy_from_slice(&data[..4096].repeat(2));
+        assert!(!compress::skip_fixed_snappy(&mixed));
+    }
+}

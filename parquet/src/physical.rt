@@ -791,7 +791,6 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
             let rep_bytes = body.len();
             write_levels(&mut body, leaf.max_def, defs, legacy, v2);
             let def_bytes = body.len() - rep_bytes;
-            // Strided word samples can miss repeating arbitrary binary values.
             let sample = codec == crate::Compression::Snappy && leaf.width > 0 && leaf.typ != 7;
             let direct = v2 && preferred == crate::Encoding::Plain && leaf.typ != 0 &&
                          body.is_empty() && (codec == crate::Compression::Uncompressed ||
@@ -821,10 +820,11 @@ fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: u
                     }
                     crate::write::stored_v2(out, &body, raw_size, page, stats);
                 } else {
-                    let store = if sample && matches!(encoding, 0 | 9) &&
-                                   crate::flat::skip_snappy(&body[rep_bytes+def_bytes..]) {
-                        crate::Compression::Uncompressed
-                    } else { codec };
+                    let payload = &body[rep_bytes+def_bytes..];
+                    let skip = codec == crate::Compression::Snappy && matches!(encoding, 0 | 9) &&
+                        if leaf.typ == 7 { crate::compress::skip_fixed_snappy(payload) }
+                        else { sample && crate::flat::skip_snappy(payload) };
+                    let store = if skip { crate::Compression::Uncompressed } else { codec };
                     saved += crate::write::data_v2_with_stats(out, &mut body, store, page, stats)?;
                 }
             } else {
