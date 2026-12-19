@@ -61,8 +61,44 @@ impl<T> Matches<T> {
         self.bloom_skipped_groups = 0;
     }
 
+    // Check every candidate even if index bounds are loose. For long runs
+    // of hits or misses, append eight at a time. On mixed groups, switch
+    // to scalar comparisons to avoid repeatedly compacting scattered hits.
+    fn required64<S: Copy>(&mut self, input: &[S], base: usize, low: T, high: T,
+                           decode: impl Fn(S) -> i64) where T: Value {
+        let mut i = 0;
+        let value = |v| T::decode(decode(v), 8);
+        let hit = |v| low <= v && v <= high;
+        for group in input.as_chunks::<8>().0 {
+            let batch = group.map(&value);
+            let mut mask = 0u8;
+            for j in 0..8 { mask |= (hit(batch[j]) as u8) << j; }
+            if mask == 255 {
+                let at = base + i;
+                self.rows.extend_from_slice(&[at, at+1, at+2, at+3, at+4, at+5, at+6, at+7]);
+                self.values.extend_from_slice(&batch);
+            } else if mask != 0 {
+                if !mask.is_power_of_two() { break; }
+                let j = mask.trailing_zeros() as usize;
+                self.rows.push(base+i+j);
+                self.values.push(batch[j]);
+            }
+            i += 8;
+        }
+        for (j, &raw) in input[i..].iter().enumerate() {
+            let v = value(raw);
+            if hit(v) {
+                self.rows.push(base+i+j);
+                self.values.push(v);
+            }
+        }
+    }
+
     fn collect(&mut self, values: &[i64], field: &Field, base: usize, low: T, high: T) where T: Value {
         self.decoded_pages += 1;
+        if !field.optional && field.width == 8 {
+            return self.required64(values, base, low, high, |v| v);
+        }
         for (i, &raw) in values.iter().enumerate() {
             let value = T::decode(raw, field.width);
             if (!field.optional || field.valid[i]) && value >= low && value <= high {
@@ -70,6 +106,36 @@ impl<T> Matches<T> {
                 self.values.push(value);
             }
         }
+    }
+}
+
+struct ScanBuffer {
+    field: Field,
+    values: Vec<i64>,
+    scratch: crate::read::Scratch,
+}
+
+impl ScanBuffer {
+    fn page<T: Value>(&mut self, data: &mut Reader, remaining: usize, state: &mut Chunk,
+                      hits: &mut Matches<T>, base: usize, low: T, high: T) -> Outcome<usize> {
+        let page = crate::wire::page(data, remaining, self.field.optional, false, self.field.width,
+                                     state, &mut self.scratch.bytes)?;
+        // The envelope reader already checked decompression, size and CRC.
+        // Borrow unaligned little-endian words for the duration of this scan.
+        if !self.field.optional && self.field.width == 8 && matches!(page.kind, 0 | 3) && page.encoding == 0 {
+            if !page.levels.is_empty() || page.nulls != 0 { return Err("inconsistent required levels"); }
+            if page.payload.len() != page.n * 8 { return Err("inconsistent PLAIN page size"); }
+            if page.n > 0 {
+                hits.decoded_pages += 1;
+                hits.required64(page.payload.as_chunks::<8>().0, base, low, high, i64::from_le_bytes);
+            }
+            return Ok(page.n);
+        }
+        self.values.clear();
+        self.field.valid.clear();
+        let n = crate::read::decode_page(page, &mut self.values, &mut self.field, state, &mut self.scratch.dense)?;
+        if n > 0 { hits.collect(&self.values, &self.field, base, low, high); }
+        Ok(n)
     }
 }
 
@@ -144,9 +210,10 @@ fn scan_pages<T: Value>(file: &[u8], column: usize, low: T, high: T,
     }
     if meta.rows > 67108864 { return Err("too many scan rows"); }
     let ordered = meta.orders.get(column).copied() == Some(1);
-    let mut field = Field { width: leaf.width, optional: leaf.max_def > 0, valid: Vec::new() };
-    let mut values = Vec::new();
-    let mut scratch = crate::read::Scratch::default();
+    let mut buffer = ScanBuffer {
+        field: Field { width: leaf.width, optional: leaf.max_def > 0, valid: Vec::new() },
+        values: Vec::new(), scratch: crate::read::Scratch::default(),
+    };
     let mut base = 0;
     for group in &meta.groups {
         let info = &group.columns[column];
@@ -156,7 +223,7 @@ fn scan_pages<T: Value>(file: &[u8], column: usize, low: T, high: T,
             if let Some(filter) = info.bloom_filter(file)? {
                 // A negative result excludes the group. Positives still need
                 // an exact value comparison, even if the bitset is saturated.
-                if !filter.might_contain(&low.bytes()[..field.width]) {
+                if !filter.might_contain(&low.bytes()[..leaf.width]) {
                     result.bloom_skipped_groups += 1;
                     base += group.rows;
                     continue;
@@ -179,17 +246,15 @@ fn scan_pages<T: Value>(file: &[u8], column: usize, low: T, high: T,
                 let n = next - first;
                 if ordered {
                     if let Some(ref bounds) = pages.column {
-                        if excludes(bounds, i, field.width, n, low, high)? {
+                        if excludes(bounds, i, leaf.width, n, low, high)? {
                             result.skipped_pages += 1;
                             continue;
                         }
                     }
                 }
-                values.clear();
-                field.valid.clear();
                 if need_dict {
                     let mut data = Reader::new(&body[..dict]);
-                    if crate::read::page(&mut data, &mut values, n, &mut field, &mut state, &mut scratch)? != 0
+                    if buffer.page(&mut data, n, &mut state, result, base + first, low, high)? != 0
                         || data.pos != dict { return Err("invalid scan dictionary"); }
                     need_dict = false;
                 }
@@ -197,18 +262,14 @@ fn scan_pages<T: Value>(file: &[u8], column: usize, low: T, high: T,
                 // checks are identical to those of sequential decoding.
                 let pos = location.offset - start;
                 let mut data = Reader { data: &body[..pos + location.size], pos };
-                let decoded = crate::read::page(&mut data, &mut values, n, &mut field, &mut state, &mut scratch)?;
+                let decoded = buffer.page(&mut data, n, &mut state, result, base + first, low, high)?;
                 if decoded != n || data.pos != data.data.len() { return Err("page differs from index"); }
-                result.collect(&values, &field, base + first, low, high);
             }
         } else {
             let mut data = Reader::new(body);
             let mut seen = 0;
             while data.pos < body.len() {
-                field.valid.clear();
-                values.clear();
-                let n = crate::read::page(&mut data, &mut values, group.rows - seen, &mut field, &mut state, &mut scratch)?;
-                if n > 0 { result.collect(&values, &field, base + seen, low, high); }
+                let n = buffer.page(&mut data, group.rows - seen, &mut state, result, base + seen, low, high)?;
                 seen += n;
             }
             if seen != group.rows || state.budget != 0 { return Err("incomplete scan chunk"); }

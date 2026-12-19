@@ -1443,3 +1443,23 @@ fn reuse_scan_outputs_and_discard_partial_errors() {
     assert!(scan_unsigned_range_into(&file, 0, 0, u64::MAX, &mut unsigned).is_err());
     assert!(unsigned.rows.is_empty() && unsigned.values.is_empty());
 }
+
+#[test]
+fn scan_required_words_masks_and_tails() {
+    // Start each page with a different eight-row selection mask. A second
+    // group and partial tail must survive a mid-page switch to scalar reads.
+    let mut input = Vec::new();
+    for mask in 0..256 {
+        for j in 0..8 {
+            input.push(if mask & (1 << j) != 0 { j - 4 } else { i64::MAX });
+        }
+        input.extend_from_slice(&[i64::MIN, -1, 0, 3, 4, 5, -4, -5, 1, -2, 8]);
+    }
+    let file = encode(&[col("x", &input)], 19 * 11, 19).unwrap();
+    for (lo, hi) in [(-4, 3), (i64::MIN, i64::MAX), (i64::MAX, i64::MAX), (20, 29)] {
+        let hits = scan_range(&file, 0, lo, hi).unwrap();
+        assert_eq!(hits.decoded_pages, 256);
+        let expected = input.iter().copied().enumerate().filter(|&(_, v)| lo <= v && v <= hi);
+        assert!(hits.rows.into_iter().zip(hits.values).eq(expected));
+    }
+}
