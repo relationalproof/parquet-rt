@@ -26,6 +26,7 @@ struct Page {
     offset: usize,
     size: usize,
     first: usize,
+    rows: usize,
 }
 
 struct Chunk {
@@ -35,6 +36,9 @@ struct Chunk {
 
 pub struct Index {
     bounds: Bounds,
+    pages: usize,
+    rows: usize,
+    optional: bool,
     bloom: Option<(usize, usize)>,
     column: (usize, usize),
     offset: (usize, usize),
@@ -52,10 +56,26 @@ impl Index {
             out.extend_from_slice(&[0x11, 0x11]); // both bounds exact
         }
         out.push(0);
+        // PageEncodingStats for the V2 PLAIN data pages.
+        write::structs(out, 1);
+        int(out, 0x15, 3);
+        int(out, 0x15, 0);
+        int(out, 0x15, self.pages);
+        out.push(0);
         if let Some((offset, len)) = self.bloom {
-            int(out, 0x26, offset);
+            int(out, 0x16, offset);
             int(out, 0x15, len);
+            out.push(0x1c);
+        } else {
+            out.push(0x3c);
         }
+        // SizeStatistics fields 2 and 3. All flat repetition levels are zero.
+        out.extend_from_slice(&[0x29, 0x16]);
+        varint(out, self.rows * 2);
+        list(out, if self.optional { 2 } else { 1 }, 6);
+        if self.optional { varint(out, self.bounds.nulls * 2); }
+        varint(out, (self.rows - self.bounds.nulls) * 2);
+        out.push(0);
     }
 
     pub fn locations(&self, out: &mut Vec<u8>) {
@@ -72,7 +92,25 @@ fn list(out: &mut Vec<u8>, n: usize, ty: u8) {
     if n >= 15 { varint(out, n); }
 }
 
-fn indexes(out: &mut Vec<u8>, pages: &[Page], width: usize) -> Outcome<Index> {
+// Compare the two bound sequences independently. Consecutive pages may
+// overlap, and all-null pages have no bounds to compare.
+fn order(pages: &[Page]) -> usize {
+    let mut previous: Option<&Bounds> = None;
+    let mut ascending = true;
+    let mut descending = true;
+    for page in pages {
+        let b = &page.bounds;
+        if b.min > b.max { continue; }
+        if let Some(prev) = previous {
+            ascending = ascending && prev.min <= b.min && prev.max <= b.max;
+            descending = descending && prev.min >= b.min && prev.max >= b.max;
+        }
+        previous = Some(b);
+    }
+    if previous.is_none() { 0 } else if ascending { 1 } else if descending { 2 } else { 0 }
+}
+
+fn indexes(out: &mut Vec<u8>, pages: &[Page], width: usize, rows: usize, optional: bool) -> Outcome<Index> {
     let mut bounds = Bounds::empty();
     let start = out.len();
     list(out, pages.len(), 1); // null_pages
@@ -86,9 +124,16 @@ fn indexes(out: &mut Vec<u8>, pages: &[Page], width: usize) -> Outcome<Index> {
         list(out, pages.len(), 8);
         for p in pages { p.bounds.bound(out, width, upper); }
     }
-    int(out, 0x15, 0); // UNORDERED
+    int(out, 0x15, order(pages));
     list(out, pages.len(), 6);
     for p in pages { varint(out, 2 * p.bounds.nulls); }
+    list(out, pages.len(), 6);
+    for p in pages { varint(out, 2 * p.rows); }
+    list(out, pages.len() * if optional { 2 } else { 1 }, 6);
+    for p in pages {
+        if optional { varint(out, 2 * p.bounds.nulls); }
+        varint(out, 2 * (p.rows - p.bounds.nulls));
+    }
     out.push(0);
     let split = out.len();
     write::structs(out, pages.len());
@@ -102,7 +147,7 @@ fn indexes(out: &mut Vec<u8>, pages: &[Page], width: usize) -> Outcome<Index> {
     if split - start > 0x7fffffff || out.len() - split > 0x7fffffff {
         return Err("page index too large");
     }
-    Ok(Index { bounds, bloom: None, column: (start, split - start), offset: (split, out.len() - split) })
+    Ok(Index { bounds, pages: pages.len(), rows, optional, bloom: None, column: (start, split - start), offset: (split, out.len() - split) })
 }
 
 pub fn write(out: &mut Vec<u8>, footer: &mut Vec<u8>, cols: &[Column], fields: &[Field],
@@ -125,7 +170,7 @@ pub fn write(out: &mut Vec<u8>, footer: &mut Vec<u8>, cols: &[Column], fields: &
                 saved += write::page_v2(out, values, field, start + first, codec, &mut bounds)?;
                 let size = out.len() - begin;
                 if size > 0x7fffffff { return Err("page location too large"); }
-                pages.push(Page { bounds, offset: begin, size, first });
+                pages.push(Page { bounds, offset: begin, size, first, rows: values.len() });
                 first += values.len();
             }
             let meta = ChunkMeta { offset, size: out.len() - offset, saved, codec, encoding: 0, dict_size: 0, root_index: None, level_encoding: 3 };
@@ -134,13 +179,14 @@ pub fn write(out: &mut Vec<u8>, footer: &mut Vec<u8>, cols: &[Column], fields: &
         start += count;
     }
     start = 0;
-    for group in chunks.chunks(cols.len()) {
+    for (ordinal, group) in chunks.chunks(cols.len()).enumerate() {
         let count = group_rows.min(rows - start);
         write::structs(footer, cols.len());
         let mut size = 0;
+        let mut stored = 0;
         for (i, chunk) in group.iter().enumerate() {
             let width = fields[i].width;
-            let mut index = indexes(out, &chunk.pages, width)?;
+            let mut index = indexes(out, &chunk.pages, width, count, fields[i].optional)?;
             if bloom_bytes != 0 {
                 let mut filter = crate::BloomFilter::new(bloom_bytes)?;
                 for row in start..start + count {
@@ -153,10 +199,14 @@ pub fn write(out: &mut Vec<u8>, footer: &mut Vec<u8>, cols: &[Column], fields: &
                 index.bloom = Some((offset, out.len() - offset));
             }
             size += chunk.meta.size + chunk.meta.saved;
+            stored += chunk.meta.size;
             write::chunk_meta(footer, std::slice::from_ref(&cols[i].name), width / 4, count, &chunk.meta, Some(&index));
         }
         int(footer, 0x16, size);
         int(footer, 0x16, count);
+        int(footer, 0x26, group[0].meta.offset);
+        int(footer, 0x16, stored);
+        if ordinal <= 32767 { int(footer, 0x14, ordinal); }
         footer.push(0);
         start += count;
     }

@@ -132,3 +132,39 @@ class PageIndexes(unittest.TestCase):
                     self.assertEqual(proc.returncode, 1)
                     self.assertIn(error, proc.stderr.decode())
                     self.assertFalse(dst.exists())
+
+    def test_ordered_index_writer(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "input", Path(d) / "out"
+            # Both sequences of bounds advance even though pages overlap.
+            up = [0, 100, None, None, 9, 101, 11, 115, 1, 2]
+            table = pa.table({"up": up, "down": [-x if x is not None else None for x in up],
+                              "mixed": [0, 100, 2, 60, 4, 99, 6, 33, 8, 9]})
+            pq.write_table(table, src)
+            run(PQR, "snappy", src, dst, "8", "2")
+            self.check_indexes(dst)
+            self.assertTrue(pq.read_table(dst).equals(table))
+            data = dst.read_bytes()
+            for g, group in enumerate(footer(data).row_groups):
+                self.assertEqual(group.ordinal, g)
+                self.assertEqual(group.file_offset, group.columns[0].meta_data.data_page_offset)
+                self.assertEqual(group.total_compressed_size,
+                                 sum(c.meta_data.total_compressed_size for c in group.columns))
+                for i, c in enumerate(group.columns):
+                    col = c.meta_data
+                    idx = exact(spec.ColumnIndex, region(data, c, "column_index"))
+                    self.assertEqual(idx.boundary_order, (1, 2, 0)[i] if g == 0 else 1)
+                    values = table[i].slice(8 * g, group.num_rows).to_pylist()
+                    pages = [values[k:k+2] for k in range(0, len(values), 2)]
+                    nulls = [p.count(None) for p in pages]
+                    self.assertEqual(idx.null_counts, nulls)
+                    self.assertEqual(idx.null_pages, [n == 2 for n in nulls])
+                    self.assertEqual(idx.repetition_level_histograms, [2] * len(pages))
+                    self.assertEqual(idx.definition_level_histograms, [v for n in nulls for v in (n, 2-n)])
+                    self.assertEqual(col.size_statistics.repetition_level_histogram, [len(values)])
+                    self.assertEqual(col.size_statistics.definition_level_histogram,
+                                     [sum(nulls), len(values) - sum(nulls)])
+                    self.assertEqual([(e.page_type, e.encoding, e.count) for e in col.encoding_stats],
+                                     [(spec.PageType.DATA_PAGE_V2, spec.Encoding.PLAIN, len(pages))])
+                    self.assertTrue(col.statistics.is_min_value_exact)
+                    self.assertTrue(col.statistics.is_max_value_exact)
