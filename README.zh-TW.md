@@ -4,7 +4,7 @@
 
 用 [Rattle](https://github.com/anthropics/rattle) 實作的記憶體內 Parquet reader / writer PoC。函式庫和 CLI 都由 Rattle 編譯。[Rattle 建置指南](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) 說明如何從原始碼建立編譯器。
 
-[配置器與重用實測](reports/allocators.md) · [基準測試](reports/performance.md) · [早期配置器對照](results/README.md) · [規格追蹤](reports/coverage.md) · [相容性](reports/compatibility.md) · [證明範圍](reports/verification.md)
+[配置器與重用實測](reports/allocators.md) · [基準測試](reports/performance.md) · [早期配置器對照](results/README.md) · [規格追蹤](reports/coverage.md) · [規格行為](reports/behavior.md) · [相容性](reports/compatibility.md) · [證明範圍](reports/verification.md)
 
 ## 範圍
 

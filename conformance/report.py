@@ -7,6 +7,7 @@ import subprocess
 import tomllib
 import unittest
 
+from conformance.behavior import behavior
 from conformance.performance import performance
 from conformance.thrift import inventory, expand_evidence
 from conformance.test_compatible import COMPATIBLE
@@ -74,10 +75,8 @@ and {len(FEATURES['write'])} have linked write tests. Each link covers the **tes
 An empty marker struct contributes no fields. Counts include legacy features and
 do not measure a percentage of the full standard. See [scope](../README.md).
 
-The first {len(selected)} rows come from the groups and fields selected in
-[features.toml](../conformance/features.toml). Remaining members follow in
-declaration order. A dash means no direct test mapping. Tests may exercise
-those fields indirectly. The inventory includes no behavioral rules from prose.
+[features.toml](../conformance/features.toml) maps each member to passing tests.
+[Selected format behaviors](behavior.md) lists examples from the prose chapters separately.
 RLE examples include hybrid repetition and definition levels. Deprecated V1
 BIT_PACKED writes are checked against parquet-java. PyArrow 23 returns different
 values for the nested legacy fixture. Annotation links
@@ -214,6 +213,7 @@ def main():
     if not result.wasSuccessful() or result.skipped:
         raise SystemExit("a required check failed or was skipped")
     for name, report in [("coverage", features(result.passed)), ("compatibility", compatibility()),
+                         ("behavior", behavior(SPEC, revision(SPEC), result.passed)),
                          ("verification", verification()), ("performance", performance())]:
         path = ROOT / f"reports/{name}.md"
         if args.update:
