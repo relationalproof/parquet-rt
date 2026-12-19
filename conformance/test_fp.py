@@ -86,3 +86,32 @@ class FloatBench(unittest.TestCase):
                     csv.writer(f).writerows(invalid)
                 with self.assertRaises(ValueError):
                     floats.load(changed)
+
+    def test_nullable_float_interop(self):
+        rows, page = 16711, 8192
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst, back = (Path(tmp)/name for name in ("input", "file", "back"))
+            for case in floats.CASES:
+                kind, shape, enc, codec = case
+                raw = floats.seed(src, kind, shape, rows, nullable=True)
+                for writer in (PQR, RS):
+                    with self.subTest(case=case, writer=writer):
+                        run(writer, "fp-nullable-reuse-write", src, dst, "2", kind, enc, codec, str(page))
+                        floats.layout(dst, case, rows, raw, page)
+                        for reader in (PQR, RS):
+                            run(reader, "fp-nullable-reuse-read", dst, back, "2", kind)
+                            self.assertEqual(back.read_bytes(), raw)
+
+    def test_nullable_float_guard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp)/"input", Path(tmp)/"file"
+            case = "FLOAT", "random", "split", "none"
+            raw = floats.seed(src, "FLOAT", "random", 4097, nullable=True)
+            run(PQR, "fp-nullable-write", src, dst, "1", "FLOAT", "split", "none", "512")
+            self.assertEqual(floats.layout(dst, case, 4097, raw, 512), 0)
+            with self.assertRaisesRegex(ValueError, "header"):
+                floats.layout(dst, case, 4097, raw, 513)
+            with self.assertRaisesRegex(ValueError, "definitions"):
+                floats.layout(dst, case, 4097, raw[:512][::-1]+raw[512:], 512)
+            with self.assertRaisesRegex(ValueError, "schema"):
+                floats.layout(dst, case, 4097, raw)
