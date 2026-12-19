@@ -1,4 +1,4 @@
-//! Indexed range predicates over one flat leaf.
+//! Indexed range predicates over one non-repeated leaf.
 use crate::{ColumnIndex, Field, Outcome, compact::Reader, wire::Chunk};
 
 #[derive(Default)]
@@ -222,7 +222,7 @@ pub(crate) fn signed(label: &crate::Annotation) -> bool {
 /// every candidate value. CRCs are checked only for pages actually read.
 /// Use the full reader when validating a file or dealing with untrusted stats.
 pub fn scan_range(file: &[u8], column: usize, low: i64, high: i64) -> Outcome<Matches> {
-    scan(file, column, low, high, |leaf| signed(&leaf.annotations[0]))
+    scan(file, column, low, high, |leaf| signed(leaf.annotations.last().unwrap()))
 }
 
 /// Inclusive UINT8, UINT16, UINT32 or UINT64 range. Accept modern and
@@ -233,7 +233,7 @@ pub fn scan_unsigned_range(file: &[u8], column: usize, low: u64, high: u64) -> O
 
 /// Reuse both result vectors for a signed scan. Errors leave no matches.
 pub fn scan_range_into(file: &[u8], column: usize, low: i64, high: i64, out: &mut Matches) -> Outcome<()> {
-    scan_into(file, column, low, high, |leaf| signed(&leaf.annotations[0]), out)
+    scan_into(file, column, low, high, |leaf| signed(leaf.annotations.last().unwrap()), out)
 }
 
 /// Reuse both result vectors for an unsigned scan. Errors leave no matches.
@@ -252,7 +252,7 @@ pub fn scan_temporal_range(file: &[u8], column: usize, low: i64, high: i64) -> O
 pub fn scan_unscaled_range(file: &[u8], column: usize, low: i64, high: i64) -> Outcome<Matches> {
     scan(file, column, low, high, |leaf| {
         matches!(crate::logical::label(leaf), Some(crate::LogicalType::Decimal { .. })) &&
-            matches!(leaf.annotations[0].converted, None | Some(5))
+            matches!(leaf.annotations.last().unwrap().converted, None | Some(5))
     })
 }
 
@@ -276,20 +276,30 @@ fn scan_pages<T: Value>(file: &[u8], column: usize, low: T, high: T,
     if low > high { return Err("reversed range"); }
     let meta = crate::metadata(file)?;
     let leaf = meta.schema.get(column).ok_or("unknown scan column")?;
-    if leaf.path.len() != 1 || leaf.max_rep != 0 || (leaf.typ != 1 && leaf.typ != 2) {
-        return Err("expected flat integer");
+    if leaf.typ != 1 && leaf.typ != 2 {
+        return Err("expected integer column");
     }
     if !accepts(leaf) {
         return Err("unsupported integer annotation");
     }
     let ordered = meta.orders.get(column).copied() == Some(1);
+    let width = leaf.width;
+    let key = low.bytes();
+    let probe = if low == high { Some(&key[..width]) } else { None };
+    // The integer decoder uses a single validity bit. Multiple optional
+    // ancestors need the full definition level to identify a present value.
+    if leaf.max_def > 1 {
+        return physical_into(file, meta, column, ordered, probe, result,
+            |bounds, i, _| excludes(bounds, i, width, low, high),
+            |raw| {
+                let value = T::decode(integer(raw, width)?, width);
+                Ok((low <= value && value <= high).then_some(value))
+            });
+    }
     let mut buffer = ScanBuffer {
         field: Field { width: leaf.width, optional: leaf.max_def > 0, valid: Vec::new() },
         values: Vec::new(), scratch: crate::read::Scratch::default(),
     };
-    let width = leaf.width;
-    let key = low.bytes();
-    let probe = if low == high { Some(&key[..width]) } else { None };
     walk(file, meta, column, ordered, probe, result,
          |bounds, i, _| excludes(bounds, i, width, low, high),
          |data, n, state, result, base, _| buffer.page(data, n, state, result, base, low, high))
@@ -304,11 +314,11 @@ fn walk<T>(file: &[u8], mut meta: crate::Metadata, column: usize, ordered: bool,
            -> Outcome<()> {
     if meta.rows > 67108864 { return Err("too many scan rows"); }
     let leaf = &mut meta.schema[column];
-    if leaf.path.len() != 1 || leaf.max_rep != 0 { return Err("expected flat scan column"); }
+    if leaf.max_rep != 0 { return Err("expected non-repeated scan column"); }
     let mut base = 0;
     for group in &meta.groups {
         let info = &group.columns[column];
-        if info.values != group.rows { return Err("wrong flat column count"); }
+        if info.values != group.rows { return Err("wrong non-repeated column count"); }
         if group.rows == 0 { continue; }
         if let Some(key) = probe {
             if let Some(filter) = info.bloom_filter(file)? {
@@ -375,9 +385,17 @@ fn walk<T>(file: &[u8], mut meta: crate::Metadata, column: usize, ordered: bool,
 fn physical<T: Default>(file: &[u8], meta: crate::Metadata, column: usize, ordered: bool,
                         probe: Option<&[u8]>, exclude: impl Fn(&ColumnIndex, usize, usize) -> Outcome<bool>,
                         select: impl Fn(&[u8]) -> Outcome<Option<T>>) -> Outcome<Matches<T>> {
-    let mut decoder = crate::physical::PageDecoder::default();
     let mut result = Matches::default();
-    walk(file, meta, column, ordered, probe, &mut result, exclude,
+    physical_into(file, meta, column, ordered, probe, &mut result, exclude, select)?;
+    Ok(result)
+}
+
+fn physical_into<T>(file: &[u8], meta: crate::Metadata, column: usize, ordered: bool,
+                    probe: Option<&[u8]>, result: &mut Matches<T>,
+                    exclude: impl Fn(&ColumnIndex, usize, usize) -> Outcome<bool>,
+                    select: impl Fn(&[u8]) -> Outcome<Option<T>>) -> Outcome<()> {
+    let mut decoder = crate::physical::PageDecoder::default();
+    walk(file, meta, column, ordered, probe, result, exclude,
          |data, n, state, hits, base, leaf| {
         leaf.values.clear();
         leaf.definitions.clear();
@@ -386,7 +404,7 @@ fn physical<T: Default>(file: &[u8], meta: crate::Metadata, column: usize, order
         hits.decoded_pages += 1;
         let mut input = Reader::new(&leaf.values);
         for i in 0..count {
-            if leaf.max_def > 0 && leaf.definitions[i] == 0 { continue; }
+            if leaf.max_def > 0 && leaf.definitions[i] as usize != leaf.max_def { continue; }
             let width = if leaf.typ == 6 {
                 u32::from_le_bytes(input.take(4)?.try_into().unwrap()) as usize
             } else { leaf.width };
@@ -397,11 +415,10 @@ fn physical<T: Default>(file: &[u8], meta: crate::Metadata, column: usize, order
         }
         if input.pos != leaf.values.len() { return Err("inconsistent scan payload"); }
         Ok(count)
-    })?;
-    Ok(result)
+    })
 }
 
-/// Flat BYTE_ARRAY and FIXED_LEN_BYTE_ARRAY range, without length prefixes.
+/// BYTE_ARRAY and FIXED_LEN_BYTE_ARRAY range, without length prefixes.
 /// DECIMAL bounds are unscaled big-endian two's complement. Other supported
 /// annotations use unsigned byte order. Returns the original value bytes.
 pub fn scan_binary_range(file: &[u8], column: usize, low: &[u8], high: &[u8]) -> Outcome<Matches<Vec<u8>>> {

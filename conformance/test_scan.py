@@ -202,7 +202,7 @@ class Scan(unittest.TestCase):
                 self.assertEqual(scan(src, 0, 201, 600, kind="scan-unscaled")[2], expected)
             for name in ("fixed_length_decimal", "byte_array_decimal"):
                 src.write_bytes((CORPUS / "data" / (name + ".parquet")).read_bytes())
-                with self.assertRaisesRegex(ValueError, "expected flat integer"):
+                with self.assertRaisesRegex(ValueError, "expected integer column"):
                     scan(src, 0, 201, 600, kind="scan-unscaled")
 
     def test_unscaled_scan(self):

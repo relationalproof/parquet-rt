@@ -1,4 +1,4 @@
-"""Range scans of flat physical leaves with independent value oracles."""
+"""Range scans of non-repeated physical leaves with independent value oracles."""
 import math
 from pathlib import Path
 import struct
@@ -14,6 +14,7 @@ from conformance.idl import footer, replace_footer, spec
 from conformance.test_matrix import run
 from conformance.test_page_index import modify
 from conformance.test_pages import CORPUS, PQR
+from conformance.test_scan import scan
 
 
 def integer(v, padding=0):
@@ -120,7 +121,7 @@ class PhysicalScan(unittest.TestCase):
         pq.write_table(pa.table({"integer": [1], "list": [[b"a"]]}), self.src)
         with self.assertRaisesRegex(ValueError, "unsupported binary"):
             self.binary(self.src, b"", b"z")
-        with self.assertRaisesRegex(ValueError, "expected flat"):
+        with self.assertRaisesRegex(ValueError, "expected non-repeated"):
             self.binary(self.src, b"", b"z", 1)
 
     def floating(self, path, column, *bounds):
@@ -135,6 +136,35 @@ class PhysicalScan(unittest.TestCase):
         groups, decoded, skipped = struct.unpack_from("<3Q", data)
         self.assertEqual(groups, 0)
         return decoded, skipped, list(struct.iter_unpack("<Qd" if bounds else "<QQ", data[24:]))
+
+    def test_struct_scan(self):
+        fields = pa.struct([("i", pa.int32()), ("u", pa.uint64()), ("b", pa.binary()), ("f", pa.float64())])
+        outer = pa.struct([("inner", fields)])
+        start = 2**63
+        rows = [None, {"inner": None}, {"inner": {}}]
+        for j in range(6):
+            rows.append({"inner": {"i": j-3, "u": start+j, "b": bytes([j]), "f": j+0.5}})
+        rows[4] = {"inner": {}}
+        table = pa.table({"s": pa.array(rows*2, outer)})
+        for version, indexed, dictionary in (("1.0", True, True), ("2.0", True, False),
+                                             ("1.0", False, False), ("2.0", False, True)):
+            pq.write_table(table, self.src, row_group_size=9, max_rows_per_page=3, write_batch_size=3,
+                           data_page_version=version, use_dictionary=dictionary, write_page_index=indexed,
+                           write_page_checksum=True, compression="snappy")
+            reference = pq.read_table(self.src, page_checksum_verification=True).flatten().flatten()
+            run(PQR, "physical-indexed", self.src, self.dst, "plain", "snappy", "3")
+            for path in (self.src, self.dst):
+                with self.subTest(version=version, indexed=indexed, path=path):
+                    pages = (2, 4) if indexed or path == self.dst else (6, 0)
+                    def expected(col):
+                        return (*pages, [(i, v) for i, v in enumerate(reference[col].to_pylist())
+                                         if i % 9 in (3, 5)])
+                    self.assertEqual(scan(path, 0, -3, -1), expected(0))
+                    self.assertEqual(scan(path, 1, start, start+2, kind="scan-unsigned"), expected(1))
+                    self.assertEqual(self.binary(path, b"\0", b"\2", 2), expected(2))
+                    self.assertEqual(self.floating(path, 3, 0.5, 2.5), expected(3))
+                    with self.assertRaisesRegex(ValueError, "unsupported integer annotation"):
+                        scan(path, 1, 0, 1)
 
     def test_apache_float_scan(self):
         self.src.write_bytes((CORPUS / "data/floating_orders_nan_count.parquet").read_bytes())
