@@ -271,3 +271,39 @@ class PhysicalV2(unittest.TestCase):
                     run(PQR, "physical-indexed", src, dst, enc, "snappy", "1")
                     self.check_multiple(dst, table, enc, 1, True)
                     self.assertTrue(pq.read_table(dst, page_checksum_verification=True).equals(table))
+
+    def test_physical_v2_binary_rows(self):
+        # Keep one long list intact. Reset delta prefixes even when consecutive
+        # pages start with bytes identical to the previous page's last value.
+        shared = b"\0" + b"long-prefix" * 600 + b"\xff"
+        long_list = [None if i%11 == 0 else i.to_bytes(2, "little") for i in range(3001)]
+        rows = [None, [], [None], [b"", shared], [shared, shared+b"x"], long_list,
+                [shared+b"x", shared], [], None, [b"", None], [b"\xff"]]
+        table = pa.table({"lists": pa.array(rows, pa.list_(pa.binary())),
+                          "length": pa.array([len(r) if r is not None else None for r in rows], pa.int32())})
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst, back = [Path(tmp)/f for f in ("in", "file", "back")]
+            pq.write_table(table, src, data_page_size=1024)
+            for enc in ("plain", "dict", "delta", "length"):
+                with self.subTest(encoding=enc):
+                    run(PQR, "physical-indexed", src, dst, enc, "snappy", "2")
+                    data = dst.read_bytes()
+                    group, = footer(data).row_groups
+                    binary, lengths = group.columns
+                    offsets = exact(spec.OffsetIndex, region(data, binary, "offset_index"))
+                    self.assertEqual([p.first_row_index for p in offsets.page_locations], list(range(0, len(rows), 2)))
+                    self.assertEqual(offsets.unencoded_byte_array_data_bytes, [
+                        sum(len(v) for r in rows[i:i+2] if r for v in r if v is not None)
+                        for i in range(0, len(rows), 2)])
+                    for location in offsets.page_locations:
+                        h, _ = parse(spec.PageHeader, data[location.offset:])
+                        page = h.data_page_header_v2
+                        part = rows[location.first_row_index:location.first_row_index+2]
+                        self.assertEqual(page.num_rows, len(part))
+                        self.assertEqual(page.num_values, sum(len(r) if r else 1 for r in part))
+                    fixed = exact(spec.OffsetIndex, region(data, lengths, "offset_index"))
+                    self.assertIsNone(fixed.unencoded_byte_array_data_bytes)
+                    self.assertEqual([p.first_row_index for p in fixed.page_locations], list(range(0, len(rows), 2)))
+                    run(PQR, "physical", dst, back)
+                    for path in (dst, back):
+                        self.assertTrue(pq.read_table(path, page_checksum_verification=True).equals(table))
