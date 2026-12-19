@@ -1,0 +1,4 @@
+# apache/parquet-format release 2.14.0 and apache/parquet-testing.
+FORMAT_REV=04d56f291ff963e98bc37ab8100e2fc133ff583c
+TESTING_REV=dd09f3582a7aa86ad6cc6d8445972c845b7b9698
+RATTLE_REV=3237c1496bb7566637d2bacf51c67d8c984d4e56

@@ -4,3 +4,5 @@ __pycache__/
 /samples.csv
 /reuse.csv
 /glibc.csv
+/.cache/
+/.venv/
