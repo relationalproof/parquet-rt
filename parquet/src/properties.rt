@@ -1,0 +1,137 @@
+//! Value-dependent properties for a lossless rewrite with unchanged row groups.
+//! Rebuild all offset, encoding and length fields independently.
+use crate::{ColumnInfo, KeyValue, Statistics, write::{int, varint, ChunkMeta}};
+
+fn binary(out: &mut Vec<u8>, bytes: &[u8]) {
+    varint(out, bytes.len());
+    out.extend_from_slice(bytes);
+}
+
+fn field(out: &mut Vec<u8>, prev: &mut u8, id: u8, ty: u8) {
+    out.push(((id - *prev) << 4) | ty);
+    *prev = id;
+}
+
+fn list(out: &mut Vec<u8>, n: usize, ty: u8) {
+    out.push(((n.min(15) as u8) << 4) | ty);
+    if n >= 15 { varint(out, n); }
+}
+
+pub fn pairs(out: &mut Vec<u8>, items: &[KeyValue]) {
+    out.push(0x19);
+    list(out, items.len(), 12);
+    for pair in items {
+        out.push(0x18);
+        binary(out, &pair.key);
+        if let Some(value) = &pair.value {
+            out.push(0x18);
+            binary(out, value);
+        }
+        out.push(0);
+    }
+}
+
+pub fn stats(out: &mut Vec<u8>, stats: &Statistics) {
+    let mut prev = 0;
+    for (id, value) in [(1, &stats.deprecated_max), (2, &stats.deprecated_min)] {
+        if let Some(bytes) = value {
+            field(out, &mut prev, id, 8);
+            binary(out, bytes);
+        }
+    }
+    for (id, value) in [(3, stats.nulls), (4, stats.distinct)] {
+        if let Some(n) = value {
+            field(out, &mut prev, id, 6);
+            varint(out, n * 2);
+        }
+    }
+    for (id, value) in [(5, &stats.max), (6, &stats.min)] {
+        if let Some(bytes) = value {
+            field(out, &mut prev, id, 8);
+            binary(out, bytes);
+        }
+    }
+    for (id, value) in [(7, stats.max_exact), (8, stats.min_exact)] {
+        if let Some(flag) = value { field(out, &mut prev, id, if flag { 1 } else { 2 }); }
+    }
+    if let Some(n) = stats.nan_count {
+        field(out, &mut prev, 9, 6);
+        varint(out, n * 2);
+    }
+    out.push(0);
+}
+
+fn size_stats(out: &mut Vec<u8>, sizes: &crate::SizeStatistics) {
+    let mut prev = 0;
+    if let Some(n) = sizes.bytes {
+        field(out, &mut prev, 1, 6);
+        varint(out, n * 2);
+    }
+    for (id, histogram) in [(2, &sizes.repetitions), (3, &sizes.definitions)] {
+        if let Some(values) = histogram {
+            field(out, &mut prev, id, 9);
+            list(out, values.len(), 6);
+            for &n in values { varint(out, n * 2); }
+        }
+    }
+    out.push(0);
+}
+
+fn geo_stats(out: &mut Vec<u8>, geo: &crate::GeospatialStatistics) {
+    let mut prev = 0;
+    if let Some(b) = &geo.bbox {
+        field(out, &mut prev, 1, 12);
+        let mut last = 0;
+        let coords = [Some(b.xmin), Some(b.xmax), Some(b.ymin), Some(b.ymax), b.zmin, b.zmax, b.mmin, b.mmax];
+        for (i, v) in coords.iter().enumerate() {
+            if let Some(x) = v {
+                field(out, &mut last, i as u8 + 1, 7);
+                out.extend_from_slice(&x.to_le_bytes());
+            }
+        }
+        out.push(0);
+    }
+    if let Some(types) = &geo.types {
+        field(out, &mut prev, 2, 9);
+        list(out, types.len(), 5);
+        for &v in types {
+            varint(out, (((v as u32) << 1) ^ ((v >> 31) as u32)) as usize);
+        }
+    }
+    out.push(0);
+}
+
+fn encoding(out: &mut Vec<u8>, page_type: usize, encoding: usize) {
+    int(out, 0x15, page_type);
+    int(out, 0x15, encoding);
+    int(out, 0x15, 1);
+    out.push(0);
+}
+
+pub fn column(out: &mut Vec<u8>, info: &ColumnInfo, meta: &ChunkMeta) {
+    let mut prev = if meta.dict_size > 0 { 11 } else { 9 };
+    if let Some(s) = &info.statistics {
+        field(out, &mut prev, 12, 12);
+        stats(out, s);
+    }
+    field(out, &mut prev, 13, 9);
+    list(out, if meta.dict_size > 0 { 2 } else { 1 }, 12);
+    if meta.dict_size > 0 { encoding(out, 2, if meta.encoding == 2 { 2 } else { 0 }); }
+    encoding(out, 0, meta.encoding);
+    if let Some(s) = &info.size_stats {
+        field(out, &mut prev, 16, 12);
+        size_stats(out, s);
+    }
+    if let Some(s) = &info.geospatial {
+        field(out, &mut prev, 17, 12);
+        geo_stats(out, s);
+    }
+}
+
+pub fn file(out: &mut Vec<u8>, info: &crate::Metadata) {
+    if let Some(p) = &info.key_values {
+        pairs(out, p);
+        out.push(0x18);
+    } else { out.push(0x28); }
+    binary(out, b"parquet-rt");
+}

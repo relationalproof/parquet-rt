@@ -494,7 +494,7 @@ pub fn encode_physical(table: &PhysicalTable) -> Outcome<Vec<u8>> {
 
 /// Re-encode compatible leaves with a preferred value encoding.
 pub fn encode_physical_as(table: &PhysicalTable, preferred: crate::Encoding) -> Outcome<Vec<u8>> {
-    use crate::write::{int, structs, chunk_meta, ChunkMeta};
+    use crate::write::{int, structs};
     let mut out = b"PAR1".to_vec();
     let mut footer = Vec::new();
     int(&mut footer, 0x15, 1);
@@ -502,57 +502,120 @@ pub fn encode_physical_as(table: &PhysicalTable, preferred: crate::Encoding) -> 
     int(&mut footer, 0x16, table.rows);
     structs(&mut footer, (table.rows > 0) as usize);
     if table.rows > 0 {
-        structs(&mut footer, table.leaves.len());
-        for leaf in &table.leaves {
-            let offset = out.len();
-            let mut body = Vec::new();
-            let count = if leaf.max_def == 0 { table.rows } else { leaf.definitions.len() };
-            let legacy = preferred == crate::Encoding::LegacyLevels;
-            let level_encoding = if legacy { 4 } else { 3 };
-            write_levels(&mut body, leaf.max_rep, &leaf.repetitions, legacy);
-            write_levels(&mut body, leaf.max_def, &leaf.definitions, legacy);
-            let legacy_dict = preferred == crate::Encoding::LegacyDictionary;
-            let encoding = if (legacy_dict || preferred == crate::Encoding::Dictionary) && leaf.typ != 0 && !leaf.values.is_empty() {
-                crate::pack::dictionary(leaf, legacy_dict, &mut out, &mut body)?;
-                if legacy_dict { 2 } else { 8 }
-            } else {
-                crate::pack::values(leaf, preferred, &mut body)?
-            };
-            let dict_size = out.len() - offset;
-            if body.len() > 0x7fffffff { return Err("physical page too large"); }
-            int(&mut out, 0x15, 0);
-            int(&mut out, 0x15, body.len());
-            int(&mut out, 0x15, body.len());
-            out.push(0x2c);
-            int(&mut out, 0x15, count);
-            int(&mut out, 0x15, encoding);
-            out.extend_from_slice(&[0x15, 2 * level_encoding, 0x15, 2 * level_encoding, 0, 0]);
-            out.extend_from_slice(&body);
-            chunk_meta(&mut footer, &leaf.path, leaf.typ, count, &ChunkMeta {
-                offset, size: out.len() - offset, codec: crate::Compression::Uncompressed,
-                saved: 0, encoding, dict_size, level_encoding, root_index: None,
-            }, None);
-        }
-        int(&mut footer, 0x16, out.len() - 4);
-        int(&mut footer, 0x16, table.rows);
-        if !table.sorting.is_empty() {
-            structs(&mut footer, table.sorting.len());
-            for key in &table.sorting {
-                int(&mut footer, 0x15, key.column);
-                footer.push(if key.descending { 0x11 } else { 0x12 });
-                footer.push(if key.nulls_first { 0x11 } else { 0x12 });
-                footer.push(0);
+        write_group(&mut out, &mut footer, &table.leaves, table.rows, &table.sorting, preferred, None)?;
+    }
+    finish(out, footer, &table.orders, false)
+}
+
+/// Lossless physical rewrite for trusted files. Preserve row group boundaries,
+/// key/value pairs, supported statistics and ordering hints. Rebuild encoding
+/// counts and offsets. Page indexes, Bloom filters and unknown fields are omitted.
+pub fn rewrite_with_properties(file: &[u8], preferred: crate::Encoding) -> Outcome<Vec<u8>> {
+    use crate::write::{int, structs};
+    let info = crate::metadata(file)?;
+    let (data, mut r) = wire::footer(file)?;
+    let start = r.pos;
+    let mut leaves = schema(&mut r)?;
+    let mut out = b"PAR1".to_vec();
+    let mut footer = Vec::new();
+    int(&mut footer, 0x15, 1);
+    footer.extend_from_slice(&r.data[start..r.pos]);
+    let rows = r.integer(2, 3, 6)?;
+    if rows > 67108864 / leaves.len() { return Err("too many physical values"); }
+    int(&mut footer, 0x16, rows);
+    r.required(3, 4, 9)?;
+    let groups = r.list(12)?;
+    structs(&mut footer, groups);
+    let mut next = 4;
+    for g in &info.groups {
+        r.required(0, 1, 9)?;
+        if r.list(12)? != leaves.len() { return Err("wrong leaf count"); }
+        for leaf in &mut leaves {
+            leaf.values.clear();
+            leaf.definitions.clear();
+            leaf.repetitions.clear();
+            if chunk(&mut r, data, leaf, &mut next, g.rows, PhysicalLimits::default())? != g.rows {
+                return Err("wrong row count");
             }
         }
-        footer.push(0);
+        r.end(1, 0)?;
+        write_group(&mut out, &mut footer, &leaves, g.rows, &g.sorting, preferred, Some(g))?;
     }
+    crate::properties::file(&mut footer, &info);
+    finish(out, footer, &info.orders, true)
+}
+
+fn write_group(out: &mut Vec<u8>, footer: &mut Vec<u8>, leaves: &[Leaf], rows: usize,
+               sorting: &[crate::SortKey], preferred: crate::Encoding, group: Option<&crate::GroupInfo>) -> Outcome<()> {
+    use crate::write::{int, structs, chunk_meta, ChunkMeta};
+    let group_start = out.len();
+    structs(footer, leaves.len());
+    for (i, leaf) in leaves.iter().enumerate() {
+        let info = group.map(|g| &g.columns[i]);
+        let offset = out.len();
+        let mut body = Vec::new();
+        let count = if leaf.max_def == 0 { rows } else { leaf.definitions.len() };
+        let legacy = preferred == crate::Encoding::LegacyLevels;
+        let level_encoding = if legacy { 4 } else { 3 };
+        write_levels(&mut body, leaf.max_rep, &leaf.repetitions, legacy);
+        write_levels(&mut body, leaf.max_def, &leaf.definitions, legacy);
+        let legacy_dict = preferred == crate::Encoding::LegacyDictionary;
+        let encoding = if (legacy_dict || preferred == crate::Encoding::Dictionary) && leaf.typ != 0 && !leaf.values.is_empty() {
+            crate::pack::dictionary(leaf, legacy_dict, out, &mut body)?;
+            if legacy_dict { 2 } else { 8 }
+        } else {
+            crate::pack::values(leaf, preferred, &mut body)?
+        };
+        let dict_size = out.len() - offset;
+        if body.len() > 0x7fffffff { return Err("physical page too large"); }
+        int(out, 0x15, 0);
+        int(out, 0x15, body.len());
+        int(out, 0x15, body.len());
+        out.push(0x2c);
+        int(out, 0x15, count);
+        int(out, 0x15, encoding);
+        out.extend_from_slice(&[0x15, 2 * level_encoding, 0x15, 2 * level_encoding]);
+        // The sole data page spans the entire chunk.
+        if let Some(stats) = info.and_then(|c| c.statistics.as_ref()) {
+            out.push(0x1c);
+            crate::properties::stats(out, stats);
+        }
+        out.extend_from_slice(&[0, 0]);
+        out.extend_from_slice(&body);
+        chunk_meta(footer, &leaf.path, leaf.typ, count, &ChunkMeta {
+            offset, size: out.len() - offset, codec: crate::Compression::Uncompressed,
+            saved: 0, encoding, dict_size, level_encoding, root_index: None,
+        }, None, info);
+    }
+    int(footer, 0x16, out.len() - group_start);
+    int(footer, 0x16, rows);
+    if !sorting.is_empty() {
+        structs(footer, sorting.len());
+        for key in sorting {
+            int(footer, 0x15, key.column);
+            footer.push(if key.descending { 0x11 } else { 0x12 });
+            footer.push(if key.nulls_first { 0x11 } else { 0x12 });
+            footer.push(0);
+        }
+    }
+    if let Some(g) = group {
+        int(footer, if sorting.is_empty() { 0x26 } else { 0x16 }, group_start);
+        int(footer, 0x16, out.len() - group_start);
+        if let Some(n) = g.ordinal { int(footer, 0x14, n); }
+    }
+    footer.push(0);
+    Ok(())
+}
+
+fn finish(mut out: Vec<u8>, mut footer: Vec<u8>, orders: &[usize], properties: bool) -> Outcome<Vec<u8>> {
+    use crate::write::structs;
     // Only the three known empty union arms can be reconstituted from
     // their tags. Omit the optional list if a future arm carries data.
-    if !table.orders.is_empty() && table.orders.iter().all(|&x| x <= 3) {
+    if !orders.is_empty() && orders.iter().all(|&x| x <= 3) {
         let pos = footer.len();
-        structs(&mut footer, table.orders.len());
-        footer[pos] = 0x39;
-        for &tag in &table.orders {
+        structs(&mut footer, orders.len());
+        footer[pos] = if properties { 0x19 } else { 0x39 };
+        for &tag in orders {
             footer.extend_from_slice(&[(tag as u8) << 4 | 12, 0, 0]);
         }
     }

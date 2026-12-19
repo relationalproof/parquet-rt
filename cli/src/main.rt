@@ -381,6 +381,8 @@ fn run() -> Outcome<()> {
             page_indexes(&data)?
         } else if args[1] == "metadata" {
             metadata(&data)?
+        } else if command == "physical-properties" {
+            parquet::rewrite_with_properties(&data, parquet::Encoding::Dictionary)?
         } else if command == "physical-compatible" {
             let (table, repairs) = parquet::decode_physical_compatible(&data)?;
             println!("{} {}", repairs.ignored_logical_types, repairs.recovered_rows);

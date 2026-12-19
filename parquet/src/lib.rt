@@ -30,8 +30,9 @@ pub use metadata::{metadata, KeyValue, SizeStatistics, PageEncoding, Statistics,
 mod plain;
 mod pack;
 pub use pack::Encoding;
+mod properties;
 mod physical;
-pub use physical::{Repairs, decode_physical_compatible, PhysicalLimits, decode_physical_with_limits, decode_physical, encode_physical, encode_physical_as, PhysicalTable, Leaf};
+pub use physical::{rewrite_with_properties, Repairs, decode_physical_compatible, PhysicalLimits, decode_physical_with_limits, decode_physical, encode_physical, encode_physical_as, PhysicalTable, Leaf};
 mod read;
 mod scan;
 pub use scan::{Matches, scan_range};

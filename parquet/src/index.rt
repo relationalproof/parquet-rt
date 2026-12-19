@@ -200,7 +200,7 @@ pub fn write(out: &mut Vec<u8>, footer: &mut Vec<u8>, cols: &[Column], fields: &
             }
             size += chunk.meta.size + chunk.meta.saved;
             stored += chunk.meta.size;
-            write::chunk_meta(footer, std::slice::from_ref(&cols[i].name), width / 4, count, &chunk.meta, Some(&index));
+            write::chunk_meta(footer, std::slice::from_ref(&cols[i].name), width / 4, count, &chunk.meta, Some(&index), None);
         }
         int(footer, 0x16, size);
         int(footer, 0x16, count);

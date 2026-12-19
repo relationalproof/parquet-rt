@@ -115,7 +115,7 @@ pub struct ChunkMeta {
     pub level_encoding: u8,
 }
 
-pub fn chunk_meta(out: &mut Vec<u8>, path: &[String], typ: usize, rows: usize, meta: &ChunkMeta, index: Option<&crate::index::Index>) {
+pub fn chunk_meta(out: &mut Vec<u8>, path: &[String], typ: usize, rows: usize, meta: &ChunkMeta, index: Option<&crate::index::Index>, properties: Option<&crate::ColumnInfo>) {
     let ChunkMeta { offset, size, saved, codec, encoding, dict_size, root_index, level_encoding } = *meta;
     int(out, 0x26, 0); // deprecated file_offset
     out.push(0x1c); // ColumnMetaData
@@ -137,10 +137,16 @@ pub fn chunk_meta(out: &mut Vec<u8>, path: &[String], typ: usize, rows: usize, m
     int(out, 0x16, rows);
     int(out, 0x16, size + saved);
     int(out, 0x16, size);
-    int(out, 0x26, offset + dict_size);
+    if let Some(pairs) = properties.and_then(|info| info.key_values.as_ref()) {
+        crate::properties::pairs(out, pairs);
+        int(out, 0x16, offset + dict_size);
+    } else {
+        int(out, 0x26, offset + dict_size);
+    }
     if let Some(root) = root_index { int(out, 0x16, root); }
     if dict_size > 0 { int(out, if root_index.is_some() { 0x16 } else { 0x26 }, offset); }
     if let Some(idx) = index { idx.statistics(out, typ * 4); }
+    if let Some(info) = properties { crate::properties::column(out, info, meta); }
     out.push(0);
     if let Some(idx) = index { idx.locations(out); }
     out.push(0);
@@ -297,7 +303,7 @@ fn write(cols: &[Column], fields: Option<&[Field]>, group_rows: usize, page_rows
                     root_index,
                     offset: base + offset, size: out.len() - offset, codec, saved: 0, encoding: 0, dict_size: 0, level_encoding: 3,
                 };
-                chunk_meta(&mut footer, std::slice::from_ref(&col.name), 2, count, &meta, None);
+                chunk_meta(&mut footer, std::slice::from_ref(&col.name), 2, count, &meta, None, None);
             }
             int(&mut footer, 0x16, out.len() - group_offset);
             int(&mut footer, 0x16, count);
