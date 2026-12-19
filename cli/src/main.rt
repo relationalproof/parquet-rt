@@ -106,6 +106,28 @@ fn metadata(file: &[u8]) -> Outcome<Vec<u8>> {
     Ok(out)
 }
 
+// Compact test transport for large repetitive values. Each run is a
+// little-endian length and one byte, with a zero-length sentinel per slice.
+fn runs(out: &mut Vec<u8>, mut bytes: &[u8]) -> Outcome<()> {
+    while !bytes.is_empty() {
+        if out.len() > 16777216 { return Err("run summary too large"); }
+        let b = bytes[0];
+        let mut n = 1;
+        if bytes.len() >= 8192 {
+            let block = [b; 8192];
+            while bytes.len() - n >= block.len() && bytes[n..n + block.len()] == block[..] {
+                n += block.len();
+            }
+        }
+        while n < bytes.len() && bytes[n] == b { n += 1; }
+        put(out, n);
+        out.push(b);
+        bytes = &bytes[n..];
+    }
+    put(out, 0);
+    Ok(())
+}
+
 fn run() -> Outcome<()> {
     let args: Vec<String> = std::env::args().collect();
     if args.len() >= 5 && args[1] == "bloom" {
@@ -130,6 +152,22 @@ fn run() -> Outcome<()> {
         return parquet::validate_variant_parts(&m, &v);
     }
     let command = args.get(1).map(|s| s.as_str()).unwrap_or("");
+    if command == "physical-runs" && args.len() == 6 {
+        let limits = parquet::PhysicalLimits {
+            max_page_bytes: number(&args[4])?,
+            max_dictionary_output: number(&args[5])?,
+        };
+        let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
+        let table = parquet::decode_physical_with_limits(&data, limits)?;
+        let mut out = Vec::new();
+        put(&mut out, table.rows());
+        for leaf in table.columns() {
+            runs(&mut out, &leaf.repetitions)?;
+            runs(&mut out, &leaf.definitions)?;
+            runs(&mut out, &leaf.values)?;
+        }
+        return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write summary");
+    }
     let codec = match command {
         "snappy" => Some(parquet::Compression::Snappy),
         "zstd" => Some(parquet::Compression::Zstd),

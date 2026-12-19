@@ -105,8 +105,10 @@ def compatibility():
     matrix += ["", "## Apache corpus", "",
                f"[Pinned corpus](https://github.com/apache/parquet-testing/tree/{revision(CORPUS)}). "
                f"Scanned {len(results)} .parquet and .parquet.encrypted files.",
-               f"{len(GOLDEN | PHYSICAL)} distinct files have passing value checks across the two APIs, excluding invalid binary Variant payloads.",
-               f"Both APIs scan all files. The physical path has {len(PHYSICAL)} of those independent value checks.",
+               f"{len(GOLDEN | PHYSICAL) + 1} distinct files have passing value checks, excluding invalid binary Variant payloads.",
+               f"Both APIs scan all files. The default physical rewrite accounts for {len(PHYSICAL)} checks.",
+               "The [large map check](../conformance/test_physical.py) raises the physical reader limits",
+               "and checks all bytes and levels using lossless runs. It does not rewrite the 2 GiB column.",
                f"{len(STRUCTURAL)} additional physical rewrites completed without a value oracle. These include",
                "negative fixtures. A structural rewrite is not evidence of correct logical interpretation.",
                "For FILE and FINITE_VECTOR, the [annotation tests](../conformance/test_annotations.py) check",
@@ -124,6 +126,8 @@ def compatibility():
             "CRC rejection checked" if name == BAD_CRC else f"rejected — {observed}")
         if name in PHYSICAL:
             physical = "values checked"
+        elif name == "data/large_string_map.brotli.parquet":
+            physical = "default limit exceeded, values checked with raised limits"
         elif name in BAD_VARIANTS:
             physical = "binary values checked, Variant validator rejected payload"
         elif name in STRUCTURAL:

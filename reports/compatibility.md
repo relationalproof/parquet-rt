@@ -16,8 +16,10 @@ These cells reflect this fixture only.
 ## Apache corpus
 
 [Pinned corpus](https://github.com/apache/parquet-testing/tree/dd09f3582a7aa86ad6cc6d8445972c845b7b9698). Scanned 261 .parquet and .parquet.encrypted files.
-216 distinct files have passing value checks across the two APIs, excluding invalid binary Variant payloads.
-Both APIs scan all files. The physical path has 216 of those independent value checks.
+217 distinct files have passing value checks, excluding invalid binary Variant payloads.
+Both APIs scan all files. The default physical rewrite accounts for 216 checks.
+The [large map check](../conformance/test_physical.py) raises the physical reader limits
+and checks all bytes and levels using lossless runs. It does not rewrite the 2 GiB column.
 2 additional physical rewrites completed without a value oracle. These include
 negative fixtures. A structural rewrite is not evidence of correct logical interpretation.
 For FILE and FINITE_VECTOR, the [annotation tests](../conformance/test_annotations.py) check
@@ -128,7 +130,7 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/int96_from_spark.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/int96_timestamp_order.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/json.parquet` | rejected — expected flat INT32 or INT64 | values checked |
-| `data/large_string_map.brotli.parquet` | rejected — nested schema | rejected — invalid uncompressed size |
+| `data/large_string_map.brotli.parquet` | rejected — nested schema | default limit exceeded, values checked with raised limits |
 | `data/list_columns.parquet` | rejected — nested schema | values checked |
 | `data/lz4_raw_compressed.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/lz4_raw_compressed_larger.parquet` | rejected — expected flat INT32 or INT64 | values checked |

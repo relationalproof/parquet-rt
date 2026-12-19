@@ -15,8 +15,9 @@ pub struct Page<'a> {
 }
 
 pub struct Chunk {
-    codec: usize,
+    pub codec: usize,
     pub budget: usize,
+    pub max_page_bytes: usize,
     pub dict: Vec<i64>,
     pub dictionary_bytes: usize,
 }
@@ -103,7 +104,7 @@ pub fn page<'a>(r: &'a mut Reader<'_>, remaining: usize, optional: bool, repeate
     }
     r.end(field, 0)?;
     let page_size = r.pos - begin + size;
-    if page_size > chunk.budget || (encoding == 0 && width > 0 && size > n * (width + 6) + 16) || size > 536870912 {
+    if page_size > chunk.budget || (encoding == 0 && width > 0 && size > n * (width + 6) + 16) || size > chunk.max_page_bytes {
         return Err("invalid uncompressed size");
     }
     chunk.budget -= page_size;
@@ -200,7 +201,7 @@ pub fn chunk<'a>(meta: &mut Reader, data: &'a [u8], path: &[String], typ: usize,
         if data_offset < offset { return Err("backwards data offset"); }
         data_offset - offset
     };
-    let state = Chunk { codec, budget: unpacked, dict: Vec::new(), dictionary_bytes };
+    let state = Chunk { codec, budget: unpacked, max_page_bytes: 536870912, dict: Vec::new(), dictionary_bytes };
     if let Some(col) = info {
         col.values = n;
         col.data_offset = data_offset;

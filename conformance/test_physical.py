@@ -202,3 +202,43 @@ class Physical(unittest.TestCase):
                 self.assertTrue(a.is_null().equals(b.is_null()))
                 self.assertEqual(a.drop_null().combine_chunks().buffers()[1].to_pybytes(),
                                  b.drop_null().combine_chunks().buffers()[1].to_pybytes())
+
+    def test_large_brotli_map(self):
+        import struct
+
+        def runs(*pairs):
+            return b"".join(struct.pack("<QB", n, b) for n, b in pairs) + bytes(8)
+
+        # The two map keys are each 1 GiB of "a". Compare the entire leaf
+        # via a lossless byte run representation, including levels and lengths.
+        src = CORPUS / "data/large_string_map.brotli.parquet"
+        page = 2**30 + 4
+        with tempfile.TemporaryDirectory() as d:
+            dst = Path(d) / "runs"
+            limited = subprocess.run([PQR, "physical", src, dst], capture_output=True, timeout=10)
+            self.assertEqual(limited.returncode, 1)
+            self.assertIn(b"invalid uncompressed size", limited.stderr)
+            self.assertFalse(dst.exists())
+            subprocess.run([PQR, "physical-runs", src, dst, str(page + 128), str(2 * page)],
+                           check=True, timeout=120)
+            key = [(3, 0), (1, 64), (2**30, 97)]
+            value = [(1, 1), (3, 0)]
+            expected = (struct.pack("<Q", 2) + runs((2, 0)) + runs((2, 2)) + runs(*(key * 2))
+                        + runs((2, 0)) + runs((2, 3)) + runs(*(value * 2)))
+            self.assertEqual(dst.read_bytes(), expected)
+
+    def test_custom_physical_limits(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "dictionary", Path(d) / "runs"
+            pq.write_table(pa.table({"v": [b"a" * 32] * 64}), src, use_dictionary=True, compression=None)
+            for page, output, error in (
+                (35, 4096, b"invalid uncompressed size"),
+                (4096, 2303, b"dictionary expansion limit"),
+            ):
+                result = subprocess.run([PQR, "physical-runs", src, dst, str(page), str(output)],
+                                        capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(error, result.stderr)
+                self.assertFalse(dst.exists())
+            subprocess.run([PQR, "physical-runs", src, dst, "4096", "2304"], check=True, timeout=5)
+            self.assertTrue(dst.stat().st_size)
