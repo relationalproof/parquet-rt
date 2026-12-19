@@ -1,12 +1,39 @@
-"""Derive the published allocator report and stability checks from both CSVs."""
+"""Derive the published allocator report and stability checks from archived CSVs."""
 import argparse
 import csv
+import statistics
 from pathlib import Path
 
 from bench import CASES, ROOT, ROUNDS, SAMPLES
 from perf.compare import policies, summary
 
-FILES = (("allocator-matrix.csv", "Contiguous buffers"), ("segments.csv", "Owned segments"))
+FILES = (("allocator-matrix.csv", "Contiguous buffers"),
+         ("growth-matrix.csv", "Contiguous buffers with staged growth"),
+         ("segments.csv", "Owned segments"))
+
+
+def latency(path):
+    """Expose long calls that a median throughput comparison can hide."""
+    samples = {}
+    with path.open() as f:
+        for row in csv.DictReader(f):
+            if row["profile"] != "glibc-only" or not row["case"].startswith("64MiB"):
+                continue
+            key = row["case"], row["operation"].split("-")[-1], row["engine"]
+            samples.setdefault(key, []).append((int(row["ns"]), row["warmup"] == "1"))
+    rows = [
+        "**64 MiB latency with only glibc tuned**", "",
+        "Median and nearest-rank p95 exclude warmup. Worst includes warmup. All times in ms.", "",
+        "| Case | Op | Engine | Median | p95 | Worst |",
+        "|---|---|---|---:|---:|---:|",
+    ]
+    for (case, op, engine), calls in samples.items():
+        times = sorted(t for t, warmup in calls if not warmup)
+        p95 = times[(95 * len(times) + 99) // 100 - 1]
+        worst = max(t for t, _ in calls)
+        rows.append(f"| {case} | {op} | {engine} | {statistics.median(times)/1e6:.3f} "
+                    f"| {p95/1e6:.3f} | {worst/1e6:.3f} |")
+    return "\n".join(rows)
 
 
 def section(path, title, segmented, growth=False):
@@ -40,6 +67,8 @@ def section(path, title, segmented, growth=False):
             f"- {case} {op} ({profile})" for case, op, profile in misses))
     else:
         parts.append("**Strict check passed**")
+    if not segmented:
+        parts.append(latency(path))
     return "\n\n".join(parts)
 
 
@@ -50,9 +79,9 @@ def render(revision, cpu_model, folder=ROOT / "results"):
         path = folder / name
         with path.open() as f:
             cpus.update(int(row["cpu"]) for row in csv.DictReader(f))
-        parts.append(section(path, title, name == "segments.csv"))
+        parts.append(section(path, title, name == "segments.csv", name == "growth-matrix.csv"))
     if len(cpus) != 1:
-        raise ValueError("both matrices must use the same CPU")
+        raise ValueError("all matrices must use the same CPU")
     return f"""# Native allocator comparison
 
 [Driver revision](https://github.com/relationalproof/parquet-rt/tree/{revision}) · [Procedure and heap tradeoffs](../perf/README.md)

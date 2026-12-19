@@ -61,7 +61,7 @@ class Acceptance(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         report = (root / "reports/allocators.md").read_text()
         for name, title in FILES:
-            expected = section(root / "results" / name, title, name == "segments.csv")
+            expected = section(root / "results" / name, title, name == "segments.csv", name == "growth-matrix.csv")
             self.assertIn(expected, report)
 
     def test_segmented_outputs(self):
@@ -130,3 +130,15 @@ class Acceptance(unittest.TestCase):
             self.assertEqual(summary(path), summary(out, growth=True))
             with self.assertRaisesRegex(ValueError, "missing sample"):
                 summary(out)
+
+    def test_latency_includes_warmup_only_in_worst(self):
+        from perf.report import latency
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "times.csv"
+            with path.open("w", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["case", "operation", "engine", "profile", "warmup", "ns"])
+                for t in range(1, 21):
+                    w.writerow(["64MiB", "grow-read", "rattle", "glibc-only", 0, t * 1000000])
+                w.writerow(["64MiB", "grow-read", "rattle", "glibc-only", 1, 600000000])
+            self.assertIn("| 64MiB | read | rattle | 10.500 | 19.000 | 600.000 |", latency(path))
