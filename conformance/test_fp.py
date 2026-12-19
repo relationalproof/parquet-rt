@@ -79,7 +79,14 @@ class FloatBench(unittest.TestCase):
         self.assertEqual((sizes, cpu), (repeat_sizes, repeat_cpu))
 
     def test_mixed_binary_archive(self):
-        self.check_archive("binary-mixed", "89bc76e177afdbb86a876768982eb2229b6b6e0c", True, blobs=True, mixed=True)
+        self.check_archive("binary-mixed", "27b4b45b5c93cea5113456cba7d3a3b41d3e76e5", True, blobs=True, mixed=True)
+
+    def test_mixed_binary_repeat_archive(self):
+        self.check_archive("binary-mixed-repeat", "27b4b45b5c93cea5113456cba7d3a3b41d3e76e5", True, blobs=True, mixed=True)
+        root = Path(__file__).resolve().parents[1] / "results"
+        _, sizes, cpu = floats.load(root/"binary-mixed.csv", True, True, True)
+        _, repeat_sizes, repeat_cpu = floats.load(root/"binary-mixed-repeat.csv", True, True, True)
+        self.assertEqual((sizes, cpu), (repeat_sizes, repeat_cpu))
 
     def check_archive(self, name, revision, nullable, blobs=False, mixed=False):
         root = Path(__file__).resolve().parents[1]
@@ -88,7 +95,7 @@ class FloatBench(unittest.TestCase):
         self.assertEqual((root/f"reports/{name}.md").read_text(), text)
         with self.assertRaisesRegex(ValueError, "header"):
             floats.load(path, not nullable)
-        self.assertEqual(losses, 23 if mixed else 0)
+        self.assertEqual(losses, (3 if name.endswith("repeat") else 2) if mixed else 0)
         with tempfile.TemporaryDirectory() as tmp:
             changed = Path(tmp)/"timings"
             rows = list(csv.reader(path.read_text().splitlines()))
