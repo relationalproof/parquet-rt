@@ -1,0 +1,95 @@
+//! JSON grammar over already checked UTF-8. No number conversion or DOM.
+struct Parser<'a> {
+    rest: &'a [u8],
+}
+
+impl Parser<'_> {
+    fn eat(&mut self, token: &[u8]) -> bool {
+        if !self.rest.starts_with(token) { return false; }
+        self.rest = &self.rest[token.len()..];
+        true
+    }
+
+    fn space(&mut self) {
+        while matches!(self.rest.first(), Some(b' ' | b'\t' | b'\r' | b'\n')) {
+            self.rest = &self.rest[1..];
+        }
+    }
+
+    fn string(&mut self) -> bool {
+        if !self.eat(b"\"") { return false; }
+        while let Some((&byte, tail)) = self.rest.split_first() {
+            self.rest = tail;
+            match byte {
+                b'"' => return true,
+                0..=31 => return false,
+                b'\\' => {
+                    if self.eat(b"u") {
+                        if self.rest.len() < 4 || !self.rest[..4].iter().all(u8::is_ascii_hexdigit) {
+                            return false;
+                        }
+                        self.rest = &self.rest[4..];
+                    } else if matches!(self.rest.first(),
+                                       Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't')) {
+                        self.rest = &self.rest[1..];
+                    } else { return false; }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn digits(&mut self) -> bool {
+        let start = self.rest.len();
+        while matches!(self.rest.first(), Some(b'0'..=b'9')) { self.rest = &self.rest[1..]; }
+        self.rest.len() < start
+    }
+
+    fn number(&mut self) -> bool {
+        self.eat(b"-");
+        if !self.eat(b"0") && !self.digits() { return false; }
+        if self.eat(b".") && !self.digits() { return false; }
+        if self.eat(b"e") || self.eat(b"E") {
+            if !self.eat(b"-") { self.eat(b"+"); }
+            return self.digits();
+        }
+        true
+    }
+
+    fn value(&mut self, depth: usize) -> bool {
+        self.space();
+        match self.rest.first() {
+            Some(b'"') => self.string(),
+            Some(b't') => self.eat(b"true"),
+            Some(b'f') => self.eat(b"false"),
+            Some(b'n') => self.eat(b"null"),
+            Some(b'[' | b'{') if depth < 128 => {
+                let object = self.eat(b"{");
+                if !object { self.eat(b"["); }
+                let end = if object { b"}" } else { b"]" };
+                self.space();
+                if self.eat(end) { return true; }
+                loop {
+                    if object {
+                        self.space();
+                        if !self.string() { return false; }
+                        self.space();
+                        if !self.eat(b":") { return false; }
+                    }
+                    if !self.value(depth + 1) { return false; }
+                    self.space();
+                    if !self.eat(b",") { return self.eat(end); }
+                }
+            }
+            _ => self.number(),
+        }
+    }
+}
+
+pub fn valid(bytes: &[u8]) -> bool {
+    let mut parser = Parser { rest: bytes };
+    if !parser.value(0) { return false; }
+    parser.space();
+    parser.rest.is_empty()
+}

@@ -82,3 +82,17 @@ class LogicalValues(unittest.TestCase):
         label = spec.LogicalType(UNKNOWN=spec.NullType())
         self.check(pa.int32(), [None, None], label)
         self.check(pa.int32(), [None, 0], label, error="non-null UNKNOWN")
+
+    def test_json_documents(self):
+        label = spec.LogicalType(JSON=spec.JsonType())
+        self.check(pa.binary(), [b' \t{"x" : [-0.9E+10, null, true, false, {}, []], "y": 2e-4}\r\n',
+                                 br'"\"\\\/\b\f\n\r\t\uD840\uDC00"', '"文"'.encode(), b'42',
+                                 b'['*128 + b'0' + b']'*128], label)
+        for data in [b'', b'01', b'+2', b'-', b'3.', b'2e-', b'NaN', b'null true', b'[0,]',
+                     b'{"x":1,}', b'{1:0}', b'{"x" 0}', b'"\n"', b'"abc', br'"\x20"',
+                     br'"\u000g"', br'"\u0"', b'['*129 + b'0' + b']'*129]:
+            self.check(pa.binary(), [data], None, 19, "invalid JSON document")
+
+    def test_large_decimal_limit(self):
+        self.check(pa.binary(), [b"\x01"], None, 5, precision=5000)
+        self.check(pa.binary(), [bytes(2000)], None, 5, "decimal validation precision limit", 5000)
