@@ -9,7 +9,7 @@ import unittest
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from conformance.idl import footer, parse, spec
+from conformance.idl import footer, parse, replace_footer, spec
 from conformance.test_matrix import PQR, RS, run
 
 
@@ -156,6 +156,34 @@ class Flat(unittest.TestCase):
                 for reader in (PQR, RS):
                     run(reader, "flat-reuse-batch-read", dst, back, "2")
                     self.assertEqual(back.read_bytes(), src.read_bytes())
+
+    def test_flat_dictionary_offsets(self):
+        # Mix declared and legacy offsets in the same file. A dictionary
+        # buffer reused for group three must not retain values from group one.
+        values = [None if i % 17 == 0 else (i//512)*10000 + i%247 for i in range(1536)]
+        with tempfile.TemporaryDirectory() as d:
+            src, dst, back = [Path(d)/n for n in ("input", "file", "back")]
+            src.write_bytes(transport(values, True))
+            for codec in ("none", "snappy"):
+                run(PQR, "flat-write", src, dst, "1", "512", "64", "dict", codec)
+                data = dst.read_bytes()
+                for sentinel in (None, 0):
+                    meta = footer(data)
+                    col = meta.row_groups[1].columns[0].meta_data
+                    col.data_page_offset = col.dictionary_page_offset
+                    col.dictionary_page_offset = sentinel
+                    dst.write_bytes(replace_footer(data, meta))
+                    run(PQR, "flat-reuse-read", dst, back, "2")
+                    self.assertEqual(back.read_bytes(), src.read_bytes())
+                back.unlink()
+                for shift in (-1, 1):
+                    meta = footer(data)
+                    meta.row_groups[1].columns[0].meta_data.data_page_offset += shift
+                    dst.write_bytes(replace_footer(data, meta))
+                    bad = subprocess.run([PQR, "flat-read", dst, back, "1"], capture_output=True, timeout=5)
+                    self.assertEqual(bad.returncode, 1)
+                    self.assertIn(b"dictionary size", bad.stderr)
+                    self.assertFalse(back.exists())
 
     def test_flat_snappy_pages(self):
         rng = random.Random(33)

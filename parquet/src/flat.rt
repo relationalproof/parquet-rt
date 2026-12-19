@@ -57,7 +57,7 @@ impl FlatI64 {
             d.reserve(meta.rows);
         } else { self.definitions = None; }
         let mut scratch = Vec::new();
-        let mut dict = Vec::new();
+        let mut dictionary_buffer = Vec::new();
         for group in &meta.groups {
             let col = &group.columns[i];
             if col.values != group.rows { return Err("wrong INT64 row count"); }
@@ -66,12 +66,24 @@ impl FlatI64 {
             let mut chunk = wire::Chunk {
                 codec: col.codec, budget: col.uncompressed_size, max_page_bytes: 536870912,
                 dictionary_bytes: if col.data_offset == 0 { col.compressed_size } else { col.data_offset - start },
-                dict,
+                dict: Vec::new(),
             };
             let mut left = group.rows;
+            // A dictionary with a declared offset is always first. Keep its
+            // payload borrowed from the file or a dedicated decode buffer.
+            // The page reader verifies both the byte boundary and key count.
+            let mut header = Reader::new(r.data);
+            let keys = if chunk.dictionary_bytes != 0 {
+                let page = wire::page(&mut header, left, leaf.max_def != 0, false, 8,
+                                      &mut chunk, &mut dictionary_buffer)?;
+                if page.kind != 2 { return Err("missing INT64 dictionary page"); }
+                r.pos = chunk.dictionary_bytes;
+                Some(page.payload.as_chunks::<8>().0)
+            } else { None };
             while r.pos < r.data.len() {
                 let page = wire::page(&mut r, left, leaf.max_def != 0, false, 8, &mut chunk, &mut scratch)?;
                 if page.kind == 1 { continue; }
+                // Some older files omit the dictionary offset.
                 if page.kind == 2 {
                     crate::plain::append_values(&mut chunk.dict, page.payload.as_chunks::<8>().0);
                     continue;
@@ -98,12 +110,15 @@ impl FlatI64 {
                 };
                 if page.kind == 3 && page.n - present != page.nulls { return Err("wrong V2 null count"); }
                 let data = &body.data[body.pos..];
-                append_i64(page.encoding, data, present, &chunk, &mut self.values)?;
+                if let (2 | 8, Some(dict)) = (page.encoding, keys) {
+                    crate::encoding::map_dictionary(data, present, dict.len(), &mut self.values,
+                                                    |id| i64::from_le_bytes(dict[id]))?;
+                } else {
+                    append_i64(page.encoding, data, present, &chunk, &mut self.values)?;
+                }
                 left -= page.n;
             }
             if left != 0 || chunk.budget != 0 { return Err("incomplete INT64 chunk"); }
-            dict = chunk.dict;
-            dict.clear();
         }
         Ok(())
     }

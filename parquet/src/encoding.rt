@@ -209,10 +209,15 @@ pub fn dictionary(bytes: &[u8], n: usize, dict: &[i64]) -> Outcome<Vec<i64>> {
 }
 
 pub fn dictionary_into(bytes: &[u8], n: usize, dict: &[i64], out: &mut Vec<i64>) -> Outcome<()> {
+    map_dictionary(bytes, n, dict.len(), out, |id| dict[id])
+}
+
+pub(crate) fn map_dictionary(bytes: &[u8], n: usize, count: usize, out: &mut Vec<i64>,
+                             map: impl Fn(usize) -> i64) -> Outcome<()> {
     if n == 0 && bytes.is_empty() { return Ok(()); }
     let (&bits, data) = bytes.split_first().ok_or("missing dictionary width")?;
     if bits > 32 { return Err("invalid dictionary bit width"); }
-    hybrid_into(data, n, dict.len(), bits as usize, out, |id| dict[id])
+    hybrid_into(data, n, count, bits as usize, out, map)
 }
 
 pub fn indices(bytes: &[u8], n: usize, count: usize) -> Outcome<Vec<usize>> {
