@@ -7,6 +7,7 @@ import subprocess
 import tomllib
 import unittest
 
+from conformance.performance import performance
 from conformance.test_corpus import BAD_CRC, GOLDEN, scan
 from conformance.test_matrix import ENGINES
 from conformance.test_pages import ROOT, CORPUS, PQR
@@ -150,7 +151,7 @@ def main():
     if not result.wasSuccessful() or result.skipped:
         raise SystemExit("a required check failed or was skipped")
     for name, report in [("coverage", features(result.passed)), ("compatibility", compatibility()),
-                         ("verification", verification())]:
+                         ("verification", verification()), ("performance", performance())]:
         path = ROOT / f"reports/{name}.md"
         if args.update:
             path.write_text(report)
