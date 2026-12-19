@@ -1,6 +1,9 @@
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import org.apache.parquet.crypto.FileDecryptionProperties;
+import org.apache.parquet.crypto.keytools.KeyToolkit;
+import org.apache.parquet.crypto.keytools.KmsClient;
+import org.apache.parquet.crypto.keytools.PropertiesDrivenCryptoFactory;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,22 +20,39 @@ import org.apache.parquet.schema.MessageTypeParser;
 // Exchange the same two column-major i64 vectors as the Rattle benchmark CLI.
 public final class Interop {
     // Apache parquet-testing/data/README.md public fixture keys.
+    public static final class TestKms implements KmsClient {
+        public void initialize(Configuration conf, String instance, String url, String token) {}
+        public String wrapKey(byte[] data, String id) { throw new UnsupportedOperationException(); }
+        public byte[] unwrapKey(String key, String id) {
+            byte[] aad = id.getBytes(StandardCharsets.US_ASCII);
+            return KeyToolkit.decryptKeyLocally(key, fixtureKey(id, false), aad);
+        }
+    }
+
+    static byte[] fixtureKey(String name, boolean wide) {
+        String key;
+        if (name.equals("kf")) {
+            key = wide ? "01234567890123456789012345678901" : "0123456789012345";
+        } else if (wide && name.matches("kc[1-8]")) {
+            key = "1234567890123456789012345678901" + (name.charAt(2) - '0' + 1);
+        } else if (!wide && (name.equals("kc1") || name.equals("kc2"))) {
+            key = name.equals("kc1") ? "1234567890123450" : "1234567890123451";
+        } else {
+            throw new IllegalArgumentException("unknown fixture key");
+        }
+        return key.getBytes(StandardCharsets.US_ASCII);
+    }
+
     static FileDecryptionProperties fixtureKeys(Path path) {
+        if (path.getFileName().toString().equals("external_key_material_java.parquet.encrypted")) {
+            var config = new Configuration();
+            config.setClass(KeyToolkit.KMS_CLIENT_CLASS_PROPERTY_NAME, TestKms.class, KmsClient.class);
+            return new PropertiesDrivenCryptoFactory().getFileDecryptionProperties(
+                    config, new org.apache.hadoop.fs.Path(path.toUri()));
+        }
         boolean wide = path.getParent().endsWith("aes256");
-        var keys = FileDecryptionProperties.builder().withKeyRetriever(id -> {
-            String name = new String(id, StandardCharsets.US_ASCII);
-            String key;
-            if (name.equals("kf")) {
-                key = wide ? "01234567890123456789012345678901" : "0123456789012345";
-            } else if (wide && name.matches("kc[1-8]")) {
-                key = "1234567890123456789012345678901" + (name.charAt(2) - '0' + 1);
-            } else if (!wide && (name.equals("kc1") || name.equals("kc2"))) {
-                key = name.equals("kc1") ? "1234567890123450" : "1234567890123451";
-            } else {
-                throw new IllegalArgumentException("unknown fixture key");
-            }
-            return key.getBytes(StandardCharsets.US_ASCII);
-        });
+        var keys = FileDecryptionProperties.builder().withKeyRetriever(
+                id -> fixtureKey(new String(id, StandardCharsets.US_ASCII), wide));
         if (path.getFileName().toString().contains("_aad")) {
             keys.withAADPrefix("tester".getBytes(StandardCharsets.US_ASCII));
         }

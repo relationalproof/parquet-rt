@@ -1,5 +1,7 @@
 """Apache public test keys only. This pipe adapter is a conformance fixture."""
+from base64 import b64decode
 import hmac
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -14,7 +16,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from conformance.test_pages import CORPUS, PQR
 
 DATA = CORPUS / "data"
-FILES = sorted(p for p in DATA.rglob("*.parquet.encrypted") if "external_key" not in p.name)
+FILES = sorted(DATA.rglob("*.parquet.encrypted"))
 
 
 def keys(path):
@@ -22,7 +24,21 @@ def keys(path):
         return {b"kf": b"01234567890123456789012345678901",
                 **{f"kc{i}".encode(): f"1234567890123456789012345678901{i+1}".encode()
                    for i in range(1, 9)}}
-    return {b"kf": b"0123456789012345", b"kc1": b"1234567890123450", b"kc2": b"1234567890123451"}
+    masters = {b"kf": b"0123456789012345", b"kc1": b"1234567890123450", b"kc2": b"1234567890123451"}
+    if path.name != "external_key_material_java.parquet.encrypted":
+        return masters
+    # The pinned fixture uses the Apache InMemoryKMS double-wrapping convention.
+    # Read only its known local sidecar, never a path or URL from a request.
+    sidecar = DATA / ("_KEY_MATERIAL_FOR_" + path.name + ".json")
+    result = {}
+    for ref, value in json.loads(sidecar.read_text()).items():
+        obj = json.loads(value)
+        master = obj["masterKeyID"].encode()
+        kek = apply(1, masters[master], master, b64decode(obj["wrappedKEK"]))
+        dek = apply(1, kek, b64decode(obj["keyEncryptionKeyID"]), b64decode(obj["wrappedDEK"]))
+        kid = dict(keyMaterialType="PKMT1", internalStorage=False, keyReference=ref)
+        result[json.dumps(kid, separators=(",", ":")).encode()] = dek
+    return result
 
 
 def apply(op, key, aad, data):
@@ -74,7 +90,7 @@ def settings(p):
 
 class Crypto(unittest.TestCase):
     def test_authenticated_footer(self):
-        self.assertEqual(len(FILES), 13)
+        self.assertEqual(len(FILES), 14)
         with tempfile.TemporaryDirectory() as folder:
             dst = Path(folder) / "footer"
             for src in FILES:
