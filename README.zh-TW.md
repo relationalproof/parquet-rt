@@ -10,14 +10,23 @@
 
 - 整數 API 支援平面 INT32、INT64。原有的 `encode` 寫入必填 INT64、Data Page V1。新增的 `encode_table(&cols, &fields, group_rows, page_rows)` 寫入可含空值的混合整數欄位、V2、頁面 CRC32、欄位統計與頁面索引。兩者預設使用未壓縮 PLAIN。`encode_table_compressed` 最後一個參數可指定 `Compression::Snappy`、`Compression::Gzip`、`Compression::Lzo`、`Compression::Brotli`、`Compression::Zstd` 或 `Compression::Lz4Raw`，只壓縮能縮小的 V2 頁面。
 - `validate_variant_parts(metadata, value)` 驗證未拆欄的 Variant 結構和字典索引，`validate_variant(record)` 接受串接的位元組。這是獨立的檢查，巢狀深度上限為 128。
+- `encode_with_index_pages` 按 row group 和欄位順序接收每個 chunk 的原始位元組，寫入未壓縮的 INDEX_PAGE、CRC 和 `ColumnInfo::index_page_offset`。Thrift 未定義這種頁面的內容。ColumnIndex 與 OffsetIndex 是另外兩種結構。
 - `encode_table_with_bloom` 可指定每個 column chunk 的 Bloom filter 大小，單位為 byte，必須為 32 的倍數，最多 128 MiB，0 代表停用。用 `ColumnInfo::bloom_filter` 讀取，再用 `might_contain` 查詢不含長度前綴的實體位元組。
 - `metadata(&bytes)` 只讀 footer，提供 schema、row group、排序鍵、原始統計、欄位順序標籤及索引位置。缺少的計數保持空缺，未核對統計和排序宣告是否符合實際資料。
 - `decode_physical(&bytes)` 支援八種實體型別和巢狀欄位。用 `rows()` 取得列數，`columns()` 取得各葉節點的路徑、型別、定義和重複層級、非空值。層級上限為零時對應向量為空。BOOLEAN 在記憶體內每值一個 byte，其餘用 PLAIN，BYTE_ARRAY 保留長度前綴。
 - `encode_physical(&table)` 重寫已解碼的資料和原始 schema。非空表只寫一個 row group、每欄一個 V1 頁面，略去自訂 key-value metadata、統計和索引。`encode_physical_as(&table, encoding)` 可指定 PLAIN、字典、Delta、BYTE_STREAM_SPLIT 或 ALP，不適用的欄位會使用 PLAIN。葉節點的 `annotations` 提供沿途各欄的 logical type 註記和 field ID，會檢查常見註記和實體型別的相容性。實體重寫保留已知 column order 和單一 row group 的排序鍵。合併多個 row group 時會移除局部排序鍵。FILE 群組會檢查欄名、型別和可空性，不會開啟外部檔案。尚未轉換邏輯值或重建 shredded Variant 物件。
-- 讀取支援 metadata version 1 / 2、V1 / V2、CRC32、PLAIN、字典、hybrid levels、Delta 整數與位元組陣列、byte stream split、ALP、Snappy、LZ4_RAW、舊版 LZ4、原始 LZO1X、Brotli、GZIP 和無外部字典的 ZSTD。讀取器要求遞增的 Thrift field id、檔內按 schema 順序排列且不重疊的 chunks。解壓後每頁預設上限 512 MiB，schema 深度上限 32。尚缺其他壓縮格式、加密、索引篩選和完整格式驗證。僅用於可信測試資料。
+- 讀取支援 metadata version 1 / 2、V1 / V2、CRC32、PLAIN、字典、hybrid levels、Delta 整數與位元組陣列、byte stream split、ALP、Snappy、LZ4_RAW、舊版 LZ4、原始 LZO1X、Brotli、GZIP 和無外部字典的 ZSTD。讀取器要求遞增的 Thrift field id、檔內按 schema 順序排列且不重疊的 chunks。解壓後每頁預設上限 512 MiB，schema 深度上限 32。尚缺加密索引與 Bloom filter、索引篩選和完整格式驗證。僅用於可信測試資料。
 - [plain.rt](parquet/src/plain.rt) 用原生 Rattle 處理 PLAIN 整數，`page_size` 有 AnTT 合約，驗證正值與 signed i32 大小上限。[bounds.rt](parquet/src/bounds.rt) 驗證版本判斷與範圍檢查。其餘模組使用 Rattle 的 `dialect(Rust)`，保留執行期邊界與溢位檢查。Bazel 啟用 Rattle 證明檢查，測試涵蓋所列子集，尚無完整 Parquet 語意的端到端形式化證明。
 
 新檔案建議使用 `Compression::Lz4Raw`，指定 `Compression::LegacyLz4` 可輸出舊版 Hadoop 格式。相容性測試可指定 `Encoding::LegacyDictionary` 或 `Encoding::LegacyLevels`。新版檔案建議使用標準字典和 hybrid levels。舊版 BIT_PACKED 巢狀測資與 parquet-java 比對一致，PyArrow 23 解出的值有差異。
+
+## 模組化加密
+
+[`crypto`](parquet/src/crypto.rt) 提供 `decrypt_footer`、`decode_encrypted` 和 `encrypt`。指定 AES_GCM_V1 或 AES_GCM_CTR_V1 與預期的 AAD 前綴。寫入時可選整檔共用金鑰、分欄金鑰或公開欄位。若使用明文簽章頁尾，每欄都要明確指定公開或分欄金鑰。加密轉寫保留 schema、row group、編碼和壓縮方式，略去輔助索引、Bloom filter、頁尾統計、排序鍵和自訂 metadata。
+
+呼叫端提供可信的 `Provider`，負責金鑰授權、產生檔案識別碼與 nonce、驗證 GCM 標籤和限制跨檔案金鑰使用次數。CTR 的資料頁內容及公開欄位沒有密碼學完整性保證。明文簽章頁尾會公開 metadata。[測試介面](conformance/test_crypto.py) 透過管線使用 Python cryptography，只供互通性測試。函式庫沒有內建 AES 或正式環境金鑰管理。
+
+14 個 Apache 加密檔都已和 parquet-java 逐值比對。V1 寫入由 parquet-java 驗證。巢狀 V2 將整頁內容連同 levels 加密，已通過 PyArrow 23 雙向驗證。parquet-java 1.18.2 無法驗證這個 V2 測資，搭配該版本請使用 V1。
 
 ## 使用
 

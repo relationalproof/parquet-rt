@@ -8,6 +8,8 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
             "RowGroup.sorting_columns", "SchemaElement.field_id"]
 
 [read]
+"EncryptionAlgorithm.AES_GCM_V1" = "test_decrypt_columns"
+"EncryptionAlgorithm.AES_GCM_CTR_V1" = "test_decrypt_columns"
 "PageType.INDEX_PAGE" = "test_skip_index_page"
 "CompressionCodec.BROTLI" = "test_brotli"
 "CompressionCodec.LZO" = "test_lzo_read"
@@ -95,6 +97,9 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
 "PageHeader.crc" = "test_checksum"
 
 [write]
+"PageType.INDEX_PAGE" = "test_write_index_page"
+"EncryptionAlgorithm.AES_GCM_V1" = "test_encrypt_columns"
+"EncryptionAlgorithm.AES_GCM_CTR_V1" = "test_encrypt_columns"
 "CompressionCodec.LZ4" = "test_legacy_lz4_write"
 "Encoding.PLAIN_DICTIONARY" = "test_legacy_writes"
 "Encoding.BIT_PACKED" = "test_legacy_writes"

@@ -1,7 +1,7 @@
 # Feature evidence
 
 Reference [parquet-format 2.14.0](https://github.com/apache/parquet-format/blob/04d56f291ff963e98bc37ab8100e2fc133ff583c/src/main/thrift/parquet.thrift).
-85 read and 84 write entries have passing examples
+87 read and 87 write entries have passing examples
 among 87 tracked items. Each link covers the **tested subset** only.
 A dash means no positive claim. Counts include legacy features and do not
 measure a percentage of the full standard. See [scope](../README.md).
@@ -14,8 +14,12 @@ values for the nested legacy fixture. Annotation links
 cover schema parsing, physical-type checks and preservation during rewrite.
 They do not establish logical value conversion, validation of individual
 values, all container layouts, or all combinations.
-INDEX_PAGE evidence covers validated skipping of the opaque page envelope.
-It does not establish page index lookup. Physical rewrites preserve known column order tags and single-group sorting
+INDEX_PAGE evidence covers an opaque envelope, root offset and CRC. Thrift
+leaves its payload unspecified. It does not establish page index lookup.
+Encryption entries exercise encrypted V1 pages. [Additional tests](../conformance/test_crypto.py)
+cover signed footers and PyArrow V2. Encrypted auxiliary indexes and Bloom
+filters are omitted. See [provider requirements and limits](../README.md#modular-encryption).
+Physical rewrites preserve known column order tags and single-group sorting
 keys. They drop sorting keys when merging groups. Reader checks for page indexes cover
 locations and bounds. The V2 integer writer test verifies page bounds, counts and
 offsets with arrow-rs. Split-block Bloom filters are checked against Apache bytes
@@ -93,14 +97,14 @@ and arrow-rs membership queries. Neither direction tests pruning or ordering com
 | `CompressionCodec.ZSTD` | [test_zstd](../conformance/test_encodings.py) | [test_write_compressed](../conformance/test_writer.py) |
 | `CompressionCodec.LZ4_RAW` | [test_block_codecs](../conformance/test_encodings.py) | [test_write_compressed](../conformance/test_writer.py) |
 | `PageType.DATA_PAGE` | [test_empty_pages](../conformance/test_pages.py) | [test_five_engines](../conformance/test_matrix.py) |
-| `PageType.INDEX_PAGE` | [test_skip_index_page](../conformance/test_wire.py) | — |
+| `PageType.INDEX_PAGE` | [test_skip_index_page](../conformance/test_wire.py) | [test_write_index_page](../conformance/test_wire.py) |
 | `PageType.DICTIONARY_PAGE` | [test_dictionary](../conformance/test_encodings.py) | [test_write_encodings](../conformance/test_physical.py) |
 | `PageType.DATA_PAGE_V2` | [test_empty_pages](../conformance/test_pages.py) | [test_write_table](../conformance/test_writer.py) |
 | `ColumnOrder.TYPE_ORDER` | [test_footer_details](../conformance/test_metadata.py) | [test_write_indexes](../conformance/test_writer.py) |
 | `ColumnOrder.IEEE_754_TOTAL_ORDER` | [test_column_orders](../conformance/test_metadata.py) | [test_rewrite_ordering](../conformance/test_metadata.py) |
 | `ColumnOrder.INT96_TIMESTAMP_ORDER` | [test_column_orders](../conformance/test_metadata.py) | [test_rewrite_ordering](../conformance/test_metadata.py) |
-| `EncryptionAlgorithm.AES_GCM_V1` | — | — |
-| `EncryptionAlgorithm.AES_GCM_CTR_V1` | — | — |
+| `EncryptionAlgorithm.AES_GCM_V1` | [test_decrypt_columns](../conformance/test_crypto.py) | [test_encrypt_columns](../conformance/test_crypto.py) |
+| `EncryptionAlgorithm.AES_GCM_CTR_V1` | [test_decrypt_columns](../conformance/test_crypto.py) | [test_encrypt_columns](../conformance/test_crypto.py) |
 | `FileMetaData.version` | [test_file_version](../conformance/test_wire.py) | [test_file_version](../conformance/test_wire.py) |
 | `FileMetaData.row_groups` | [test_generated_tables](../conformance/test_wire.py) | [test_generated_tables](../conformance/test_wire.py) |
 | `PageHeader.crc` | [test_checksum](../conformance/test_pages.py) | [test_write_table](../conformance/test_writer.py) |

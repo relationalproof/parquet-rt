@@ -8,6 +8,7 @@ import tomllib
 import unittest
 
 from conformance.performance import performance
+from conformance.test_crypto import FILES as ENCRYPTED_FILES
 from conformance.test_corpus import BAD_CRC, GOLDEN, PHYSICAL_CRC, STRUCTURAL, scan
 from conformance.test_variant import BAD_VARIANTS
 from conformance.test_physical import PHYSICAL
@@ -83,8 +84,12 @@ values for the nested legacy fixture. Annotation links
 cover schema parsing, physical-type checks and preservation during rewrite.
 They do not establish logical value conversion, validation of individual
 values, all container layouts, or all combinations.
-INDEX_PAGE evidence covers validated skipping of the opaque page envelope.
-It does not establish page index lookup. Physical rewrites preserve known column order tags and single-group sorting
+INDEX_PAGE evidence covers an opaque envelope, root offset and CRC. Thrift
+leaves its payload unspecified. It does not establish page index lookup.
+Encryption entries exercise encrypted V1 pages. [Additional tests](../conformance/test_crypto.py)
+cover signed footers and PyArrow V2. Encrypted auxiliary indexes and Bloom
+filters are omitted. See [provider requirements and limits](../README.md#modular-encryption).
+Physical rewrites preserve known column order tags and single-group sorting
 keys. They drop sorting keys when merging groups. Reader checks for page indexes cover
 locations and bounds. The V2 integer writer test verifies page bounds, counts and
 offsets with arrow-rs. Split-block Bloom filters are checked against Apache bytes
@@ -102,6 +107,10 @@ def revision(path):
 def compatibility():
     results = scan()
     rewrites = scan(True)
+    encrypted = {p.relative_to(CORPUS).as_posix() for p in ENCRYPTED_FILES}
+    checked = GOLDEN | PHYSICAL | encrypted | {"data/large_string_map.brotli.parquet"}
+    if not checked <= results.keys():
+        raise ValueError("unknown corpus paths")
     matrix = ["| Writer ↓ / Reader → | " + " | ".join(ENGINES) + " |",
               "|---|" + "---|" * len(ENGINES)]
     for name in ENGINES:
@@ -109,8 +118,11 @@ def compatibility():
     matrix += ["", "## Apache corpus", "",
                f"[Pinned corpus](https://github.com/apache/parquet-testing/tree/{revision(CORPUS)}). "
                f"Scanned {len(results)} .parquet and .parquet.encrypted files.",
-               f"{len(GOLDEN | PHYSICAL) + 1} distinct files have passing value checks, excluding invalid binary Variant payloads.",
-               f"Both APIs scan all files. The default physical rewrite accounts for {len(PHYSICAL)} checks.",
+               f"{len(checked)} distinct files have passing value checks, excluding invalid binary Variant payloads.",
+               f"Both keyless APIs scan all files. The default physical rewrite accounts for {len(PHYSICAL)} checks.",
+               f"The [provider tests](../conformance/test_crypto.py) compare {len(encrypted)} encrypted files",
+               "with parquet-java, including the external key fixture. These use public test keys.",
+               "The comparison checks every leaf value and repetition count, including binary and float bits.",
                "The [large map check](../conformance/test_physical.py) raises the physical reader limits",
                "and checks all bytes and levels using lossless runs. It does not rewrite the 2 GiB column.",
                f"{len(STRUCTURAL)} additional physical rewrites completed without a value oracle. These include",
@@ -128,7 +140,9 @@ def compatibility():
     for name, observed in results.items():
         label = "values checked" if name in GOLDEN else (
             "CRC rejection checked" if name == BAD_CRC else f"rejected — {observed}")
-        if name in PHYSICAL:
+        if name in encrypted:
+            physical = "keyless rejection, values checked with provider"
+        elif name in PHYSICAL:
             physical = "values checked"
         elif name == "data/large_string_map.brotli.parquet":
             physical = "default limit exceeded, values checked with raised limits"

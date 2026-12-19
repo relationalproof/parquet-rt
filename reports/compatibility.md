@@ -16,8 +16,11 @@ These cells reflect this fixture only.
 ## Apache corpus
 
 [Pinned corpus](https://github.com/apache/parquet-testing/tree/dd09f3582a7aa86ad6cc6d8445972c845b7b9698). Scanned 261 .parquet and .parquet.encrypted files.
-217 distinct files have passing value checks, excluding invalid binary Variant payloads.
-Both APIs scan all files. The default physical rewrite accounts for 216 checks.
+231 distinct files have passing value checks, excluding invalid binary Variant payloads.
+Both keyless APIs scan all files. The default physical rewrite accounts for 216 checks.
+The [provider tests](../conformance/test_crypto.py) compare 14 encrypted files
+with parquet-java, including the external key fixture. These use public test keys.
+The comparison checks every leaf value and repetition count, including binary and float bits.
 The [large map check](../conformance/test_physical.py) raises the physical reader limits
 and checks all bytes and levels using lossless runs. It does not rewrite the 2 GiB column.
 2 additional physical rewrites completed without a value oracle. These include
@@ -57,11 +60,11 @@ Rejection alone does not establish correct error handling for a format feature.
 | `bad_data/variants/truncated_primitive_size.parquet` | rejected — expected flat INT32 or INT64 | binary values checked, Variant validator rejected payload |
 | `bad_data/variants/unknown_primitive_type.parquet` | rejected — expected flat INT32 or INT64 | binary values checked, Variant validator rejected payload |
 | `bad_data/variants/variant_version_2_header.parquet` | rejected — expected flat INT32 or INT64 | binary values checked, Variant validator rejected payload |
-| `data/aes256/encrypt_columns_and_footer.parquet.encrypted` | rejected — invalid Parquet magic | rejected — invalid Parquet magic |
-| `data/aes256/encrypt_columns_and_footer_ctr.parquet.encrypted` | rejected — invalid Parquet magic | rejected — invalid Parquet magic |
-| `data/aes256/encrypt_columns_and_footer_disable_aad_storage.parquet.encrypted` | rejected — invalid Parquet magic | rejected — invalid Parquet magic |
-| `data/aes256/encrypt_columns_plaintext_footer.parquet.encrypted` | rejected — nested schema | rejected — bad chunk length |
-| `data/aes256/uniform_encryption.parquet.encrypted` | rejected — invalid Parquet magic | rejected — invalid Parquet magic |
+| `data/aes256/encrypt_columns_and_footer.parquet.encrypted` | rejected — invalid Parquet magic | keyless rejection, values checked with provider |
+| `data/aes256/encrypt_columns_and_footer_ctr.parquet.encrypted` | rejected — invalid Parquet magic | keyless rejection, values checked with provider |
+| `data/aes256/encrypt_columns_and_footer_disable_aad_storage.parquet.encrypted` | rejected — invalid Parquet magic | keyless rejection, values checked with provider |
+| `data/aes256/encrypt_columns_plaintext_footer.parquet.encrypted` | rejected — nested schema | keyless rejection, values checked with provider |
+| `data/aes256/uniform_encryption.parquet.encrypted` | rejected — invalid Parquet magic | keyless rejection, values checked with provider |
 | `data/alltypes_dictionary.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/alltypes_plain.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/alltypes_plain.snappy.parquet` | rejected — expected flat INT32 or INT64 | values checked |
@@ -91,14 +94,14 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/dict-page-offset-zero.parquet` | values checked | values checked |
 | `data/empty_data_pages_v1.parquet` | values checked | values checked |
 | `data/empty_data_pages_v2.parquet` | values checked | values checked |
-| `data/encrypt_columns_and_footer.parquet.encrypted` | rejected — invalid Parquet magic | rejected — invalid Parquet magic |
-| `data/encrypt_columns_and_footer_aad.parquet.encrypted` | rejected — invalid Parquet magic | rejected — invalid Parquet magic |
-| `data/encrypt_columns_and_footer_bloom_filter.parquet.encrypted` | rejected — invalid Parquet magic | rejected — invalid Parquet magic |
-| `data/encrypt_columns_and_footer_ctr.parquet.encrypted` | rejected — invalid Parquet magic | rejected — invalid Parquet magic |
-| `data/encrypt_columns_and_footer_disable_aad_storage.parquet.encrypted` | rejected — invalid Parquet magic | rejected — invalid Parquet magic |
-| `data/encrypt_columns_plaintext_footer.parquet.encrypted` | rejected — expected flat INT32 or INT64 | rejected — missing or invalid required field |
-| `data/encrypt_columns_plaintext_footer_ctr.parquet.encrypted` | rejected — expected flat INT32 or INT64 | rejected — missing or invalid required field |
-| `data/external_key_material_java.parquet.encrypted` | rejected — invalid Parquet magic | rejected — invalid Parquet magic |
+| `data/encrypt_columns_and_footer.parquet.encrypted` | rejected — invalid Parquet magic | keyless rejection, values checked with provider |
+| `data/encrypt_columns_and_footer_aad.parquet.encrypted` | rejected — invalid Parquet magic | keyless rejection, values checked with provider |
+| `data/encrypt_columns_and_footer_bloom_filter.parquet.encrypted` | rejected — invalid Parquet magic | keyless rejection, values checked with provider |
+| `data/encrypt_columns_and_footer_ctr.parquet.encrypted` | rejected — invalid Parquet magic | keyless rejection, values checked with provider |
+| `data/encrypt_columns_and_footer_disable_aad_storage.parquet.encrypted` | rejected — invalid Parquet magic | keyless rejection, values checked with provider |
+| `data/encrypt_columns_plaintext_footer.parquet.encrypted` | rejected — expected flat INT32 or INT64 | keyless rejection, values checked with provider |
+| `data/encrypt_columns_plaintext_footer_ctr.parquet.encrypted` | rejected — expected flat INT32 or INT64 | keyless rejection, values checked with provider |
+| `data/external_key_material_java.parquet.encrypted` | rejected — invalid Parquet magic | keyless rejection, values checked with provider |
 | `data/file_reference.parquet` | rejected — nested schema | values checked |
 | `data/file_reference_shapes.parquet` | rejected — nested schema | values checked |
 | `data/finite_vector_v1.parquet` | rejected — nested schema | values checked |
@@ -156,7 +159,7 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/rle_boolean_encoding.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/single_nan.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/sort_columns.parquet` | rejected — expected flat INT32 or INT64 | values checked |
-| `data/uniform_encryption.parquet.encrypted` | rejected — invalid Parquet magic | rejected — invalid Parquet magic |
+| `data/uniform_encryption.parquet.encrypted` | rejected — invalid Parquet magic | keyless rejection, values checked with provider |
 | `data/unknown-logical-type.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `shredded_variant/case-001.parquet` | rejected — nested schema | values checked |
 | `shredded_variant/case-002.parquet` | rejected — nested schema | values checked |
