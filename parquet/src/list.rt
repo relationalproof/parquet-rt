@@ -178,9 +178,9 @@ impl ListI64 {
 use crate::{Compression, Encoding, write::{binary, chunk_meta, int, structs, varint, ChunkMeta}};
 
 // One packed run per stream, with zero padding confined to the final group.
-fn pack(body: &mut Vec<u8>, levels: &[i16], bits: usize) {
+fn pack(body: &mut Vec<u8>, levels: &[i16], bits: usize, v2: bool) {
     let start = body.len();
-    body.extend_from_slice(&[0; 4]);
+    if !v2 { body.extend_from_slice(&[0; 4]); }
     varint(body, (levels.len()+7)/8 * 2 + 1);
     let (groups, rest) = levels.as_chunks::<8>();
     let mut emit = |g: &[i16; 8]| {
@@ -195,6 +195,7 @@ fn pack(body: &mut Vec<u8>, levels: &[i16], bits: usize) {
         last[..rest.len()].copy_from_slice(rest);
         emit(&last);
     }
+    if v2 { return; }
     let len = (body.len()-start-4) as u32;
     body[start..start+4].copy_from_slice(&len.to_le_bytes());
 }
@@ -238,13 +239,24 @@ impl ListI64 {
     /// and groups exceeding the bounded hash table fall back to PLAIN.
     pub fn write_encoded(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
                          encoding: Encoding, codec: Compression) -> Outcome<()> {
-        if !matches!(encoding, Encoding::Plain | Encoding::Dictionary) {
+        self.write_pages(out, group, page_rows, encoding, codec, false)
+    }
+
+    /// V2 data pages keep levels outside compression and carry a CRC32.
+    /// Dictionary pages are always compressed with the column codec.
+    pub fn write_v2(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
+                    encoding: Encoding, codec: Compression) -> Outcome<()> {
+        self.write_pages(out, group, page_rows, encoding, codec, true)
+    }
+
+    fn write_pages(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
+                   encoding: Encoding, codec: Compression, v2: bool) -> Outcome<()> {
+        if !matches!(encoding, Encoding::Plain | Encoding::Dictionary | Encoding::Delta | Encoding::ByteStreamSplit) {
             return Err("invalid LIST encoding");
         }
         let n = self.repetitions.len();
         if n != self.definitions.len() || n > 67108864 || self.name.is_empty() ||
-            self.name.len() > 0x7fffffff || group == 0 || page_rows == 0 ||
-            !matches!(codec, Compression::Uncompressed | Compression::Snappy) {
+            self.name.len() > 0x7fffffff || group == 0 || page_rows == 0 {
             return Err("invalid LIST dimensions or codec");
         }
         let (rows, values) = counts(&self.repetitions, &self.definitions, 0)?;
@@ -275,10 +287,15 @@ impl ListI64 {
             if let Some((keys, _)) = &dict {
                 body.clear();
                 crate::plain::put_values(&mut body, keys);
-                size += crate::flat::page(out, &body, keys.len(), true, 0, codec)?;
+                size += crate::flat::page(out, &body, keys.len(), true, 0, codec, v2)?;
             }
             let dict_size = out.len()-offset;
-            let code = if dict.is_some() { 8 } else { 0 };
+            let code = match encoding {
+                Encoding::Dictionary if dict.is_some() => 8,
+                Encoding::Delta => 5,
+                Encoding::ByteStreamSplit => 9,
+                _ => 0,
+            };
             let mut remaining = count;
             while remaining > 0 {
                 let take = remaining.min(page_rows);
@@ -288,14 +305,31 @@ impl ListI64 {
                               else { defs.iter().filter(|&&d| d == 3).count() };
                 body.clear();
                 body.reserve(present*8 + defs.len()/2 + 32);
-                pack(&mut body, &self.repetitions[first..end], 1);
-                pack(&mut body, defs, 2);
+                pack(&mut body, &self.repetitions[first..end], 1, v2);
+                let repetitions = body.len();
+                pack(&mut body, defs, 2, v2);
+                let definitions = body.len() - repetitions;
+                let values = &self.values[pos..pos+present];
                 if let Some((keys, ids)) = &dict {
                     crate::flat::pack_ids(&mut body, &ids[pos-base..pos-base+present], keys.len());
+                } else if encoding == Encoding::Delta {
+                    crate::pack::delta(values, 8, &mut body);
+                } else if encoding == Encoding::ByteStreamSplit {
+                    for j in 0..8 { for &v in values { body.push(v.to_le_bytes()[j]); } }
                 } else {
-                    crate::plain::put_values(&mut body, &self.values[pos..pos+present]);
+                    crate::plain::put_values(&mut body, values);
                 }
-                size += crate::flat::page(out, &body, end-first, false, code, codec)?;
+                if body.len() > 536870912 { return Err("LIST page too large"); }
+                if v2 {
+                    let before = out.len();
+                    let saved = crate::write::data_v2(out, &mut body, codec, crate::write::V2 {
+                        positions: end-first, rows: take, nulls: end-first-present,
+                        encoding: code, repetitions, definitions,
+                    })?;
+                    size += out.len()-before + saved;
+                } else {
+                    size += crate::flat::page(out, &body, end-first, false, code, codec, false)?;
+                }
                 pos += present;
                 first = end;
                 remaining -= take;

@@ -75,6 +75,31 @@ pub fn page_v2(out: &mut Vec<u8>, values: &[i64], field: &Field, start: usize, c
             body.extend_from_slice(&v.to_le_bytes());
         }
     }
+    data_v2(out, &mut body, codec, V2 {
+        positions: values.len(), rows: values.len(), nulls: bounds.nulls, encoding: 0,
+        definitions: levels, repetitions: 0,
+    })
+}
+
+pub(crate) struct V2 {
+    pub positions: usize,
+    pub rows: usize,
+    pub nulls: usize,
+    pub encoding: usize,
+    pub definitions: usize,
+    pub repetitions: usize,
+}
+
+pub(crate) fn checksum(out: &mut Vec<u8>, body: &[u8]) {
+    let crc = crate::crc::checksum(body);
+    out.push(0x15);
+    varint(out, ((crc << 1) ^ ((crc as i32 >> 31) as u32)) as usize);
+}
+
+// Only compress the value section. The checksum includes both uncompressed
+// level streams and the stored value bytes. Return bytes saved by compression.
+pub(crate) fn data_v2(out: &mut Vec<u8>, body: &mut Vec<u8>, codec: Compression, page: V2) -> Outcome<usize> {
+    let levels = page.definitions + page.repetitions;
     if body.len() > 0x7fffffff { return Err("V2 page too large"); }
     let size = body.len();
     if codec != Compression::Uncompressed && size > levels {
@@ -87,19 +112,17 @@ pub fn page_v2(out: &mut Vec<u8>, values: &[i64], field: &Field, start: usize, c
     int(out, 0x15, 3); // DATA_PAGE_V2
     int(out, 0x15, size);
     int(out, 0x15, body.len());
-    let crc = crate::crc::checksum(&body);
-    out.push(0x15);
-    varint(out, ((crc << 1) ^ ((crc as i32 >> 31) as u32)) as usize);
+    checksum(out, body);
     out.push(0x4c); // field 8 after field 4
-    int(out, 0x15, values.len());
-    int(out, 0x15, bounds.nulls);
-    int(out, 0x15, values.len());
-    int(out, 0x15, 0); // PLAIN
-    int(out, 0x15, levels);
-    int(out, 0x15, 0); // no repetition levels
+    int(out, 0x15, page.positions);
+    int(out, 0x15, page.nulls);
+    int(out, 0x15, page.rows);
+    int(out, 0x15, page.encoding);
+    int(out, 0x15, page.definitions);
+    int(out, 0x15, page.repetitions);
     let saved = size - body.len();
     out.extend_from_slice(&[if saved == 0 { 0x12 } else { 0x11 }, 0, 0]);
-    out.extend_from_slice(&body);
+    out.extend_from_slice(body);
     Ok(saved)
 }
 
@@ -205,9 +228,7 @@ fn index_page(out: &mut Vec<u8>, payload: &[u8]) -> Outcome<()> {
     int(out, 0x15, 1);
     int(out, 0x15, payload.len());
     int(out, 0x15, payload.len());
-    let crc = crate::crc::checksum(payload);
-    out.push(0x15);
-    varint(out, ((crc << 1) ^ ((crc as i32 >> 31) as u32)) as usize);
+    checksum(out, payload);
     out.extend_from_slice(&[0x2c, 0, 0]); // field 6, empty IndexPageHeader
     out.extend_from_slice(payload);
     Ok(())

@@ -5,6 +5,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+import zlib
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -271,3 +272,77 @@ class Lists(unittest.TestCase):
             self.assertEqual(bad.returncode, 1)
             self.assertIn(b"invalid LIST dimensions", bad.stderr)
             self.assertFalse(self.out.exists())
+
+    def test_list_value_encodings(self):
+        rows = [None, [], [None], [-2**63, 2**63-1, 0], list(range(140)),
+                [None], [5]*301, [None, -7], [2, 3, 2], [], [None], [1]]
+        self.src.write_bytes(transport(rows))
+        for version in ("list-reuse-write", "list-reuse-v2-write"):
+            for enc in ("plain", "dict", "delta", "split"):
+                for codec in ("none", "snappy"):
+                    with self.subTest(version=version, encoding=enc, codec=codec):
+                        run(PQR, version, self.src, self.dst, "2", "6", "3", enc, codec)
+                        self.assertEqual(pq.read_table(self.dst, page_checksum_verification=True).column(0).to_pylist(), rows)
+                        for reader in (PQR, RS):
+                            run(reader, "list-read", self.dst, self.out, "1")
+                            self.assertEqual(self.src.read_bytes(), self.out.read_bytes())
+
+    def test_list_v2_wire(self):
+        rows = [None, [], [None], [3, 7, 8, None]*1024, [1, -5], [2**63-1]]
+        self.src.write_bytes(transport(rows))
+        for enc, code in (("plain", 0), ("dict", 8), ("delta", 5), ("split", 9)):
+            run(PQR, "list-v2-write", self.src, self.dst, "1", "6", "3", enc, "snappy")
+            data = self.dst.read_bytes()
+            rg, = footer(data).row_groups
+            col = rg.columns[0].meta_data
+            pos, raw = 4, 0
+            self.assertEqual(set(col.encodings), {0, 3, 8} if code == 8 else {3, code})
+            for part in ([None] if code == 8 else []) + [rows[:3], rows[3:]]:
+                h, n = parse(spec.PageHeader, data[pos:pos+256])
+                body = data[pos+n:pos+n+h.compressed_page_size]
+                self.assertEqual(zlib.crc32(body), h.crc & 0xffffffff)
+                if part is None:
+                    self.assertEqual((h.type, col.dictionary_page_offset), (2, pos))
+                else:
+                    if part == rows[:3]:
+                        self.assertEqual(col.data_page_offset, pos)
+                    p = h.data_page_header_v2
+                    count = sum(len(r) if r else 1 for r in part)
+                    present = sum(v is not None for r in part if r for v in r)
+                    self.assertEqual((h.type, p.encoding, p.num_rows, p.num_values, p.num_nulls),
+                                     (3, code, len(part), count, count-present))
+                    rep = p.repetition_levels_byte_length
+                    end = rep + p.definition_levels_byte_length
+                    self.assertTrue(0 < rep < end <= len(body))
+                    if not present:
+                        self.assertFalse(p.is_compressed)
+                        self.assertEqual(h.uncompressed_page_size, len(body))
+                    if p.is_compressed:
+                        self.assertLess(len(body), h.uncompressed_page_size)
+                        values = pa.Codec("snappy").decompress(body[end:], h.uncompressed_page_size-end, asbytes=True)
+                    else:
+                        values = body[end:]
+                    if enc == "plain":
+                        self.assertEqual(p.is_compressed, bool(present))
+                        self.assertEqual(values, transport(part)[8+count*4:])
+                pos += n + len(body)
+                raw += n + h.uncompressed_page_size
+            self.assertEqual((pos-4, raw, raw), (col.total_compressed_size, col.total_uncompressed_size, rg.total_byte_size))
+            bad = bytearray(data)
+            bad[pos-1] ^= 1
+            self.dst.write_bytes(bad)
+            err = subprocess.run([PQR, "list-read", self.dst, self.out, "1"], capture_output=True, timeout=5)
+            self.assertEqual(err.returncode, 1)
+            self.assertIn(b"checksum mismatch", err.stderr)
+
+    def test_list_compression(self):
+        rows = [[i % 17, None]*100 for i in range(12)] + [[], None, [7, 5]]
+        self.src.write_bytes(transport(rows))
+        for codec in ("gzip", "brotli", "zstd", "lz4", "lzo", "legacy-lz4"):
+            for cmd in ("list-write", "list-v2-write"):
+                with self.subTest(codec=codec, cmd=cmd):
+                    run(PQR, cmd, self.src, self.dst, "1", "10", "3", "dict", codec)
+                    run(PQR, "list-read", self.dst, self.out, "1")
+                    self.assertEqual(self.src.read_bytes(), self.out.read_bytes())
+                    if codec not in ("lzo", "legacy-lz4"):
+                        self.assertEqual(pq.read_table(self.dst, page_checksum_verification=True).column(0).to_pylist(), rows)

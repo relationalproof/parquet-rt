@@ -298,6 +298,19 @@ impl parquet::crypto::Provider for Pipe {
     }
 }
 
+fn compression(command: &str) -> Option<parquet::Compression> {
+    match command {
+        "snappy" => Some(parquet::Compression::Snappy),
+        "zstd" => Some(parquet::Compression::Zstd),
+        "lzo" => Some(parquet::Compression::Lzo),
+        "brotli" => Some(parquet::Compression::Brotli),
+        "gzip" => Some(parquet::Compression::Gzip),
+        "legacy-lz4" => Some(parquet::Compression::LegacyLz4),
+        "lz4" => Some(parquet::Compression::Lz4Raw),
+        _ => None,
+    }
+}
+
 fn run() -> Outcome<()> {
     let args: Vec<String> = std::env::args().collect();
     if (args.len() == 6 && (args[1] == "crypto-footer" || args[1] == "decrypt" || args[1] == "encrypt-split" || args[1] == "encrypt-signed"))
@@ -395,16 +408,7 @@ fn run() -> Outcome<()> {
         }
         return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write summary");
     }
-    let codec = match command {
-        "snappy" => Some(parquet::Compression::Snappy),
-        "zstd" => Some(parquet::Compression::Zstd),
-        "lzo" => Some(parquet::Compression::Lzo),
-        "brotli" => Some(parquet::Compression::Brotli),
-        "gzip" => Some(parquet::Compression::Gzip),
-        "legacy-lz4" => Some(parquet::Compression::LegacyLz4),
-        "lz4" => Some(parquet::Compression::Lz4Raw),
-        _ => None,
-    };
+    let codec = compression(command);
     if command == "shred-lists" && args.len() >= 6 {
         let file = fs::read(args[2].as_str()).map_err(|_| "cannot read file")?;
         let table = parquet::decode_physical(&file)?;

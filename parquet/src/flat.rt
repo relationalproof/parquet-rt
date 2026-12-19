@@ -185,25 +185,27 @@ fn definitions(body: &mut Vec<u8>, levels: &[i16]) -> Outcome<usize> {
 
 // V1 always compresses the whole body, even when it expands.
 pub(crate) fn page(out: &mut Vec<u8>, raw: &[u8], rows: usize, dictionary: bool,
-        encoding: usize, codec: Compression) -> Outcome<usize> {
+        encoding: usize, codec: Compression, crc: bool) -> Outcome<usize> {
     let packed;
     let data = if codec == Compression::Uncompressed { raw } else {
         packed = crate::compress::block(codec, raw);
         &packed[..]
     };
     if data.len() > 0x7fffffff { return Err("compressed page too large"); }
-    let size = header(out, raw.len(), data.len(), rows, dictionary, encoding);
+    let size = header(out, raw.len(), data.len(), rows, dictionary, encoding, crc.then_some(data));
     out.extend_from_slice(data);
     Ok(size)
 }
 
 fn header(out: &mut Vec<u8>, raw: usize, stored: usize, rows: usize, dictionary: bool,
-          encoding: usize) -> usize {
+          encoding: usize, check: Option<&[u8]>) -> usize {
     let start = out.len();
     int(out, 0x15, if dictionary { 2 } else { 0 });
     int(out, 0x15, raw);
     int(out, 0x15, stored);
-    out.push(if dictionary { 0x4c } else { 0x2c });
+    if let Some(bytes) = check { crate::write::checksum(out, bytes); }
+    let field = if dictionary { 0x4c } else { 0x2c };
+    out.push(if check.is_some() { field - 0x10 } else { field });
     int(out, 0x15, rows);
     int(out, 0x15, encoding);
     if !dictionary { out.extend_from_slice(&[0x15, 6, 0x15, 6]); }
@@ -256,7 +258,7 @@ impl FlatI64 {
         if let Some((keys, _)) = &dict {
             body.clear();
             crate::plain::put_values(body, keys);
-            size += page(out, body, keys.len(), true, 0, codec)?;
+            size += page(out, body, keys.len(), true, 0, codec, false)?;
         }
         let dict_size = out.len() - offset;
         let code = if dict.is_some() { 8 } else { 0 };
@@ -273,7 +275,7 @@ impl FlatI64 {
                     varint(body, n * 8);
                     crate::compress::literal_header(body, n * 8);
                 }
-                size += header(out, n * 8, n * 8 + body.len(), n, false, 0);
+                size += header(out, n * 8, n * 8 + body.len(), n, false, 0, None);
                 out.extend_from_slice(body);
                 crate::plain::put_values(out, values);
             } else {
@@ -282,7 +284,7 @@ impl FlatI64 {
                 } else {
                     crate::plain::put_values(body, values);
                 }
-                size += page(out, body, next-start, false, code, codec)?;
+                size += page(out, body, next-start, false, code, codec, false)?;
             }
             pos += n;
             start = next;

@@ -44,7 +44,7 @@ pub fn pack(out: &mut Vec<u8>, values: &[u64], bits: usize) {
     if used > 0 { out.push(byte); }
 }
 
-fn delta(values: &[i64], width: usize, out: &mut Vec<u8>) {
+pub(crate) fn delta(values: &[i64], width: usize, out: &mut Vec<u8>) {
     varint(out, 128);
     varint(out, 4);
     varint(out, values.len());
