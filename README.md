@@ -94,7 +94,18 @@ fn main() {
 
 ### Selective reads and metadata
 
-`scan_range(file, column, low, high)` takes a zero-based leaf index and inclusive bounds. It returns matching file row numbers and signed values in row order. The target must be a flat INT32 or INT64 with signed ordering. Nulls never match. The reader skips pages only with applicable TYPE_ORDER bounds and checks a Bloom filter for equality. It compares every candidate value and falls back to sequential decoding without an index. Inspect `decoded_pages`, `skipped_pages` and `bloom_skipped_groups` separately.
+Range scans take a zero-based index of a flat leaf and inclusive bounds. Choose the API that matches the schema. Each returns the original zero-based row numbers and matching values in file order. Nulls never match.
+
+| API | Accepted columns | Bounds and results |
+|---|---|---|
+| `scan_range` | Signed INT32 and INT64, including narrow signed annotations | `i64` |
+| `scan_unsigned_range` | UINT8, UINT16, UINT32 and UINT64, modern or legacy | `u64` |
+| `scan_temporal_range` | DATE, TIME and TIMESTAMP | `i64` days for DATE or the stored time unit, without time zone conversion |
+| `scan_unscaled_range` | DECIMAL on INT32 or INT64 | Unscaled `i64`, so 123 means 1.23 at scale two |
+
+Pass a mutable `Matches` or `Matches<u64>` as the last argument to `scan_range_into` or `scan_unsigned_range_into` to reuse both output vectors. Errors clear the matches and counters.
+
+The reader skips pages only with applicable TYPE_ORDER bounds and checks a Bloom filter for equality. It compares every candidate value and falls back to sequential decoding without an index. Inspect `decoded_pages`, `skipped_pages` and `bloom_skipped_groups` separately.
 
 Use this API with trusted metadata. Wrong bounds or Bloom bits can hide matches. Skipped pages receive no CRC check. See the [corruption and false-positive tests](conformance/test_scan.py).
 
@@ -124,7 +135,7 @@ The positive row limit keeps every nested record together, including long lists.
 
 For multi-page chunks with TYPE_ORDER the writer recomputes ColumnIndex bounds from dense values and null levels for these types.
 
-- Signed and unsigned integer leaves, including repeated leaves, use the declared signedness. DATE, TIME and TIMESTAMP use signed comparisons. Range scans remain limited to flat signed INT32 and INT64.
+- Signed and unsigned integer leaves, including repeated leaves, use the declared signedness. DATE, TIME and TIMESTAMP use signed comparisons. Range scans require a flat leaf.
 - DECIMAL uses signed unscaled values. INT32 and INT64 use little-endian words. Fixed and variable binary decimals use big-endian two’s complement. The comparison handles sign extension without narrowing the value.
 - BOOLEAN and bytewise ordered binary values, including strings and UUIDs, also work in repeated leaves. Empty bytes are distinct from an all-null page.
 - FLOAT16, FLOAT and DOUBLE include per-page NaN counts. Bounds exclude NaNs and use −0 for a zero minimum and +0 for a zero maximum. One page whose present values are all NaNs suppresses the entire chunk's ColumnIndex.

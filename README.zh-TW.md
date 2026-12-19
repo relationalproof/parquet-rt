@@ -39,7 +39,18 @@
 
 ## 選擇性讀取與摘要
 
-`scan_range(file, column, low, high)` 以從零起算的葉節點編號查詢平面帶符號 INT32、INT64，範圍包含兩端。結果依序列出原始列號及值，略過空值。只有符合 TYPE_ORDER 的頁面界限會用於篩選。等值查詢還會檢查 Bloom filter，候選值逐一比對。沒有索引時逐頁讀取。結果中的 `decoded_pages`、`skipped_pages`、`bloom_skipped_groups` 分別統計解碼頁數、依索引跳過的頁數、依 Bloom filter 跳過的群組數。
+範圍查詢使用從零起算的平面葉節點編號，範圍包含兩端。結果依檔案順序列出原始列號及值，略過空值。
+
+| API | 支援欄位 | 界限與結果 |
+|---|---|---|
+| `scan_range` | 帶符號 INT32、INT64，含較窄的帶符號註記 | `i64` |
+| `scan_unsigned_range` | UINT8、UINT16、UINT32、UINT64，支援新舊註記 | `u64` |
+| `scan_temporal_range` | DATE、TIME、TIMESTAMP | `i64`，DATE 使用天數，其餘依原始時間單位，不轉換時區 |
+| `scan_unscaled_range` | 以 INT32 或 INT64 儲存的 DECIMAL | 未縮放的 `i64`，例如小數位數為 2 時，123 代表 1.23 |
+
+使用 `scan_range_into` 或 `scan_unsigned_range_into` 時，最後一個參數傳入可變的 `Matches` 或 `Matches<u64>`，即可重用兩個輸出向量。發生錯誤時會清空結果與計數。
+
+只有符合 TYPE_ORDER 的頁面界限會用於篩選。等值查詢還會檢查 Bloom filter，候選值逐一比對。沒有索引時逐頁讀取。結果中的 `decoded_pages`、`skipped_pages`、`bloom_skipped_groups` 分別統計解碼頁數、依索引跳過的頁數、依 Bloom filter 跳過的群組數。
 
 只適用於可信的 metadata。錯誤的索引或 Bloom filter 可能漏掉結果，跳過的頁面不檢查 CRC。[測試](conformance/test_scan.py) 涵蓋損毀頁面和 Bloom 誤判。
 
@@ -68,7 +79,7 @@
 
 若多頁欄塊採用 TYPE_ORDER，寫入器會依每頁實際值與空值重算下列型別的 ColumnIndex。
 
-- 整數依宣告的帶符號或無符號順序比較，支援重複欄位。DATE、TIME 與 TIMESTAMP 採帶符號比較。範圍掃描仍限平面帶符號 INT32 和 INT64。
+- 整數依宣告的帶符號或無符號順序比較，支援重複欄位。DATE、TIME 與 TIMESTAMP 採帶符號比較。範圍查詢限平面葉節點。
 - DECIMAL 以未縮放的帶符號整數比較。INT32 和 INT64 採小端序，定長與變長二進位採大端序二補數，可直接比較帶符號延伸的高精度值。
 - BOOLEAN 和按無符號位元組排序的二進位資料（含字串與 UUID）也支援重複欄位。空字串和整頁空值有不同標記。
 - FLOAT16、FLOAT 和 DOUBLE 逐頁計算 NaN 數量。上下界排除 NaN，下界為零時寫入 −0，上界為零時寫入 +0。只要有一頁的非空值全是 NaN，整個欄塊就省略 ColumnIndex。
