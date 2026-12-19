@@ -8,6 +8,8 @@ metadata = ["FileMetaData.version", "FileMetaData.row_groups", "PageHeader.crc",
             "RowGroup.sorting_columns", "SchemaElement.field_id"]
 
 [read]
+"CompressionCodec.SNAPPY" = "test_apache_snappy"
+"CompressionCodec.LZ4_RAW" = "test_block_codecs"
 "Type.INT32" = "test_apache_int32_checksums"
 "Type.INT64" = "test_five_engines"
 "ConvertedType.INT_64" = "test_five_engines"

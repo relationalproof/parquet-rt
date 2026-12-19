@@ -16,7 +16,7 @@ These cells reflect this fixture only.
 ## Apache corpus
 
 [Pinned corpus](https://github.com/apache/parquet-testing/tree/dd09f3582a7aa86ad6cc6d8445972c845b7b9698). Scanned 261 .parquet and .parquet.encrypted files.
-4 positive files have value checks. One corrupt page has an explicit CRC rejection check.
+6 positive files have value checks. One corrupt page has an explicit CRC rejection check.
 All other rejections are observations, including unsupported features and malformed fixtures.
 Rejection alone does not establish correct error handling for a format feature.
 
@@ -67,7 +67,7 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/data_index_bloom_encoding_stats.parquet` | rejected — expected flat INT32 or INT64 |
 | `data/data_index_bloom_encoding_with_length.parquet` | rejected — expected flat INT32 or INT64 |
 | `data/datapage_v1-corrupt-checksum.parquet` | CRC rejection checked |
-| `data/datapage_v1-snappy-compressed-checksum.parquet` | rejected — impossible row count |
+| `data/datapage_v1-snappy-compressed-checksum.parquet` | values checked |
 | `data/datapage_v1-uncompressed-checksum.parquet` | values checked |
 | `data/datapage_v2.snappy.parquet` | rejected — nested schema |
 | `data/datapage_v2_empty_datapage.snappy.parquet` | rejected — expected flat INT32 or INT64 |
@@ -76,7 +76,7 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/delta_encoding_optional_column.parquet` | rejected — expected flat INT32 or INT64 |
 | `data/delta_encoding_required_column.parquet` | rejected — expected flat INT32 or INT64 |
 | `data/delta_length_byte_array.parquet` | rejected — expected flat INT32 or INT64 |
-| `data/dict-page-offset-zero.parquet` | rejected — expected UNCOMPRESSED |
+| `data/dict-page-offset-zero.parquet` | values checked |
 | `data/empty_data_pages_v1.parquet` | values checked |
 | `data/empty_data_pages_v2.parquet` | values checked |
 | `data/encrypt_columns_and_footer.parquet.encrypted` | rejected — invalid Parquet magic |
@@ -135,7 +135,7 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/nulls.snappy.parquet` | rejected — nested schema |
 | `data/old_list_structure.parquet` | rejected — nested schema |
 | `data/overflow_i16_page_cnt.parquet` | rejected — expected flat INT32 or INT64 |
-| `data/page_v2_empty_compressed.parquet` | rejected — expected UNCOMPRESSED |
+| `data/page_v2_empty_compressed.parquet` | rejected — unsupported compression |
 | `data/plain-dict-uncompressed-checksum.parquet` | rejected — expected flat INT32 or INT64 |
 | `data/repeated_no_annotation.parquet` | rejected — nested schema |
 | `data/repeated_primitive_no_list.parquet` | rejected — nested schema |

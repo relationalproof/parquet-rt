@@ -15,6 +15,8 @@ GOLDEN = {
     "data/empty_data_pages_v1.parquet",
     "data/empty_data_pages_v2.parquet",
     "data/datapage_v1-uncompressed-checksum.parquet",
+    "data/datapage_v1-snappy-compressed-checksum.parquet",
+    "data/dict-page-offset-zero.parquet",
     "data/int32_with_null_pages.parquet",
 }
 BAD_CRC = "data/datapage_v1-corrupt-checksum.parquet"

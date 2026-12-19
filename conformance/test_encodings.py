@@ -1,0 +1,49 @@
+"""Check physical streams against independent writers and known values."""
+import random
+import tempfile
+import unittest
+from pathlib import Path
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from conformance.test_pages import CORPUS, inspect
+
+
+def expected(table):
+    return [(field.name, field.type.bit_width // 8, field.nullable, col.to_pylist())
+            for field, col in zip(table.schema, table.columns)]
+
+
+def integers():
+    rng = random.Random(729)
+    schema = pa.schema([pa.field("n", pa.int32(), nullable=False),
+                        pa.field("wide", pa.int64()), pa.field("empty", pa.int32())])
+    n = 4099
+    a = [rng.randrange(-2**31, 2**31) if i % 3 else 0 for i in range(n)]
+    b = [None if i % 4 else (-2**63, 2**63 - 1, 0, -1)[i % 5 % 4] for i in range(n)]
+    return pa.Table.from_arrays([a, b, [None] * n], schema=schema)
+
+
+class Encodings(unittest.TestCase):
+    def test_apache_snappy(self):
+        for name in ("datapage_v1-snappy-compressed-checksum", "dict-page-offset-zero"):
+            path = CORPUS / f"data/{name}.parquet"
+            table = pq.read_table(path, page_checksum_verification=True)
+            self.assertEqual(inspect(path), expected(table))
+
+    def check_stream(self, codec, encoding):
+        table = integers()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "page.parquet"
+            for version in ("1.0", "2.0"):
+                with self.subTest(codec=codec, version=version, encoding=encoding):
+                    pq.write_table(table, path, use_dictionary=False, column_encoding=encoding,
+                                   compression=codec, write_page_checksum=True,
+                                   data_page_version=version, row_group_size=2049,
+                                   data_page_size=256, write_batch_size=128)
+                    self.assertEqual(inspect(path), expected(table))
+
+    def test_block_codecs(self):
+        for codec in ("snappy", "lz4"):
+            self.check_stream(codec, "PLAIN")

@@ -8,16 +8,16 @@ pub struct Field {
     pub optional: bool,
     pub valid: Vec<bool>,
 }
-fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Field) -> Outcome<usize> {
+fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Field, codec: usize, budget: &mut usize) -> Outcome<usize> {
+    let begin = r.pos;
     let width = desc.width;
     let kind = r.integer(0, 1, 5)?;
     if kind != 0 && kind != 3 {
         return Err("expected DATA_PAGE v1 or v2");
     }
     let size = r.integer(1, 2, 5)?;
-    if r.integer(2, 3, 5)? != size {
-        return Err("compressed page");
-    }
+    let stored = r.integer(2, 3, 5)?;
+    let mut compressed = codec != 0;
     let field = if kind == 0 { 5 } else { 8 };
     let (id, ty) = r.field(3)?;
     let mut expected_crc = None;
@@ -58,23 +58,52 @@ fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Fiel
         if encoding != 0 || r.integer(5, 6, 5)? != 0 {
             return Err("unsupported V2 encoding or levels");
         }
-        r.end(6, 0)?;
+        let (id, ty) = r.field(6)?;
+        if id == 7 && (ty == 1 || ty == 2) {
+            compressed = compressed && ty == 1;
+            r.end(7, 0)?;
+        } else if id > 7 {
+            r.skip(ty, 0)?;
+            r.end(id, 0)?;
+        } else if id != 0 {
+            return Err("invalid V2 compression flag");
+        }
     }
     r.end(field, 0)?;
-    let body = r.take(size)?;
+    let page_size = r.pos - begin + size;
+    if page_size > *budget || size > n * (width + 6) + 16 {
+        return Err("invalid uncompressed size");
+    }
+    *budget -= page_size;
+    let body = r.take(stored)?;
     if let Some(crc) = expected_crc {
         if crate::crc::checksum(body) != crc {
             return Err("page checksum mismatch");
         }
     }
-    let mut payload = Reader::new(body);
-    if desc.optional {
-        if kind == 0 && (n > 0 || size > 0) {
-            levels = u32::from_le_bytes(payload.take(4)?.try_into().unwrap()) as usize;
+    if levels > size || levels > stored {
+        return Err("definition levels exceed page");
+    }
+    let decoded;
+    let mut payload = if compressed && (size > levels || stored > levels) {
+        decoded = crate::codec::decompress(codec, &body[levels..], size - levels)?;
+        Reader::new(&decoded)
+    } else {
+        if size != stored {
+            return Err("bad uncompressed page size");
         }
+        Reader::new(&body[levels..])
+    };
+    if desc.optional {
+        let stream = if kind == 0 && (n > 0 || size > 0) {
+            let nbytes = u32::from_le_bytes(payload.take(4)?.try_into().unwrap()) as usize;
+            payload.take(nbytes)?
+        } else {
+            &body[..levels]
+        };
         let start = desc.valid.len();
-        let present = crate::levels::append(payload.take(levels)?, n, &mut desc.valid)?;
-        if (kind == 3 && n - present != nulls) || size - payload.pos != present * width {
+        let present = crate::levels::append(stream, n, &mut desc.valid)?;
+        if (kind == 3 && n - present != nulls) || payload.data.len() - payload.pos != present * width {
             return Err("definition levels disagree with page");
         }
         for &valid in &desc.valid[start..] {
@@ -90,10 +119,10 @@ fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, desc: &mut Fiel
     } else if levels != 0 || nulls != 0 || size != n * width {
         return Err("inconsistent required page size");
     } else if width == 8 {
-        let (words, _) = body.as_chunks::<8>();
+        let (words, _) = payload.data.as_chunks::<8>();
         crate::plain::append_values(values, words);
     } else {
-        let (words, _) = body.as_chunks::<4>();
+        let (words, _) = payload.data.as_chunks::<4>();
         for &word in words {
             values.push(i32::from_le_bytes(word) as i64);
         }
@@ -119,12 +148,14 @@ fn chunk(meta: &mut Reader, data: &[u8], col: &mut Column, next: &mut usize, lef
     if meta.list(8)? != 1 || meta.binary()? != col.name.as_bytes() {
         return Err("wrong column path");
     }
-    if meta.integer(3, 4, 5)? != 0 {
-        return Err("expected UNCOMPRESSED");
+    let codec = meta.integer(3, 4, 5)?;
+    if codec != 0 && codec != 1 && codec != 7 {
+        return Err("unsupported compression");
     }
     let n = meta.integer(4, 5, 6)?;
-    let size = meta.integer(5, 6, 6)?;
-    if n > left || meta.integer(6, 7, 6)? != size {
+    let mut unpacked = meta.integer(5, 6, 6)?;
+    let size = meta.integer(6, 7, 6)?;
+    if n > left || (codec == 0 && size != unpacked) {
         return Err("bad chunk length");
     }
     let offset = meta.integer(7, 9, 6)?;
@@ -138,9 +169,9 @@ fn chunk(meta: &mut Reader, data: &[u8], col: &mut Column, next: &mut usize, lef
     let mut count = 0;
     // Empty pages can occur anywhere. The header still consumes bytes.
     while pages.pos < size {
-        count += page(&mut pages, &mut col.values, n - count, desc)?;
+        count += page(&mut pages, &mut col.values, n - count, desc, codec, &mut unpacked)?;
     }
-    if count != n {
+    if count != n || unpacked != 0 {
         return Err("incomplete column chunk");
     }
     Ok(n)
@@ -238,20 +269,13 @@ fn read(file: &[u8], cols: &mut Vec<Column>) -> Outcome<Vec<Field>> {
     }
     let mut fields = schema(&mut meta, cols)?;
     let rows = meta.integer(2, 3, 6)?;
-    // An all-null run can describe many rows with only a few bytes.
-    // Limit such expansions separately from the required-column byte bound.
-    let mut required_width = 0;
-    for field in &fields {
-        if !field.optional { required_width += field.width; }
+    // Compressed pages and all-null runs can be much smaller than the output.
+    if rows > 67108864 / cols.len() {
+        return Err("table exceeds cell limit");
     }
-    if required_width != 0 && rows > (start - 4) / required_width {
-        return Err("impossible row count");
-    }
-    if fields.iter().any(|f| f.optional) && rows > 67108864 / cols.len() {
-        return Err("nullable table exceeds cell limit");
-    }
-    for (col, desc) in cols.iter_mut().zip(&fields) {
-        if !desc.optional { col.values.reserve(rows); }
+    let reserve = rows <= (start - 4) / 4 / cols.len();
+    for col in cols.iter_mut() {
+        if reserve { col.values.reserve(rows); }
     }
     meta.required(3, 4, 9)?;
     let mut left = rows;

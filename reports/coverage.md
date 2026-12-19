@@ -1,7 +1,7 @@
 # Feature evidence
 
 Reference [parquet-format 2.14.0](https://github.com/apache/parquet-format/blob/04d56f291ff963e98bc37ab8100e2fc133ff583c/src/main/thrift/parquet.thrift).
-13 read and 7 write entries have passing examples
+15 read and 7 write entries have passing examples
 among 87 tracked items. Each link covers the **tested subset** only.
 A dash means no positive claim. Counts include legacy features and do not
 measure a percentage of the full standard. See [scope](../README.md).
@@ -75,13 +75,13 @@ signed legacy representation. No claim is made for all combinations.
 | `Encoding.BYTE_STREAM_SPLIT` | — | — |
 | `Encoding.ALP` | — | — |
 | `CompressionCodec.UNCOMPRESSED` | [test_five_engines](../conformance/test_matrix.py) | [test_five_engines](../conformance/test_matrix.py) |
-| `CompressionCodec.SNAPPY` | — | — |
+| `CompressionCodec.SNAPPY` | [test_apache_snappy](../conformance/test_encodings.py) | — |
 | `CompressionCodec.GZIP` | — | — |
 | `CompressionCodec.LZO` | — | — |
 | `CompressionCodec.BROTLI` | — | — |
 | `CompressionCodec.LZ4` | — | — |
 | `CompressionCodec.ZSTD` | — | — |
-| `CompressionCodec.LZ4_RAW` | — | — |
+| `CompressionCodec.LZ4_RAW` | [test_block_codecs](../conformance/test_encodings.py) | — |
 | `PageType.DATA_PAGE` | [test_empty_pages](../conformance/test_pages.py) | [test_five_engines](../conformance/test_matrix.py) |
 | `PageType.INDEX_PAGE` | — | — |
 | `PageType.DICTIONARY_PAGE` | — | — |

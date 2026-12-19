@@ -1,0 +1,94 @@
+//! Block codecs. The caller passes the encoded value stream only for V2 pages.
+use crate::{Outcome, compact::Reader};
+
+fn little(r: &mut Reader, n: usize) -> Outcome<usize> {
+    let mut x = 0;
+    for (i, &v) in r.take(n)?.iter().enumerate() {
+        x |= (v as usize) << (8 * i);
+    }
+    Ok(x)
+}
+
+fn literal(r: &mut Reader, out: &mut Vec<u8>, size: usize, n: usize) -> Outcome<()> {
+    if n > size - out.len() {
+        return Err("literal exceeds block");
+    }
+    out.extend_from_slice(r.take(n)?);
+    Ok(())
+}
+
+// LZ back-references can overlap. Double the available prefix each step.
+fn copy(out: &mut Vec<u8>, size: usize, offset: usize, mut n: usize) -> Outcome<()> {
+    if offset == 0 || offset > out.len() || n > size - out.len() {
+        return Err("invalid copy");
+    }
+    let start = out.len() - offset;
+    while n != 0 {
+        let step = n.min(out.len() - start);
+        out.extend_from_within(start..start + step);
+        n -= step;
+    }
+    Ok(())
+}
+
+fn snappy(r: &mut Reader, out: &mut Vec<u8>, size: usize) -> Outcome<()> {
+    if r.varint()? != size || r.pos > 5 {
+        return Err("Snappy length mismatch");
+    }
+    while r.pos < r.data.len() {
+        let tag = r.take(1)?[0] as usize;
+        match tag & 3 {
+            0 => {
+                let code = tag >> 2;
+                let n = if code < 60 { code } else { little(r, code - 59)? };
+                literal(r, out, size, n + 1)?;
+            }
+            1 => {
+                let offset = ((tag & 224) << 3) | little(r, 1)?;
+                copy(out, size, offset, 4 + ((tag >> 2) & 7))?;
+            }
+            k => {
+                let offset = little(r, 1 << (k - 1))?;
+                copy(out, size, offset, 1 + (tag >> 2))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn length(r: &mut Reader, mut n: usize) -> Outcome<usize> {
+    if n == 15 {
+        loop {
+            let b = r.take(1)?[0] as usize;
+            n += b;
+            if b < 255 { break; }
+        }
+    }
+    Ok(n)
+}
+
+fn lz4(r: &mut Reader, out: &mut Vec<u8>, size: usize) -> Outcome<()> {
+    loop {
+        let tag = r.take(1)?[0] as usize;
+        let n = length(r, tag >> 4)?;
+        literal(r, out, size, n)?;
+        if r.pos == r.data.len() { return Ok(()); }
+        let offset = little(r, 2)?;
+        copy(out, size, offset, 4 + length(r, tag & 15)?)?;
+    }
+}
+
+pub fn decompress(codec: usize, bytes: &[u8], size: usize) -> Outcome<Vec<u8>> {
+    // Bound initial allocation even if the declared length is bogus.
+    let mut out = Vec::with_capacity(size.min(1024 * 1024));
+    let mut r = Reader::new(bytes);
+    match codec {
+        1 => snappy(&mut r, &mut out, size)?,
+        7 => lz4(&mut r, &mut out, size)?,
+        _ => return Err("unsupported compression"),
+    }
+    if out.len() != size {
+        return Err("short compressed block");
+    }
+    Ok(out)
+}

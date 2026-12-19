@@ -3,6 +3,7 @@
 #![dialect(Rust)]
 
 mod bounds;
+mod codec;
 mod compact;
 mod crc;
 mod levels;
