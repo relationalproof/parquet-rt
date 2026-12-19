@@ -1,0 +1,49 @@
+"""Account for every complete file in the pinned upstream corpus.
+
+A rejection is not evidence that the underlying feature is implemented.
+Positive fixtures have independent value checks in test_pages.
+"""
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from conformance.test_pages import PQR, CORPUS
+
+GOLDEN = {
+    "data/empty_data_pages_v1.parquet",
+    "data/empty_data_pages_v2.parquet",
+    "data/datapage_v1-uncompressed-checksum.parquet",
+    "data/int32_with_null_pages.parquet",
+}
+BAD_CRC = "data/datapage_v1-corrupt-checksum.parquet"
+
+
+def scan():
+    files = sorted(p for p in CORPUS.rglob("*") if p.name.endswith((".parquet", ".parquet.encrypted")))
+    if len(files) != 261:
+        raise AssertionError(f"expected 261 pinned files, found {len(files)}")
+    results = {}
+    with tempfile.TemporaryDirectory() as folder:
+        out = Path(folder) / "out"
+        for path in files:
+            name = path.relative_to(CORPUS).as_posix()
+            proc = subprocess.run([PQR, "inspect", path, out], capture_output=True, timeout=5)
+            if proc.returncode == 0:
+                if name not in GOLDEN or not out.is_file():
+                    raise AssertionError(f"{name}: add a golden test before accepting this file")
+                out.unlink()
+                results[name] = "decoded"
+            elif proc.returncode == 1 and proc.stderr and not out.exists():
+                error = proc.stderr.decode().strip()
+                if name in GOLDEN or (name == BAD_CRC and error != "page checksum mismatch"):
+                    raise AssertionError(f"{name}: {error}")
+                results[name] = error
+            else:
+                raise AssertionError(f"{name}: unexpected exit {proc.returncode}, {proc.stderr!r}")
+    return results
+
+
+class Corpus(unittest.TestCase):
+    def test_all_files(self):
+        self.assertEqual({k for k, v in scan().items() if v == "decoded"}, GOLDEN)
