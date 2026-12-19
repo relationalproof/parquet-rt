@@ -1,5 +1,6 @@
 //! Independent reference implementation and benchmark driver.
 mod flat;
+mod list;
 use std::{env, fs, hint::black_box, sync::Arc, time::Instant};
 
 use arrow_array::{Array, Int64Array, RecordBatch};
@@ -350,6 +351,9 @@ fn main() {
     }
     let n = args[4].parse().unwrap();
     let out = match args[1].as_str() {
+        "list-read" | "list-write" | "list-reuse-read" | "list-reuse-write" => {
+            list::run(&args, input, n)
+        }
         "flat-read"
         | "flat-write"
         | "flat-reuse-read"

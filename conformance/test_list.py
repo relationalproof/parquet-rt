@@ -1,0 +1,111 @@
+"""Compact LIST<INT64> levels, typed arrow-rs and PyArrow interoperability."""
+from array import array
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+import unittest
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from conformance.idl import footer, parse, spec
+from conformance.test_matrix import PQR, RS, run
+
+
+def transport(rows):
+    reps, defs, values = array("h"), array("h"), array("q")
+    for row in rows:
+        if not row:
+            reps.append(0)
+            defs.append(int(row is not None))
+        else:
+            for i, v in enumerate(row):
+                reps.append(int(i != 0))
+                defs.append(2 + (v is not None))
+                if v is not None:
+                    values.append(v)
+    return struct.pack("<Q", len(reps)) + reps.tobytes() + defs.tobytes() + values.tobytes()
+
+
+def layout(data, rows, group, page, enc, codec):
+    meta = footer(data)
+    if (meta.num_rows, len(meta.row_groups), enc) != (len(rows), (len(rows)+group-1)//group, "plain"):
+        raise ValueError("unexpected LIST dimensions or encoding")
+    if ([(s.name, s.repetition_type) for s in meta.schema[1:]] != [("c0", 1), ("list", 2), ("element", 1)]
+            or meta.schema[1].logicalType.LIST is None or meta.schema[-1].type != spec.Type.INT64):
+        raise ValueError("unexpected LIST schema")
+    pos = 4
+    for i, rg in enumerate(meta.row_groups):
+        part = rows[i*group:(i+1)*group]
+        chunk, = rg.columns
+        col = chunk.meta_data
+        if ((rg.num_rows, col.codec, col.data_page_offset) != (len(part), int(codec == "snappy"), pos)
+                or col.path_in_schema != ["c0", "list", "element"] or col.dictionary_page_offset is not None
+                or col.statistics is not None or chunk.offset_index_offset is not None or chunk.column_index_offset is not None):
+            raise ValueError("unexpected LIST column")
+        start, raw, levels = pos, 0, 0
+        for j in range(0, len(part), page):
+            count = sum(len(r) if r else 1 for r in part[j:j+page])
+            h, n = parse(spec.PageHeader, data[pos:pos+256])
+            p = h.data_page_header
+            if (h.type, h.crc, p.num_values, p.encoding, p.definition_level_encoding,
+                    p.repetition_level_encoding, p.statistics) != (0, None, count, 0, 3, 3, None):
+                raise ValueError("unexpected LIST page")
+            pos += n + h.compressed_page_size
+            raw += n + h.uncompressed_page_size
+            levels += count
+        if (pos-start, raw, raw, levels) != (col.total_compressed_size, col.total_uncompressed_size,
+                                             rg.total_byte_size, col.num_values):
+            raise ValueError("unexpected LIST chunk size")
+    if pos != len(data)-8-int.from_bytes(data[-8:-4], "little"):
+        raise ValueError("unexpected trailing LIST bytes")
+
+
+class Lists(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.src, self.dst, self.out = [Path(tmp.name) / f for f in ("src", "file", "out")]
+
+    def test_list_interop(self):
+        for rows in [[], [None, [], [None, None]], [None, [], [None], [0, None, -1, 2**63-1],
+                     [-2**63], [], [7]*1001, [None, 8], [1]]]:
+            self.src.write_bytes(transport(rows))
+            for codec in ("none", "snappy"):
+                for writer, page in [(PQR, 4), (PQR, 2), (RS, 4)]:
+                    args = 4, page, "plain", codec
+                    run(writer, "list-reuse-write", self.src, self.dst, "2", *map(str, args))
+                    layout(self.dst.read_bytes(), rows, *args)
+                    self.assertEqual(pq.read_table(self.dst).column(0).to_pylist(), rows)
+                    for reader in (PQR, RS):
+                        run(reader, "list-reuse-read", self.dst, self.out, "2")
+                        self.assertEqual(self.src.read_bytes(), self.out.read_bytes())
+
+    def test_list_encoded_reads(self):
+        rows = [None, [], [None], [1, None, 4], [-3]*510, [None, -4]]*27
+        table = pa.table({"events": pa.array(rows, pa.list_(pa.int64()))})
+        for ver in ("1.0", "2.0"):
+            for enc in (None, "PLAIN", "DELTA_BINARY_PACKED", "BYTE_STREAM_SPLIT"):
+                pq.write_table(table, self.dst, data_page_version=ver, column_encoding=enc,
+                               row_group_size=21, data_page_size=512, write_batch_size=64,
+                               use_dictionary=enc is None, write_page_checksum=True)
+                run(PQR, "list-read", self.dst, self.out, "1")
+                self.assertEqual(self.out.read_bytes(), transport(rows))
+
+    def test_list_invalid_levels(self):
+        def reject():
+            p = subprocess.run([PQR, "list-read", self.dst, self.out, "1"], capture_output=True, timeout=5)
+            self.assertEqual(p.returncode, 1)
+            self.assertFalse(self.out.exists())
+        for typ in (pa.int64(), pa.list_(pa.uint64()), pa.list_(pa.field("element", pa.int64(), nullable=False))):
+            pq.write_table(pa.table({"c": pa.array([], typ)}), self.dst)
+            reject()
+        self.src.write_bytes(transport([[], [None, 3], None]))
+        run(PQR, "list-write", self.src, self.dst, "1", "4", "4", "plain", "none")
+        data = bytearray(self.dst.read_bytes())
+        _, n = parse(spec.PageHeader, data[4:])
+        # Force continuation of an empty list without changing the value count.
+        data[4+n+5] |= 2
+        self.dst.write_bytes(data)
+        reject()
