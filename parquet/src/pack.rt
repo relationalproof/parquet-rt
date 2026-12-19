@@ -148,14 +148,16 @@ fn split_bytes(bytes: &[u8], width: usize, out: &mut Vec<u8>) {
         let tail = if width == 4 {
             let (blocks, tail) = bytes.as_chunks::<512>();
             for block in blocks {
-                for i in 0..128 { tile[i] = block[4*i+j]; }
+                let words = block.as_chunks::<4>().0;
+                for i in 0..128 { tile[i] = (u32::from_le_bytes(words[i]) >> (j*8)) as u8; }
                 out.extend_from_slice(&tile);
             }
             tail
         } else if width == 8 {
             let (blocks, tail) = bytes.as_chunks::<1024>();
             for block in blocks {
-                for i in 0..128 { tile[i] = block[8*i+j]; }
+                let words = block.as_chunks::<8>().0;
+                for i in 0..128 { tile[i] = (u64::from_le_bytes(words[i]) >> (j*8)) as u8; }
                 out.extend_from_slice(&tile);
             }
             tail

@@ -167,13 +167,21 @@ fn unsplit(bytes: &[u8], width: usize, n: usize, out: &mut Vec<u8>) {
             let lane = |j: usize| &bytes[j*n+pos..j*n+pos+128];
             let (a,b,c,d) = (lane(0),lane(1),lane(2),lane(3));
             if width == 4 {
+                let mut words = [0u32; 128];
                 for i in 0..128 {
-                    tile[4*i..4*i+4].copy_from_slice(&[a[i], b[i], c[i], d[i]]);
+                    words[i] = u32::from_le_bytes([a[i], b[i], c[i], d[i]]);
+                }
+                for (dst, word) in tile.as_chunks_mut::<4>().0.iter_mut().zip(words.iter()) {
+                    *dst = word.to_le_bytes();
                 }
             } else {
                 let (e,f,g,h) = (lane(4),lane(5),lane(6),lane(7));
+                let mut words = [0u64; 128];
                 for i in 0..128 {
-                    tile[8*i..8*i+8].copy_from_slice(&[a[i], b[i], c[i], d[i], e[i], f[i], g[i], h[i]]);
+                    words[i] = u64::from_le_bytes([a[i], b[i], c[i], d[i], e[i], f[i], g[i], h[i]]);
+                }
+                for (dst, word) in tile.as_chunks_mut::<8>().0.iter_mut().zip(words.iter()) {
+                    *dst = word.to_le_bytes();
                 }
             }
             out.extend_from_slice(&tile[..width*128]);
