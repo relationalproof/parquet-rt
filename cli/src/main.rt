@@ -160,7 +160,7 @@ impl parquet::crypto::Provider for Pipe {
 
 fn run() -> Outcome<()> {
     let args: Vec<String> = std::env::args().collect();
-    if (args.len() == 6 && (args[1] == "crypto-footer" || args[1] == "decrypt" || args[1] == "encrypt-split"))
+    if (args.len() == 6 && (args[1] == "crypto-footer" || args[1] == "decrypt" || args[1] == "encrypt-split" || args[1] == "encrypt-signed"))
         || ((args.len() == 6 || args.len() == 7) && args[1] == "encrypt") {
         use parquet::crypto::{Algorithm, decrypt_footer};
         let mode = match args[4].as_str() {
@@ -171,12 +171,18 @@ fn run() -> Outcome<()> {
         let input = fs::read(args[2].as_str()).map_err(|_| "cannot read encrypted file")?;
         let output = if args[1] == "decrypt" {
             parquet::encode_physical(&parquet::crypto::decode_encrypted(&input, mode, args[5].as_bytes(), &mut Pipe)?)?
-        } else if args[1] == "encrypt" || args[1] == "encrypt-split" {
+        } else if args[1].starts_with("encrypt") {
+            use parquet::crypto::ColumnKey;
             let split = args[1] == "encrypt-split";
+            let signed = args[1] == "encrypt-signed";
             let config = parquet::crypto::Encryption {
                 algorithm: mode, prefix: args[5].as_bytes().to_vec(), store_prefix: !split,
                 footer_key: args.get(6).map(|k| k.as_bytes().to_vec()).unwrap_or(b"kf".to_vec()),
-                column_keys: if split { vec![None, Some(b"kc1".to_vec())] } else { Vec::new() },
+                signed_footer: signed,
+                column_keys: if split || signed {
+                    let first = if signed { ColumnKey::Plaintext } else { ColumnKey::Footer };
+                    vec![first, ColumnKey::Separate(b"kc1".to_vec())]
+                } else { Vec::new() },
             };
             parquet::crypto::encrypt(&input, &config, &mut Pipe)?
         } else {

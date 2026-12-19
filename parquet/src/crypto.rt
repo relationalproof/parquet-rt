@@ -285,10 +285,11 @@ fn chunks(file: &[u8], footer: &Footer, mode: Algorithm, provider: &mut impl Pro
     r.required(3, 4, 9)?;
     let groups = r.list(12)?;
     structs(&mut meta, groups);
-    let magic = if write.is_some() { b"PARE" } else { b"PAR1" };
+    let signed = write.map(|config| config.signed_footer).unwrap_or(false);
+    let magic = if write.is_some() && !signed { b"PARE" } else { b"PAR1" };
     let mut out = magic.to_vec();
     if let Some(config) = write {
-        if !config.column_keys.is_empty() && config.column_keys.len() != leaves.len() {
+        if (signed || !config.column_keys.is_empty()) && config.column_keys.len() != leaves.len() {
             return Err("wrong column key count");
         }
     }
@@ -324,12 +325,18 @@ fn chunks(file: &[u8], footer: &Footer, mode: Algorithm, provider: &mut impl Pro
             next = start + stored;
             let input = &file[start..next];
             let offset = out.len();
-            let separate = match write {
-                Some(config) if !config.column_keys.is_empty() => config.column_keys[col].as_ref(),
+            let policy = match write {
+                Some(config) if !config.column_keys.is_empty() => &config.column_keys[col],
+                _ => &ColumnKey::Footer,
+            };
+            let separate = match policy {
+                ColumnKey::Separate(kid) => Some(kid),
+                ColumnKey::Footer if signed => return Err("signed footer needs separate column keys"),
                 _ => None,
             };
-            let (unpacked, dictionary) = if write.is_some() {
-                if key.is_some() { return Err("already encrypted"); }
+            let seal = write.is_some() && !matches!(policy, ColumnKey::Plaintext);
+            if write.is_some() && key.is_some() { return Err("already encrypted"); }
+            let (unpacked, dictionary) = if seal {
                 let kid = separate.unwrap_or(&footer.key);
                 seal_pages(input, &mut out, &footer.aad, kid, provider, mode, group, col, data - start)?
             } else if let Some(kid) = key {
@@ -345,8 +352,14 @@ fn chunks(file: &[u8], footer: &Footer, mode: Algorithm, provider: &mut impl Pro
             int(&mut column_meta, 0x26, offset + dictionary);
             if dictionary > 0 { int(&mut column_meta, 0x26, offset); }
             column_meta.push(0);
+            // A signed footer includes a copy stripped of sensitive stats
+            // for legacy readers projecting unencrypted columns.
+            if separate.is_none() || signed {
+                meta.push(0x1c);
+                meta.extend_from_slice(&column_meta);
+            }
             if let Some(kid) = separate {
-                meta.extend_from_slice(&[0x6c, 0x2c, 0x19]);
+                meta.extend_from_slice(&[if signed { 0x5c } else { 0x6c }, 0x2c, 0x19]);
                 if leaf.path.len() < 15 {
                     meta.push(((leaf.path.len() as u8) << 4) | 8);
                 } else {
@@ -361,10 +374,8 @@ fn chunks(file: &[u8], footer: &Footer, mode: Algorithm, provider: &mut impl Pro
                 let auth = aad(&footer.aad, 1, group, col, 0)?;
                 seal_module(&mut encrypted, provider, kid, &auth, &column_meta, false)?;
                 binary(&mut meta, &encrypted);
-            } else {
-                meta.push(0x1c);
-                meta.extend_from_slice(&column_meta);
-                if write.is_some() { meta.extend_from_slice(&[0x5c, 0x1c, 0, 0]); }
+            } else if seal {
+                meta.extend_from_slice(&[0x5c, 0x1c, 0, 0]);
             }
             meta.push(0);
             total = total.checked_add(unpacked).ok_or("group length overflow")?;
@@ -404,15 +415,22 @@ pub fn decode_encrypted(file: &[u8], mode: Algorithm, prefix: &[u8], provider: &
     crate::decode_physical(&chunks(file, &footer, mode, provider, None)?)
 }
 
-/// All columns encrypted. An empty column_keys list uses the footer key
-/// everywhere. Otherwise supply one metadata ID per leaf, with None selecting
-/// the footer key. No secret key bytes belong in this structure.
+pub enum ColumnKey {
+    Plaintext,
+    Footer,
+    Separate(Vec<u8>),
+}
+
+/// An empty column_keys list uses the encrypted footer key everywhere.
+/// Otherwise supply one policy per leaf. Signed plaintext footers require
+/// explicit Separate or Plaintext policies. IDs are public key metadata.
 pub struct Encryption {
     pub algorithm: Algorithm,
     pub prefix: Vec<u8>,
     pub store_prefix: bool,
     pub footer_key: Vec<u8>,
-    pub column_keys: Vec<Option<Vec<u8>>>,
+    pub signed_footer: bool,
+    pub column_keys: Vec<ColumnKey>,
 }
 
 fn seal_module(out: &mut Vec<u8>, provider: &mut impl Provider, key: &[u8], auth: &[u8],
@@ -473,7 +491,13 @@ fn binary(out: &mut Vec<u8>, bytes: &[u8]) {
 
 fn seal_footer(out: &mut Vec<u8>, meta: &[u8], footer: &Footer, config: &Encryption,
                provider: &mut impl Provider) -> Outcome<()> {
-    out.push(0x1c);
+    let start = out.len();
+    if config.signed_footer {
+        out.extend_from_slice(&meta[..meta.len()-1]);
+        out.push(0x4c); // FileMetaData.encryption_algorithm after row_groups
+    } else {
+        out.push(0x1c);
+    }
     out.push(match config.algorithm { Algorithm::Gcm => 0x1c, Algorithm::GcmCtr => 0x2c });
     let external = !config.prefix.is_empty() && !config.store_prefix;
     if !config.prefix.is_empty() && config.store_prefix {
@@ -489,10 +513,18 @@ fn seal_footer(out: &mut Vec<u8>, meta: &[u8], footer: &Footer, config: &Encrypt
     out.push(0);
     let mut auth = footer.aad.clone();
     auth.push(0);
-    seal_module(out, provider, &footer.key, &auth, meta, false)
+    if config.signed_footer {
+        let mut sealed = Vec::new();
+        seal_module(&mut sealed, provider, &footer.key, &auth, &out[start..], false)?;
+        out.extend_from_slice(&sealed[4..16]);
+        out.extend_from_slice(&sealed[sealed.len()-16..]);
+        Ok(())
+    } else {
+        seal_module(out, provider, &footer.key, &auth, meta, false)
+    }
 }
 
-/// Encrypt an in-memory plain file using an encrypted footer. Preserve schema,
+/// Encrypt an in-memory plain file using a signed or encrypted footer. Preserve schema,
 /// row groups, codecs and value encodings. Drop auxiliary indexes, statistics,
 /// key-value metadata and sort declarations when rebuilding the footer.
 pub fn encrypt(file: &[u8], config: &Encryption, provider: &mut impl Provider) -> Outcome<Vec<u8>> {

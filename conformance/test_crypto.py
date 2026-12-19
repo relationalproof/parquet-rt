@@ -242,3 +242,23 @@ class Crypto(unittest.TestCase):
                     reader = pq.ParquetFile(rattle, decryption_properties=dec,
                                             page_checksum_verification=True)
                     self.assertTrue(table.equals(reader.read()))
+
+    def test_signed_mixed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            plain = root / "plain.parquet"
+            table = pa.table({"public": [1, 2, 3, 4], "private": [None, b"secret", b"x", b"y"]})
+            pq.write_table(table, plain, row_group_size=2, compression=None, write_page_checksum=True)
+            pairs = []
+            for mode in ("gcm", "ctr"):
+                dst = root / f"{mode}.parquet"
+                back = root / "back.parquet"
+                crypto("encrypt-signed", plain, dst, keys(dst), mode)
+                sealed = dst.read_bytes()
+                self.assertEqual((sealed[:4], sealed[-4:]), (b"PAR1", b"PAR1"))
+                self.assertNotIn(b"secret", sealed)
+                self.assertTrue(table.select(["public"]).equals(pq.read_table(dst, columns=["public"])))
+                crypto("decrypt", dst, back, keys(dst), mode)
+                self.assertTrue(table.equals(pq.read_table(back)))
+                pairs.extend([dst, plain])
+            java("crypto", *pairs)
