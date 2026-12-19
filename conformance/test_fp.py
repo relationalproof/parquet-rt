@@ -63,29 +63,40 @@ class FloatBench(unittest.TestCase):
             self.assertIn("2.000×", text)
 
     def test_float_archive(self):
+        self.check_archive("floats", "ea9bbd1446c31b7dece3dc37fcaf2ce058395cdf", False)
+
+    def test_nullable_float_archive(self):
+        self.check_archive("nullable-floats", "203caa63982f660b50ace67c67aae5a4d75c8ae4", True)
+
+    def check_archive(self, name, revision, nullable):
         root = Path(__file__).resolve().parents[1]
-        path = root/"results/floats.csv"
-        text, losses = floats.report(path, "ea9bbd1446c31b7dece3dc37fcaf2ce058395cdf")
-        self.assertEqual((root/"reports/floats.md").read_text(), text)
+        path = root/f"results/{name}.csv"
+        text, losses = floats.report(path, revision, nullable)
+        self.assertEqual((root/f"reports/{name}.md").read_text(), text)
+        with self.assertRaisesRegex(ValueError, "header"):
+            floats.load(path, not nullable)
         self.assertEqual(losses, 0)
         with tempfile.TemporaryDirectory() as tmp:
             changed = Path(tmp)/"timings"
             rows = list(csv.reader(path.read_text().splitlines()))
             self.assertEqual(len(rows), 1 + 128*2*bench.ROUNDS)
-            for field, value in (("type", "DOUBLE"), ("input", "periodic"), ("command", "fp-reuse-read"),
-                                 ("rows", "1"), ("file_bytes", "12"), ("compressed", "1"),
-                                 ("sample_0_ns", "0"), ("cpu", "2")):
+            errors = [("type", "DOUBLE"), ("input", "periodic"), ("command", "fp-reuse-read"),
+                      ("rows", "1"), ("file_bytes", "12"), ("compressed", "1"),
+                      ("sample_0_ns", "0"), ("cpu", "2")]
+            if nullable:
+                errors.append(("page_rows", "512"))
+            for field, value in errors:
                 row = rows[1].copy()
                 row[rows[0].index(field)] = value
                 with changed.open("w", newline="") as f:
                     csv.writer(f).writerows([rows[0], row, *rows[2:]])
                 with self.subTest(field=field), self.assertRaises(ValueError):
-                    floats.load(changed)
+                    floats.load(changed, nullable)
             for invalid in (rows[:-1], rows + [rows[1]]):
                 with changed.open("w", newline="") as f:
                     csv.writer(f).writerows(invalid)
                 with self.assertRaises(ValueError):
-                    floats.load(changed)
+                    floats.load(changed, nullable)
 
     def test_nullable_float_interop(self):
         rows, page = 16711, 8192
