@@ -66,7 +66,7 @@ class FloatBench(unittest.TestCase):
         self.check_archive("floats", "ea9bbd1446c31b7dece3dc37fcaf2ce058395cdf", False)
 
     def test_nullable_float_archive(self):
-        self.check_archive("nullable-floats", "203caa63982f660b50ace67c67aae5a4d75c8ae4", True)
+        self.check_archive("nullable-floats", "3ee2baa88ffdb0dcec25eb059e9c6be09323fa35", True)
 
     def check_archive(self, name, revision, nullable):
         root = Path(__file__).resolve().parents[1]

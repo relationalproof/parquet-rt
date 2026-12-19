@@ -153,10 +153,18 @@ were 0.38–7.16% smaller with parquet-rt. The table reports the median of the
 
 | Profile | Read | Write |
 |---|---:|---:|
-| Default | 1.775× | 11.412× |
-| Reuse | 1.934× | 13.029× |
-| Both tuned | 1.827× | 11.833× |
-| glibc only | 1.813× | 11.528× |
+| Default | 1.766× | 12.844× |
+| Reuse | 2.103× | 14.691× |
+| Both tuned | 1.816× | 12.861× |
+| glibc only | 1.793× | 12.217× |
+
+The [first run](https://github.com/relationalproof/parquet-rt/blob/2843e4b081c555e4d4746ca5923e8f337eb26d62/reports/nullable-floats.md)
+led in all three rounds for every cell, with median read and write ratios of
+1.84× and 11.78×. The published rerun after the integer index changes kept
+the same file sizes and compression decisions. It led in all 128 pooled
+cells and in all rounds for 127. The glibc-only uncompressed periodic DOUBLE
+split read ranged from 0.899× to 1.664× with a pooled ratio of 1.003×.
+Treat this result as close to a tie given the shared host.
 
 ## Compact INT64
 
