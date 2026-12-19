@@ -107,13 +107,50 @@ fn values(leaf: &mut Leaf, encoding: usize, bytes: &[u8], n: usize) -> Outcome<(
     Ok(())
 }
 
+// The byte range of each dictionary value includes any PLAIN length prefix.
+struct Dictionary {
+    bytes: Vec<u8>,
+    offsets: Vec<usize>,
+}
+
+impl Dictionary {
+    fn load(&mut self, payload: &[u8], n: usize, leaf: &Leaf) -> Outcome<()> {
+        if leaf.typ == 0 || n > 16777216 { return Err("invalid dictionary"); }
+        plain(payload, n, leaf.typ, leaf.width, &mut self.bytes)?;
+        let mut r = Reader::new(payload);
+        self.offsets.push(0);
+        for _ in 0..n {
+            let len = if leaf.typ == 6 {
+                u32::from_le_bytes(r.take(4)?.try_into().unwrap()) as usize
+            } else { leaf.width };
+            r.take(len)?;
+            self.offsets.push(r.pos);
+        }
+        Ok(())
+    }
+
+    fn expand(&self, payload: &[u8], n: usize, out: &mut Vec<u8>) -> Outcome<()> {
+        if self.offsets.is_empty() { return Err("missing physical dictionary"); }
+        for i in encoding::indices(payload, n, self.offsets.len() - 1)? {
+            let v = &self.bytes[self.offsets[i]..self.offsets[i + 1]];
+            if out.len() + v.len() > 536870912 { return Err("dictionary expansion limit"); }
+            out.extend_from_slice(v);
+        }
+        Ok(())
+    }
+}
+
 fn chunk(meta: &mut Reader, data: &[u8], leaf: &mut Leaf, next: &mut usize, left: usize) -> Outcome<usize> {
     let (mut pages, mut state, n) = wire::chunk(meta, data, &leaf.name, leaf.typ, next, left)?;
+    let mut dict = Dictionary { bytes: Vec::new(), offsets: Vec::new() };
     let mut count = 0;
     while pages.pos < pages.data.len() {
         let mut scratch = Vec::new();
         let p = wire::page(&mut pages, n - count, leaf.optional, leaf.width, &mut state, &mut scratch)?;
-        if p.kind == 2 { return Err("physical dictionary unsupported"); }
+        if p.kind == 2 {
+            dict.load(p.payload, p.n, leaf)?;
+            continue;
+        }
         let mut r = Reader::new(p.payload);
         let mut present = p.n;
         if leaf.optional {
@@ -124,7 +161,11 @@ fn chunk(meta: &mut Reader, data: &[u8], leaf: &mut Leaf, next: &mut usize, left
             present = levels::append(stream, p.n, &mut leaf.valid)?;
         } else if !p.levels.is_empty() { return Err("unexpected definition levels"); }
         if p.kind == 3 && p.n - present != p.nulls { return Err("inconsistent null count"); }
-        values(leaf, p.encoding, &p.payload[r.pos..], present)?;
+        if p.encoding == 8 || p.encoding == 2 {
+            dict.expand(&p.payload[r.pos..], present, &mut leaf.values)?;
+        } else {
+            values(leaf, p.encoding, &p.payload[r.pos..], present)?;
+        }
         count += p.n;
     }
     if count != n || state.budget != 0 { return Err("incomplete chunk"); }

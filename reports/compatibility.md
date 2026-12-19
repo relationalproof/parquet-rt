@@ -16,9 +16,9 @@ These cells reflect this fixture only.
 ## Apache corpus
 
 [Pinned corpus](https://github.com/apache/parquet-testing/tree/dd09f3582a7aa86ad6cc6d8445972c845b7b9698). Scanned 261 .parquet and .parquet.encrypted files.
-23 distinct files have passing value checks across the two APIs.
-The integer API scans every file. The physical API rewrites 18 selected files for independent value checks.
-One corrupt page has an explicit CRC rejection check.
+38 distinct files have passing value checks across the two APIs.
+The integer API scans every file. The physical API rewrites 33 selected files for independent value checks.
+Both APIs have explicit corrupt-page CRC rejection checks.
 All other rejections are observations, including unsupported features and malformed fixtures.
 Rejection alone does not establish correct error handling for a format feature.
 
@@ -52,9 +52,9 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/aes256/encrypt_columns_and_footer_disable_aad_storage.parquet.encrypted` | rejected — invalid Parquet magic | — |
 | `data/aes256/encrypt_columns_plaintext_footer.parquet.encrypted` | rejected — nested schema | — |
 | `data/aes256/uniform_encryption.parquet.encrypted` | rejected — invalid Parquet magic | — |
-| `data/alltypes_dictionary.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/alltypes_plain.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/alltypes_plain.snappy.parquet` | rejected — expected flat INT32 or INT64 | — |
+| `data/alltypes_dictionary.parquet` | rejected — expected flat INT32 or INT64 | values checked |
+| `data/alltypes_plain.parquet` | rejected — expected flat INT32 or INT64 | values checked |
+| `data/alltypes_plain.snappy.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/alltypes_tiny_pages.parquet` | rejected — expected flat INT32 or INT64 | — |
 | `data/alltypes_tiny_pages_plain.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/alp_extended.zstd.parquet` | rejected — expected flat INT32 or INT64 | — |
@@ -67,7 +67,7 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/column_chunk_key_value_metadata.parquet` | values checked | — |
 | `data/concatenated_gzip_members.parquet` | rejected — unsupported logical or nested type | — |
 | `data/data_index_bloom_encoding_stats.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/data_index_bloom_encoding_with_length.parquet` | rejected — expected flat INT32 or INT64 | — |
+| `data/data_index_bloom_encoding_with_length.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/datapage_v1-corrupt-checksum.parquet` | CRC rejection checked | — |
 | `data/datapage_v1-snappy-compressed-checksum.parquet` | values checked | — |
 | `data/datapage_v1-uncompressed-checksum.parquet` | values checked | — |
@@ -97,9 +97,9 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/fixed_length_decimal.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/fixed_length_decimal_legacy.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/flba12_timestamp.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/float16_nonzeros_and_nans.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/float16_zeros_and_nans.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/floating_orders_nan_count.parquet` | rejected — expected flat INT32 or INT64 | — |
+| `data/float16_nonzeros_and_nans.parquet` | rejected — expected flat INT32 or INT64 | values checked |
+| `data/float16_zeros_and_nans.parquet` | rejected — expected flat INT32 or INT64 | values checked |
+| `data/floating_orders_nan_count.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/geospatial/crs-arbitrary-value.parquet` | rejected — expected flat INT32 or INT64 | — |
 | `data/geospatial/crs-default.parquet` | rejected — expected flat INT32 or INT64 | — |
 | `data/geospatial/crs-geography.parquet` | rejected — expected flat INT32 or INT64 | — |
@@ -117,15 +117,15 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/int32_with_null_pages.parquet` | values checked | values checked |
 | `data/int32_with_uuid_logical_type.parquet` | rejected — unsupported logical or nested type | — |
 | `data/int64_decimal.parquet` | rejected — unsupported logical or nested type | values checked |
-| `data/int96_from_spark.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/int96_timestamp_order.parquet` | rejected — expected flat INT32 or INT64 | — |
+| `data/int96_from_spark.parquet` | rejected — expected flat INT32 or INT64 | values checked |
+| `data/int96_timestamp_order.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/json.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/large_string_map.brotli.parquet` | rejected — nested schema | — |
 | `data/list_columns.parquet` | rejected — nested schema | — |
 | `data/lz4_raw_compressed.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/lz4_raw_compressed_larger.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/map_no_value.parquet` | rejected — nested schema | — |
-| `data/nan_in_stats.parquet` | rejected — expected flat INT32 or INT64 | — |
+| `data/nan_in_stats.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/nation.dict-malformed.parquet` | rejected — expected flat INT32 or INT64 | — |
 | `data/nested_lists.snappy.parquet` | rejected — nested schema | — |
 | `data/nested_maps.snappy.parquet` | rejected — nested schema | — |
@@ -138,16 +138,16 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/old_list_structure.parquet` | rejected — nested schema | — |
 | `data/overflow_i16_page_cnt.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/page_v2_empty_compressed.parquet` | rejected — unsupported compression | — |
-| `data/plain-dict-uncompressed-checksum.parquet` | rejected — expected flat INT32 or INT64 | — |
+| `data/plain-dict-uncompressed-checksum.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/repeated_no_annotation.parquet` | rejected — nested schema | — |
 | `data/repeated_primitive_no_list.parquet` | rejected — nested schema | — |
-| `data/rle-dict-snappy-checksum.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/rle-dict-uncompressed-corrupt-checksum.parquet` | rejected — expected flat INT32 or INT64 | — |
+| `data/rle-dict-snappy-checksum.parquet` | rejected — expected flat INT32 or INT64 | values checked |
+| `data/rle-dict-uncompressed-corrupt-checksum.parquet` | rejected — expected flat INT32 or INT64 | CRC rejection checked |
 | `data/rle_boolean_encoding.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/single_nan.parquet` | rejected — expected flat INT32 or INT64 | — |
-| `data/sort_columns.parquet` | rejected — expected flat INT32 or INT64 | — |
+| `data/single_nan.parquet` | rejected — expected flat INT32 or INT64 | values checked |
+| `data/sort_columns.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/uniform_encryption.parquet.encrypted` | rejected — invalid Parquet magic | — |
-| `data/unknown-logical-type.parquet` | rejected — expected flat INT32 or INT64 | — |
+| `data/unknown-logical-type.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `shredded_variant/case-001.parquet` | rejected — nested schema | — |
 | `shredded_variant/case-002.parquet` | rejected — nested schema | — |
 | `shredded_variant/case-004.parquet` | rejected — nested schema | — |

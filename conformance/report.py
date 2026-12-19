@@ -98,7 +98,7 @@ def compatibility():
                f"Scanned {len(results)} .parquet and .parquet.encrypted files.",
                f"{len(GOLDEN | PHYSICAL)} distinct files have passing value checks across the two APIs.",
                f"The integer API scans every file. The physical API rewrites {len(PHYSICAL)} selected files for independent value checks.",
-               "One corrupt page has an explicit CRC rejection check.",
+               "Both APIs have explicit corrupt-page CRC rejection checks.",
                "All other rejections are observations, including unsupported features and malformed fixtures.",
                "Rejection alone does not establish correct error handling for a format feature.", "",
                "| File | Integer API | Physical rewrite |", "|---|---|---|"]
@@ -106,6 +106,8 @@ def compatibility():
         label = "values checked" if name in GOLDEN else (
             "CRC rejection checked" if name == BAD_CRC else f"rejected — {observed}")
         physical = "values checked" if name in PHYSICAL else "—"
+        if name == "data/rle-dict-uncompressed-corrupt-checksum.parquet":
+            physical = "CRC rejection checked"
         matrix.append(f"| `{name}` | {label} | {physical} |")
     return """# Compatibility
 

@@ -15,7 +15,11 @@ PHYSICAL = {f"data/{name}.parquet" for name in (
     "dict-page-offset-zero", "fixed_length_byte_array", "fixed_length_decimal",
     "fixed_length_decimal_legacy", "int32_decimal", "int64_decimal",
     "int32_with_null_pages", "json", "lz4_raw_compressed", "lz4_raw_compressed_larger",
-    "overflow_i16_page_cnt",
+    "overflow_i16_page_cnt", "alltypes_dictionary", "alltypes_plain", "alltypes_plain.snappy",
+    "data_index_bloom_encoding_with_length", "int96_from_spark", "int96_timestamp_order",
+    "plain-dict-uncompressed-checksum", "rle-dict-snappy-checksum", "sort_columns",
+    "unknown-logical-type", "single_nan", "nan_in_stats", "floating_orders_nan_count",
+    "float16_nonzeros_and_nans", "float16_zeros_and_nans",
 )}
 
 
@@ -30,7 +34,26 @@ class Physical(unittest.TestCase):
             for name in sorted(PHYSICAL):
                 with self.subTest(file=name):
                     path = CORPUS / name
-                    self.assertTrue(rewrite(path, Path(d) / "out").equals(pq.read_table(path)))
+                    result = rewrite(path, Path(d) / "out")
+                    original = pq.read_table(path)
+                    self.assertEqual(result.schema, original.schema)
+                    for a, b in zip(result.columns, original.columns):
+                        if pa.types.is_floating(a.type):
+                            # NaNs compare unequal. Compare non-null bit patterns instead.
+                            self.assertTrue(a.is_null().equals(b.is_null()))
+                            self.assertEqual(a.drop_null().combine_chunks().buffers()[1].to_pybytes(),
+                                             b.drop_null().combine_chunks().buffers()[1].to_pybytes())
+                        else:
+                            self.assertTrue(a.equals(b))
+
+    def test_corrupt_dictionary_checksum(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = CORPUS / "data/rle-dict-uncompressed-corrupt-checksum.parquet"
+            dst = Path(d) / "out"
+            result = subprocess.run([PQR, "physical", path, dst], capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b"page checksum mismatch", result.stderr)
+            self.assertFalse(dst.exists())
 
     def test_physical_types(self):
         table = pa.table({
