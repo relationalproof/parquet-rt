@@ -1,6 +1,6 @@
 # Nullable V2 binary I/O versus typed arrow-rs
 
-[Driver](https://github.com/relationalproof/parquet-rt/tree/b5cde996f4c3a181ca4b4029ae3f56e4e4c9998c) · [Raw nanoseconds](../results/binary-mixed-repeat.csv) · [Reproduction](../perf/README.md)
+[Driver](https://github.com/relationalproof/parquet-rt/tree/191089e12be989b4d1b0184176599c2eabd4b107) · [Raw nanoseconds](../results/binary-mixed-repeat.csv) · [Reproduction](../perf/README.md)
 
 AMD RYZEN AI MAX+ 395 w/ Radeon 8060S, CPU 6. One optional column of 65,536 rows, 8,192 per V2 page and 20% null probability.
 Both writers omit CRCs, statistics, dictionaries and indexes. Seed decoding is outside the timer.
@@ -14,93 +14,93 @@ with 6 warmups and 12 timed calls each. Above 1 favors parquet-rt.
 
 | Input | Operation | Default | Reuse | Both tuned | glibc only |
 |---|---|---:|---:|---:|---:|
-| BYTE_ARRAY skewed plain none | read | 9.838× | 12.297× | 9.957× | 10.058× |
-| BYTE_ARRAY skewed plain none | write | 7.589× | 9.511× | 7.098× | 7.852× |
-| BYTE_ARRAY skewed plain snappy | read | 4.336× | 6.147× | 4.329× | 4.105× |
-| BYTE_ARRAY skewed plain snappy | write | 1.787× | 1.894× | 1.824× | 1.775× |
-| BYTE_ARRAY skewed length none | read | 1.801× | 2.649× | 1.628× | 1.672× |
-| BYTE_ARRAY skewed length none | write | 2.693× | 2.983× | 2.927× | 2.638× |
-| BYTE_ARRAY skewed length snappy | read | 2.036× | 3.388× | 1.890× | 1.829× |
-| BYTE_ARRAY skewed length snappy | write | 1.319× | 1.501× | 1.331× | 1.264× |
-| BYTE_ARRAY prefix plain none | read | 10.419× | 13.264× | 10.208× | 11.089× |
-| BYTE_ARRAY prefix plain none | write | 6.803× | 6.889× | 6.855× | 6.416× |
-| BYTE_ARRAY prefix plain snappy | read | 2.424× | 3.377× | 2.534× | 2.546× |
-| BYTE_ARRAY prefix plain snappy | write | 2.728× | 2.969× | 2.906× | 2.724× |
-| BYTE_ARRAY prefix length none | read | 1.533× | 2.184× | 1.521× | 1.479× |
-| BYTE_ARRAY prefix length none | write | 3.285× | 3.845× | 3.390× | 3.414× |
-| BYTE_ARRAY prefix length snappy | read | 0.952× | 1.419× | 1.004× | 0.999× |
-| BYTE_ARRAY prefix length snappy | write | 2.796× | 2.867× | 2.820× | 2.641× |
-| FIXED_LEN_BYTE_ARRAY skewed plain none | read | 12.203× | 20.154× | 11.754× | 11.663× |
-| FIXED_LEN_BYTE_ARRAY skewed plain none | write | 13.045× | 16.300× | 12.685× | 12.270× |
-| FIXED_LEN_BYTE_ARRAY skewed plain snappy | read | 3.112× | 4.185× | 2.908× | 2.896× |
-| FIXED_LEN_BYTE_ARRAY skewed plain snappy | write | 3.735× | 4.108× | 3.487× | 3.411× |
-| FIXED_LEN_BYTE_ARRAY skewed split none | read | 4.124× | 5.447× | 4.144× | 4.048× |
-| FIXED_LEN_BYTE_ARRAY skewed split none | write | 2.407× | 3.022× | 2.554× | 2.541× |
-| FIXED_LEN_BYTE_ARRAY skewed split snappy | read | 3.927× | 5.976× | 4.052× | 4.134× |
-| FIXED_LEN_BYTE_ARRAY skewed split snappy | write | 2.292× | 2.519× | 2.159× | 2.348× |
-| FIXED_LEN_BYTE_ARRAY prefix plain none | read | 12.877× | 19.930× | 11.617× | 12.134× |
-| FIXED_LEN_BYTE_ARRAY prefix plain none | write | 12.308× | 17.042× | 14.011× | 12.940× |
-| FIXED_LEN_BYTE_ARRAY prefix plain snappy | read | 1.164× | 1.600× | 1.244× | 1.158× |
-| FIXED_LEN_BYTE_ARRAY prefix plain snappy | write | 1.876× | 1.905× | 1.905× | 1.789× |
-| FIXED_LEN_BYTE_ARRAY prefix split none | read | 3.869× | 5.496× | 4.031× | 4.471× |
-| FIXED_LEN_BYTE_ARRAY prefix split none | write | 2.585× | 3.022× | 2.475× | 2.540× |
-| FIXED_LEN_BYTE_ARRAY prefix split snappy | read | 5.015× | 6.786× | 4.566× | 4.572× |
-| FIXED_LEN_BYTE_ARRAY prefix split snappy | write | 1.701× | 2.031× | 1.763× | 1.763× |
+| BYTE_ARRAY skewed plain none | read | 10.622× | 15.931× | 13.133× | 12.424× |
+| BYTE_ARRAY skewed plain none | write | 6.682× | 9.278× | 6.857× | 7.303× |
+| BYTE_ARRAY skewed plain snappy | read | 7.989× | 9.546× | 7.193× | 6.467× |
+| BYTE_ARRAY skewed plain snappy | write | 1.473× | 2.031× | 1.578× | 1.933× |
+| BYTE_ARRAY skewed length none | read | 2.400× | 2.385× | 1.725× | 2.725× |
+| BYTE_ARRAY skewed length none | write | 3.067× | 3.588× | 2.727× | 2.881× |
+| BYTE_ARRAY skewed length snappy | read | 2.619× | 5.678× | 2.754× | 2.017× |
+| BYTE_ARRAY skewed length snappy | write | 1.253× | 1.587× | 1.395× | 1.394× |
+| BYTE_ARRAY prefix plain none | read | 10.164× | 16.622× | 12.699× | 10.527× |
+| BYTE_ARRAY prefix plain none | write | 6.932× | 6.700× | 6.293× | 5.103× |
+| BYTE_ARRAY prefix plain snappy | read | 7.431× | 9.516× | 5.355× | 5.618× |
+| BYTE_ARRAY prefix plain snappy | write | 3.901× | 6.701× | 4.833× | 5.091× |
+| BYTE_ARRAY prefix length none | read | 1.808× | 2.850× | 1.668× | 1.843× |
+| BYTE_ARRAY prefix length none | write | 3.452× | 3.994× | 4.124× | 3.168× |
+| BYTE_ARRAY prefix length snappy | read | 2.036× | 1.945× | 1.388× | 1.634× |
+| BYTE_ARRAY prefix length snappy | write | 5.177× | 4.464× | 5.254× | 4.144× |
+| FIXED_LEN_BYTE_ARRAY skewed plain none | read | 12.114× | 18.401× | 14.568× | 14.461× |
+| FIXED_LEN_BYTE_ARRAY skewed plain none | write | 13.667× | 13.428× | 8.920× | 9.764× |
+| FIXED_LEN_BYTE_ARRAY skewed plain snappy | read | 3.874× | 5.464× | 4.141× | 4.041× |
+| FIXED_LEN_BYTE_ARRAY skewed plain snappy | write | 3.808× | 4.885× | 4.441× | 4.523× |
+| FIXED_LEN_BYTE_ARRAY skewed split none | read | 5.313× | 7.317× | 4.001× | 6.573× |
+| FIXED_LEN_BYTE_ARRAY skewed split none | write | 2.543× | 2.918× | 2.552× | 1.348× |
+| FIXED_LEN_BYTE_ARRAY skewed split snappy | read | 5.087× | 8.089× | 6.463× | 4.800× |
+| FIXED_LEN_BYTE_ARRAY skewed split snappy | write | 2.130× | 2.465× | 2.297× | 3.210× |
+| FIXED_LEN_BYTE_ARRAY prefix plain none | read | 13.385× | 21.754× | 10.409× | 12.061× |
+| FIXED_LEN_BYTE_ARRAY prefix plain none | write | 8.463× | 16.150× | 12.507× | 13.491× |
+| FIXED_LEN_BYTE_ARRAY prefix plain snappy | read | 1.928× | 2.657× | 2.095× | 2.106× |
+| FIXED_LEN_BYTE_ARRAY prefix plain snappy | write | 3.410× | 2.324× | 4.569× | 2.060× |
+| FIXED_LEN_BYTE_ARRAY prefix split none | read | 4.065× | 8.591× | 4.613× | 6.006× |
+| FIXED_LEN_BYTE_ARRAY prefix split none | write | 2.789× | 2.977× | 2.374× | 2.858× |
+| FIXED_LEN_BYTE_ARRAY prefix split snappy | read | 6.456× | 10.625× | 7.960× | 7.188× |
+| FIXED_LEN_BYTE_ARRAY prefix split snappy | write | 1.984× | 1.931× | 2.341× | 1.909× |
 
-parquet-rt led in **126/128** pooled cells and in every round for **125/128** cells.
+parquet-rt led in **128/128** pooled cells and in every round for **128/128** cells.
 The strict check requires every pooled ratio to exceed 1.
 
 ## Ratios by operation and allocation policy
 
 | Operation | Profile | Pooled wins | Median | Minimum |
 |---|---|---:|---:|---:|
-| read | default | 15/16 | 3.898× | 0.952× |
-| read | reuse | 16/16 | 5.472× | 1.419× |
-| read | both-tuned | 16/16 | 4.042× | 1.004× |
-| read | glibc-only | 15/16 | 4.076× | 0.999× |
-| read | all | 62/64 | 4.079× | 0.952× |
-| write | default | 16/16 | 2.710× | 1.319× |
-| write | reuse | 16/16 | 3.003× | 1.501× |
-| write | both-tuned | 16/16 | 2.863× | 1.331× |
-| write | glibc-only | 16/16 | 2.640× | 1.264× |
-| write | all | 64/64 | 2.808× | 1.264× |
+| read | default | 16/16 | 5.200× | 1.808× |
+| read | reuse | 16/16 | 8.340× | 1.945× |
+| read | both-tuned | 16/16 | 4.984× | 1.388× |
+| read | glibc-only | 16/16 | 5.812× | 1.634× |
+| read | all | 64/64 | 5.842× | 1.388× |
+| write | default | 16/16 | 3.431× | 1.253× |
+| write | reuse | 16/16 | 3.791× | 1.587× |
+| write | both-tuned | 16/16 | 4.282× | 1.395× |
+| write | glibc-only | 16/16 | 3.189× | 1.348× |
+| write | all | 64/64 | 3.520× | 1.253× |
 
 ## Default median time in microseconds
 
 | Input | Operation | parquet-rt | arrow-rs |
 |---|---|---:|---:|
-| BYTE_ARRAY skewed plain none | read | 135.4 | 1331.6 |
-| BYTE_ARRAY skewed plain none | write | 136.7 | 1037.1 |
-| BYTE_ARRAY skewed plain snappy | read | 357.0 | 1548.2 |
-| BYTE_ARRAY skewed plain snappy | write | 904.2 | 1615.4 |
-| BYTE_ARRAY skewed length none | read | 412.8 | 743.5 |
-| BYTE_ARRAY skewed length none | write | 693.7 | 1867.8 |
-| BYTE_ARRAY skewed length snappy | read | 461.0 | 938.5 |
-| BYTE_ARRAY skewed length snappy | write | 1525.1 | 2011.5 |
-| BYTE_ARRAY prefix plain none | read | 122.4 | 1275.6 |
-| BYTE_ARRAY prefix plain none | write | 114.1 | 776.2 |
-| BYTE_ARRAY prefix plain snappy | read | 709.7 | 1720.5 |
-| BYTE_ARRAY prefix plain snappy | write | 945.5 | 2579.4 |
-| BYTE_ARRAY prefix length none | read | 472.0 | 723.6 |
-| BYTE_ARRAY prefix length none | write | 525.0 | 1724.6 |
-| BYTE_ARRAY prefix length snappy | read | 1237.0 | 1177.8 |
-| BYTE_ARRAY prefix length snappy | write | 1248.6 | 3491.1 |
-| FIXED_LEN_BYTE_ARRAY skewed plain none | read | 55.6 | 679.1 |
-| FIXED_LEN_BYTE_ARRAY skewed plain none | write | 35.6 | 464.5 |
-| FIXED_LEN_BYTE_ARRAY skewed plain snappy | read | 286.1 | 890.3 |
-| FIXED_LEN_BYTE_ARRAY skewed plain snappy | write | 262.1 | 978.9 |
-| FIXED_LEN_BYTE_ARRAY skewed split none | read | 248.3 | 1023.8 |
-| FIXED_LEN_BYTE_ARRAY skewed split none | write | 340.4 | 819.4 |
-| FIXED_LEN_BYTE_ARRAY skewed split snappy | read | 265.5 | 1042.5 |
-| FIXED_LEN_BYTE_ARRAY skewed split snappy | write | 380.3 | 871.6 |
-| FIXED_LEN_BYTE_ARRAY prefix plain none | read | 54.8 | 705.5 |
-| FIXED_LEN_BYTE_ARRAY prefix plain none | write | 36.1 | 444.8 |
-| FIXED_LEN_BYTE_ARRAY prefix plain snappy | read | 794.1 | 924.7 |
-| FIXED_LEN_BYTE_ARRAY prefix plain snappy | write | 741.9 | 1391.4 |
-| FIXED_LEN_BYTE_ARRAY prefix split none | read | 256.8 | 993.4 |
-| FIXED_LEN_BYTE_ARRAY prefix split none | write | 327.8 | 847.5 |
-| FIXED_LEN_BYTE_ARRAY prefix split snappy | read | 248.1 | 1244.4 |
-| FIXED_LEN_BYTE_ARRAY prefix split snappy | write | 507.1 | 862.8 |
+| BYTE_ARRAY skewed plain none | read | 136.3 | 1447.9 |
+| BYTE_ARRAY skewed plain none | write | 130.2 | 869.7 |
+| BYTE_ARRAY skewed plain snappy | read | 239.2 | 1911.1 |
+| BYTE_ARRAY skewed plain snappy | write | 936.8 | 1379.6 |
+| BYTE_ARRAY skewed length none | read | 257.9 | 618.9 |
+| BYTE_ARRAY skewed length none | write | 636.4 | 1951.8 |
+| BYTE_ARRAY skewed length snappy | read | 270.6 | 708.8 |
+| BYTE_ARRAY skewed length snappy | write | 1346.1 | 1686.5 |
+| BYTE_ARRAY prefix plain none | read | 121.9 | 1238.6 |
+| BYTE_ARRAY prefix plain none | write | 113.6 | 787.3 |
+| BYTE_ARRAY prefix plain snappy | read | 292.4 | 2172.6 |
+| BYTE_ARRAY prefix plain snappy | write | 879.1 | 3429.6 |
+| BYTE_ARRAY prefix length none | read | 335.6 | 606.8 |
+| BYTE_ARRAY prefix length none | write | 396.2 | 1367.7 |
+| BYTE_ARRAY prefix length snappy | read | 751.2 | 1529.2 |
+| BYTE_ARRAY prefix length snappy | write | 812.2 | 4204.4 |
+| FIXED_LEN_BYTE_ARRAY skewed plain none | read | 52.8 | 640.2 |
+| FIXED_LEN_BYTE_ARRAY skewed plain none | write | 31.9 | 435.3 |
+| FIXED_LEN_BYTE_ARRAY skewed plain snappy | read | 183.2 | 709.7 |
+| FIXED_LEN_BYTE_ARRAY skewed plain snappy | write | 238.4 | 907.6 |
+| FIXED_LEN_BYTE_ARRAY skewed split none | read | 151.6 | 805.6 |
+| FIXED_LEN_BYTE_ARRAY skewed split none | write | 220.4 | 560.5 |
+| FIXED_LEN_BYTE_ARRAY skewed split snappy | read | 156.0 | 793.4 |
+| FIXED_LEN_BYTE_ARRAY skewed split snappy | write | 258.6 | 550.8 |
+| FIXED_LEN_BYTE_ARRAY prefix plain none | read | 41.9 | 560.5 |
+| FIXED_LEN_BYTE_ARRAY prefix plain none | write | 35.3 | 298.7 |
+| FIXED_LEN_BYTE_ARRAY prefix plain snappy | read | 495.2 | 954.8 |
+| FIXED_LEN_BYTE_ARRAY prefix plain snappy | write | 379.7 | 1294.7 |
+| FIXED_LEN_BYTE_ARRAY prefix split none | read | 180.8 | 735.2 |
+| FIXED_LEN_BYTE_ARRAY prefix split none | write | 210.8 | 588.0 |
+| FIXED_LEN_BYTE_ARRAY prefix split snappy | read | 153.8 | 992.9 |
+| FIXED_LEN_BYTE_ARRAY prefix split snappy | write | 306.2 | 607.7 |
 
 ## File size and actual compression
 
@@ -122,11 +122,3 @@ The strict check requires every pooled ratio to exceed 1.
 | FIXED_LEN_BYTE_ARRAY prefix plain snappy | 582,134 | 563,774 | 8 | 8 |
 | FIXED_LEN_BYTE_ARRAY prefix split none | 842,742 | 844,403 | 0 | 0 |
 | FIXED_LEN_BYTE_ARRAY prefix split snappy | 445,458 | 447,127 | 8 | 8 |
-
-## Ties or losses in any round or overall
-
-| Input | Operation | Profile | Round 1 | Round 2 | Round 3 |
-|---|---|---|---:|---:|---:|
-| BYTE_ARRAY prefix length snappy | read | default | 0.956× | 0.945× | 0.976× |
-| BYTE_ARRAY prefix length snappy | read | both-tuned | 1.012× | 0.978× | 1.008× |
-| BYTE_ARRAY prefix length snappy | read | glibc-only | 0.975× | 1.023× | 0.981× |

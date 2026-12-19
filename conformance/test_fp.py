@@ -76,10 +76,10 @@ class FloatBench(unittest.TestCase):
         self.check_repeat("binary", mixed=False)
 
     def test_mixed_binary_archive(self):
-        self.check_archive("binary-mixed", "b5cde996f4c3a181ca4b4029ae3f56e4e4c9998c", True, blobs=True, mixed=True)
+        self.check_archive("binary-mixed", "191089e12be989b4d1b0184176599c2eabd4b107", True, blobs=True, mixed=True)
 
     def test_mixed_binary_repeat_archive(self):
-        self.check_archive("binary-mixed-repeat", "b5cde996f4c3a181ca4b4029ae3f56e4e4c9998c", True, blobs=True, mixed=True)
+        self.check_archive("binary-mixed-repeat", "191089e12be989b4d1b0184176599c2eabd4b107", True, blobs=True, mixed=True)
         self.check_repeat("binary-mixed", mixed=True)
 
     def check_repeat(self, name, mixed):
@@ -98,7 +98,7 @@ class FloatBench(unittest.TestCase):
         self.assertEqual((root/f"reports/{name}.md").read_text(), text)
         with self.assertRaisesRegex(ValueError, "header"):
             floats.load(path, not nullable)
-        self.assertEqual(losses, 2 if mixed else 0)
+        self.assertEqual(losses, 0)
         with tempfile.TemporaryDirectory() as tmp:
             changed = Path(tmp)/"timings"
             rows = list(csv.reader(path.read_text().splitlines()))
