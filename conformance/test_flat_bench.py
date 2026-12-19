@@ -58,3 +58,20 @@ class FlatBench(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         with self.assertRaisesRegex(ValueError, "header"):
             flat.load(root / "results/flat.csv", batch=True)
+
+    def test_published_nullable_samples(self):
+        root = Path(__file__).resolve().parents[1]
+        revision = "4976c148b11b39dffb708d636682635bb74d5db8"
+        path = root / "results/nullable.csv"
+        expected, _ = flat.report(path, revision, batch=True)
+        self.assertEqual((root / "reports/nullable.md").read_text(), expected)
+        with self.assertRaisesRegex(ValueError, "header"):
+            flat.load(path)
+        with tempfile.TemporaryDirectory() as d:
+            rows = list(csv.reader(path.read_text().splitlines()))
+            rows[1][0] = "128"
+            changed = Path(d) / "raw.csv"
+            with changed.open("w", newline="") as f:
+                csv.writer(f).writerows(rows)
+            with self.assertRaisesRegex(ValueError, "invalid sample"):
+                flat.load(changed, batch=True)
