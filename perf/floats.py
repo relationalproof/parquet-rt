@@ -1,4 +1,4 @@
-"""Required and optional FLOAT and DOUBLE through the physical V2 and typed column APIs."""
+"""Floating-point and binary columns through the physical V2 and typed column APIs."""
 import argparse
 import csv
 import itertools
@@ -15,6 +15,7 @@ import pyarrow.parquet as pq
 
 import bench
 from conformance.idl import check_page_encodings, footer, level_stream, parse, spec
+from perf import binary
 from perf.compare import PROFILES, SETTINGS
 
 ROWS = 262144
@@ -34,8 +35,9 @@ def header(nullable):
     return ["page_rows", *HEADER] if nullable else HEADER
 
 
-def command(profile, op, nullable=False):
-    return "fp-" + ("nullable-" if nullable else "") + ("reuse-" if profile == "reuse" else "") + op
+def command(profile, op, nullable=False, blobs=False):
+    prefix = "binary-" if blobs else "fp-nullable-" if nullable else "fp-"
+    return prefix + ("reuse-" if profile == "reuse" else "") + op
 
 
 def seed(path, kind, shape, rows, nullable=False):
@@ -73,16 +75,19 @@ def layout(path, case, rows, expected, page_rows=None):
     group, = meta.row_groups
     chunk, = group.columns
     col = chunk.meta_data
-    typ, fmt, tag = TYPES[kind]
+    blob = kind in binary.TYPES
+    typ, fmt, tag = (binary.TYPES if blob else TYPES)[kind]
+    if (tag == 7 and field.type_length != 16) or (blob and case not in binary.CASES):
+        raise ValueError("wrong binary layout")
     if (meta.num_rows, group.num_rows, col.num_values) != (rows,)*3 or (
             root.num_children, field.name, field.type, field.repetition_type, col.path_in_schema,
             col.type, col.codec, col.data_page_offset) != (1, "x", tag, int(nullable), ["x"], tag, int(codec == "snappy"), 4):
-        raise ValueError("wrong floating-point schema or shape")
+        raise ValueError("wrong physical schema or shape")
     if any(v is not None for v in (col.dictionary_page_offset, col.statistics, chunk.offset_index_offset,
                                     chunk.column_index_offset, col.bloom_filter_offset)):
         raise ValueError("unexpected dictionary, statistics or auxiliary structures")
-    width = struct.calcsize(fmt)
-    code = 0 if enc == "plain" else 9
+    width = struct.calcsize(fmt) if fmt else 0
+    code = {"plain": 0, "split": 9, "length": 6}[enc]
     observed = []
     pos, cursor, total, compressed = 4, 0, 0, 0
     for start in range(0, rows, limit):
@@ -94,15 +99,20 @@ def layout(path, case, rows, expected, page_rows=None):
         if h.type != 3 or h.crc is not None or p is None or (
                 p.num_rows, p.num_values, p.num_nulls, p.encoding, p.repetition_levels_byte_length,
                 p.statistics) != (count, count, count-present, code, 0, None):
-            raise ValueError("wrong floating-point V2 header")
+            raise ValueError("wrong physical V2 header")
         observed.append((3, code))
         size = h.compressed_page_size
         d = p.definition_levels_byte_length
-        raw = present * width
+        plain = present * width
+        if tag == 6:
+            plain, payload = binary.variable_page(dense, cursor, present)
+        raw = h.uncompressed_page_size-d if code == 6 else plain
+        if code == 6 and raw <= len(payload):
+            raise ValueError("missing delta length stream")
         if not 0 <= d <= size or bool(d) != nullable or h.uncompressed_page_size != raw+d:
-            raise ValueError("wrong floating-point level or value size")
+            raise ValueError("wrong physical level or value size")
         if nullable and level_stream(data[pos+n:pos+n+d], 1, count) != valid:
-            raise ValueError("wrong floating-point definitions")
+            raise ValueError("wrong physical definitions")
         body = data[pos+n+d:pos+n+size]
         if p.is_compressed is not False:
             if codec == "none":
@@ -111,12 +121,16 @@ def layout(path, case, rows, expected, page_rows=None):
             compressed += 1
         elif len(body) != raw or (shape == "periodic" and codec == "snappy" and count == limit):
             raise ValueError("unexpected raw page")
-        values = dense[cursor:cursor+raw]
-        if body != (values if enc == "plain" else b"".join(values[i::width] for i in range(width))):
+        values = dense[cursor:cursor+plain]
+        if code == 6:
+            # Verify the length stream through both native readers and PyArrow.
+            if not body.endswith(payload):
+                raise ValueError("wrong DELTA_LENGTH_BYTE_ARRAY payload")
+        elif body != (values if enc == "plain" else b"".join(values[i::width] for i in range(width))):
             raise ValueError("wrong value bytes or byte-stream order")
         pos += n+size
         total += n+raw+d
-        cursor += raw
+        cursor += plain
     check_page_encodings(col, observed)
     if (col.total_uncompressed_size, col.total_compressed_size, group.total_byte_size) != (total, pos-4, total) or (
             pos != len(data)-8-int.from_bytes(data[-8:-4], "little") or cursor != len(dense)):
@@ -124,8 +138,9 @@ def layout(path, case, rows, expected, page_rows=None):
     array = pq.ParquetFile(path).read().column(0).combine_chunks()
     if nullable and bytes(array.is_valid().to_pylist()) != levels:
         raise ValueError("PyArrow definition mismatch")
-    if array.type != typ or array.drop_null().buffers()[1].to_pybytes() != dense:
-        raise ValueError("PyArrow floating-point bit mismatch")
+    actual = binary.dense(array.to_pylist(), True) if tag == 6 else array.drop_null().buffers()[1].to_pybytes()
+    if array.type != typ or actual != dense:
+        raise ValueError("PyArrow physical bit mismatch")
     return compressed
 
 
@@ -139,7 +154,14 @@ def configure(profile):
             os.environ.pop(k, None)
 
 
-def measure(path, cpu, nullable=False):
+def matrix(nullable, blobs):
+    if blobs and not nullable:
+        raise ValueError("binary matrix requires nullable pages")
+    return (binary.CASES, binary.ROWS) if blobs else (CASES, ROWS)
+
+
+def measure(path, cpu, nullable=False, blobs=False):
+    cases, rows = matrix(nullable, blobs)
     extra = [PAGE] if nullable else []
     os.sched_setaffinity(0, {cpu})
     model = next(s.split(":", 1)[1].strip() for s in Path("/proc/cpuinfo").read_text().splitlines()
@@ -149,23 +171,23 @@ def measure(path, cpu, nullable=False):
         writer.writerow(header(nullable))
         src, raw, result = (Path(folder)/s for s in ("seed", "values", "out"))
         files = {e: Path(folder)/e for e in ENGINES}
-        for case in CASES:
+        for case in cases:
             print(*case, file=sys.stderr, flush=True)
             kind, shape, enc, codec = case
             configure("default")
-            values = seed(src, kind, shape, ROWS, nullable)
+            values = binary.seed(src, kind, shape, rows) if blobs else seed(src, kind, shape, rows, nullable)
             raw.write_bytes(values)
             flags = {}
             for engine, file in files.items():
-                bench.invoke(engine, command("default", "write", nullable), src, file, 1, kind, enc, codec, *extra)
-                flags[engine] = layout(file, case, ROWS, values, *extra)
+                bench.invoke(engine, command("default", "write", nullable, blobs), src, file, 1, kind, enc, codec, *extra)
+                flags[engine] = layout(file, case, rows, values, *extra)
                 for reader in ENGINES:
-                    bench.invoke(reader, command("default", "read", nullable), file, result, 1, kind)
+                    bench.invoke(reader, command("default", "read", nullable, blobs), file, result, 1, kind)
                     bench.same(raw, result)
             for profile in PROFILES:
                 configure(profile)
                 for op in OPS:
-                    cmd = command(profile, op, nullable)
+                    cmd = command(profile, op, nullable, blobs)
                     for run in range(bench.ROUNDS):
                         for engine in ENGINES if run % 2 == 0 else ENGINES[::-1]:
                             producer = "typed" if op == "read" else engine
@@ -176,26 +198,27 @@ def measure(path, cpu, nullable=False):
                             else:
                                 times = bench.invoke(engine, cmd, src, result, REPS, kind, enc, codec, *extra)
                                 bench.same(file, result)
-                            writer.writerow([*extra, *case, ROWS, cpu, model, profile, engine, cmd, file.stat().st_size,
+                            writer.writerow([*extra, *case, rows, cpu, model, profile, engine, cmd, file.stat().st_size,
                                              flags[producer], run, *times])
             f.flush()
 
 
-def load(path, nullable=False):
-    pages = ROWS // PAGE if nullable else 1
+def load(path, nullable=False, blobs=False):
+    cases, total_rows = matrix(nullable, blobs)
+    pages = total_rows // PAGE if nullable else 1
     samples, sizes, cpus = {}, {}, set()
     with path.open(newline="") as f:
         records = csv.reader(f)
         if next(records, None) != header(nullable):
-            raise ValueError("wrong floating-point sample header")
+            raise ValueError("wrong physical sample header")
         for row in records:
             if nullable and int(row.pop(0)) != PAGE:
-                raise ValueError("wrong floating-point page size")
+                raise ValueError("wrong physical page size")
             case = tuple(row[:4])
             rows, cpu, processor, profile, engine, cmd, size, compressed, run, *ns = row[4:]
             times = list(map(int, ns))
             key = case, profile, engine, cmd, int(run)
-            if (key in samples or case not in CASES or int(rows) != ROWS or len(times) != REPS
+            if (key in samples or case not in cases or int(rows) != total_rows or len(times) != REPS
                     or min(times) <= 0 or int(cpu) < 0 or not processor):
                 raise ValueError(f"invalid sample {key}")
             cpus.add((int(cpu), processor))
@@ -205,26 +228,36 @@ def load(path, nullable=False):
                     or (case[3] == "none" and desc[1]) or (case[1] == "periodic" and case[3] == "snappy" and desc[1] != pages)):
                 raise ValueError(f"inconsistent file properties {key}")
             samples[key] = times[bench.WARMUP:]
-    expected = {(case, p, e, command(p, op, nullable), r) for case in CASES for p in PROFILES
+    expected = {(case, p, e, command(p, op, nullable, blobs), r) for case in cases for p in PROFILES
                 for e in ENGINES for op in OPS for r in range(bench.ROUNDS)}
     if samples.keys() != expected or len(cpus) != 1:
-        raise ValueError("expected every floating-point sample on one CPU")
+        raise ValueError("expected every physical sample on one CPU")
     return samples, sizes, cpus.pop()
 
 
-def report(path, revision, nullable=False):
-    samples, sizes, (cpu, model) = load(path, nullable)
-    archive = "nullable-floats" if nullable else "floats"
-    shape = (f"One optional column of {ROWS:,} rows, {PAGE:,} per V2 page and 20% null probability."
-             if nullable else f"One required column of {ROWS:,} values in one V2 data page.")
+def report(path, revision, nullable=False, blobs=False):
+    cases, rows = matrix(nullable, blobs)
+    samples, sizes, (cpu, model) = load(path, nullable, blobs)
+    archive = "binary" if blobs else "nullable-floats" if nullable else "floats"
+    shape = (f"One optional column of {rows:,} rows, {PAGE:,} per V2 page and 20% null probability."
+             if nullable else f"One required column of {rows:,} values in one V2 data page.")
+    title = "binary" if blobs else "floating-point"
+    inputs = [
+        "Both readers use the same arrow-rs file. BYTE_ARRAY lengths cycle through 0 to 31 bytes.",
+        "FIXED_LEN_BYTE_ARRAY values have 16 bytes. Periodic inputs repeat 256 random values.",
+        "Readers return native results. parquet-rt owns dense bytes with length prefixes for variable values",
+        "and byte levels. arrow-rs returns typed byte arrays and i16 levels. Conversion for checks is untimed.",
+    ] if blobs else [
+        "Both readers use the same arrow-rs file. Random inputs preserve arbitrary bit patterns.",
+        "Periodic values cycle from −64 to 63.5 in steps of 0.5. The harness checks bitwise equality.",
+    ]
     lines = [
-        ("# Nullable" if nullable else "# Physical") + " V2 floating-point I/O versus typed arrow-rs", "",
+        ("# Nullable" if nullable else "# Physical") + f" V2 {title} I/O versus typed arrow-rs", "",
         f"[Driver](https://github.com/relationalproof/parquet-rt/tree/{revision}) · "
         f"[Raw nanoseconds](../results/{archive}.csv) · [Reproduction](../perf/README.md)", "",
         f"{model}, CPU {cpu}. {shape}",
         "Both writers omit CRCs, statistics, dictionaries and indexes. Seed decoding is outside the timer.",
-        "Both readers use the same arrow-rs file. Random inputs preserve arbitrary bit patterns.",
-        "Periodic values cycle from −64 to 63.5 in steps of 0.5. The harness checks bitwise equality.",
+        *inputs,
         f"Ratios divide the arrow-rs median by the parquet-rt median across {bench.ROUNDS} processes",
         f"with {bench.WARMUP} warmups and {bench.SAMPLES} timed calls each. Above 1 favors parquet-rt.", "",
         "| Input | Operation | Default | Reuse | Both tuned | glibc only |",
@@ -232,12 +265,12 @@ def report(path, revision, nullable=False):
     ]
     wins = stable = 0
     ratios, close, times = {}, [], []
-    for case in CASES:
+    for case in cases:
         name = " ".join(case)
         for op in OPS:
             cells = []
             for profile in PROFILES:
-                cmd = command(profile, op, nullable)
+                cmd = command(profile, op, nullable, blobs)
                 rt, rs = [[samples[case, profile, e, cmd, i] for i in range(bench.ROUNDS)] for e in ENGINES]
                 a, b = [median(itertools.chain.from_iterable(s)) for s in (rt, rs)]
                 rounds = [median(y)/median(x) for x, y in zip(rt, rs)]
@@ -250,7 +283,7 @@ def report(path, revision, nullable=False):
                 if profile == "default":
                     times.append(f"| {name} | {op} | {a/1000:.1f} | {b/1000:.1f} |")
             lines.append(f"| {name} | {op} | " + " | ".join(cells) + " |")
-    count = len(CASES)*len(PROFILES)*len(OPS)
+    count = len(cases)*len(PROFILES)*len(OPS)
     lines.extend(["", f"parquet-rt led in **{wins}/{count}** pooled cells and in every round for **{stable}/{count}** cells.",
                   "The strict check requires every pooled ratio to exceed 1.", "",
                   "## Ratios by operation and allocation policy", "",
@@ -266,7 +299,7 @@ def report(path, revision, nullable=False):
                   "", "## File size and actual compression", "",
                   f"| Input | parquet-rt bytes | arrow-rs bytes | parquet-rt {label} | arrow-rs {label} |",
                   "|---|---:|---:|---|---|"])
-    for case in CASES:
+    for case in cases:
         (a, x), (b, y) = [sizes[case, e] for e in ENGINES]
         lines.append(f"| {' '.join(case)} | {a:,} | {b:,} | {x if nullable else bool(x)} | {y if nullable else bool(y)} |")
     if close:
@@ -284,9 +317,11 @@ if __name__ == "__main__":
     parser.add_argument("--cpu", type=int, default=6)
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--nullable", action="store_true")
+    parser.add_argument("--binary", action="store_true")
     args = parser.parse_args()
+    nullable = args.nullable or args.binary
     if args.measure:
-        measure(args.path, args.cpu, args.nullable)
-    text, losses = report(args.path, args.revision, args.nullable)
+        measure(args.path, args.cpu, nullable, args.binary)
+    text, losses = report(args.path, args.revision, nullable, args.binary)
     print(text, end="")
     sys.exit(int(args.strict and losses > 0))
