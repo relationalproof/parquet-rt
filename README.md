@@ -6,7 +6,7 @@
 [![Parquet specification reference](https://img.shields.io/badge/Parquet%20spec-2.14.0-006b8f)](reports/coverage.md)
 [![arrow-rs benchmark](https://img.shields.io/badge/arrow--rs-60.2.0-orange)](reports/performance.md)
 
-An experimental, in-memory Apache Parquet library written in [Rattle](https://github.com/anthropics/rattle) for x86-64 Linux. It reads flat signed integer columns and writes required INT64 tables. The project tracks interoperability, executable line coverage, and checked contracts separately.
+An experimental, in-memory Apache Parquet library written in [Rattle](https://github.com/anthropics/rattle) for x86-64 Linux. It provides a typed integer API and a physical column API for inspecting and rewriting nested files. The project tracks interoperability, executable line coverage, and checked contracts separately.
 
 [繁體中文](README.zh-TW.md) · [Feature evidence](reports/coverage.md) · [Compatibility](reports/compatibility.md) · [Proofs](reports/verification.md) · [Benchmarks](reports/performance.md)
 
@@ -14,15 +14,15 @@ An experimental, in-memory Apache Parquet library written in [Rattle](https://gi
 
 | Capability | Read | Write |
 |---|---|---|
-| Physical types | INT32 widened to i64, INT64 | INT64 |
-| Flat columns | Required and optional, including all-null pages | Required |
+| Dense integer API | Flat INT32 widened to i64 and INT64 | Required INT64, V1 |
+| Nullable integer API | Flat INT32 and INT64 | INT32 and INT64, V2 with page CRCs |
+| Physical API | All eight physical types, including nested columns | Re-encode a decoded table as V1 PLAIN |
 | File metadata version | 1 and 2 | 1 |
-| Data pages | V1 and V2, including empty pages | V1 |
-| Encoding | PLAIN values, hybrid RLE / bit-packed definition levels | PLAIN values |
-| Compression | Uncompressed | Uncompressed |
-| Page CRC32 | Checked when present | Omitted |
+| Data pages | V1 and V2, empty pages, optional CRC32 | V1 and V2 |
+| Encoding | PLAIN, hybrid levels, dictionary, delta integers and byte arrays, byte stream split | PLAIN, hybrid levels |
+| Compression | Uncompressed, Snappy, LZ4_RAW | Uncompressed |
 
-Use trusted test data. This is a subset of the format. The reader expects increasing Thrift field IDs and non-overlapping, in-file chunks in schema order. It accepts unannotated integers and matching legacy signed annotations. Nested fields, dictionary encoding, compression, encryption, general logical types and query pushdown remain open. Tables containing optional columns are limited to 67,108,864 cells.
+Use trusted test data. The reader expects increasing Thrift field IDs and non-overlapping in-file chunks in schema order. Limits include 67,108,864 table cells, 512 MiB per decoded page and 32 levels of schema nesting. The typed API accepts unannotated integers and matching legacy signed annotations. The physical API preserves the serialized schema and exposes physical data. It does not interpret logical annotations or reconstruct shredded Variant objects. Encryption, additional codecs, statistics, index-based filtering and full format validation remain open.
 
 ## Library
 
@@ -40,6 +40,9 @@ fn main() {
 }
 ```
 
+- `decode_physical(&bytes)` returns a table with `rows()` and `columns()`. Each leaf records its path, physical type number, width, level maxima, definition and repetition levels, and dense non-null values. A zero maximum has an empty level vector. BOOLEAN uses one byte per value in memory. Other values use PLAIN bytes, including BYTE_ARRAY length prefixes.
+- `encode_physical(&table)` rewrites an existing table with its original schema, one row group and one page per column for nonempty tables. It drops file metadata such as key-value pairs, statistics and indexes. It is intended for small test files.
+- `encode_table(&columns, &fields, group_rows, page_rows)` writes nullable integer tables with checksums. Out-of-range INT32 values are rejected.
 - `decode_table` returns `(columns, fields)` in schema order. Each field records its physical width in bytes. For optional columns, check `fields[i].valid[row]` before reading the value. Nulls have a zero placeholder. Required columns have an empty validity vector.
 - `decode` and `decode_into` return an error on any null. `encode` requires nonempty, distinct column names and equal lengths.
 - `encode_into` and `decode_into` reuse output buffers. Discard partial output on error.
@@ -65,7 +68,7 @@ The full check fetches pinned Apache fixtures and checksum-verified Java depende
 | Evidence | Scope |
 |---|---|
 | [Interoperability](reports/compatibility.md) | 25 writer/reader pairs across Rattle, arrow-rs, PyArrow, DuckDB and parquet-java for a shared dense INT64 fixture |
-| [Apache fixtures](conformance/test_corpus.py) | 261 files scanned, 4 decoded with value checks and 1 verified CRC rejection. The other 256 rejections are recorded individually. |
+| [Apache fixtures](conformance/test_corpus.py) | 261 files scanned by the integer API. The [corpus report](reports/compatibility.md) separates independent value checks through both APIs from unsupported inputs and CRC rejections. |
 | [Specification](reports/coverage.md) | Named tests for selected read and write features, with gaps left visible |
 | [Native contracts](reports/verification.md) | AnTT checks file version recognition, slice bounds and the INT64 writer page size. Whole-file correctness remains open. |
 
@@ -79,4 +82,4 @@ The [hosted workflow](.github/workflows/ci.yml) runs a **portable** suite. It bl
 ./run.sh --cpu 6 --reuse --csv reuse.csv
 ```
 
-Omit `--cpu` to use the first CPU allowed by the process. Read times use identical arrow-rs files. Write times use identical values and verified page boundaries. Timers exclude process startup and file I/O. The [native measurements](reports/performance.md) cover uncompressed required INT64 only. An [earlier allocator experiment](results/README.md) shows how memory allocation can reverse the ranking on large tables.
+Omit `--cpu` to use the first CPU allowed by the process. Read times use identical arrow-rs files. Write times use identical values and verified page boundaries. Timers exclude process startup and file I/O. See the [allocator matrix](reports/allocators.md) and [reproduction commands](perf/README.md) for stock, reused and tuned runs against low-level arrow-rs. All [timings](reports/performance.md) cover uncompressed required INT64 only.

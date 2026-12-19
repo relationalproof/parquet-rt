@@ -4,18 +4,19 @@
 
 用 [Rattle](https://github.com/anthropics/rattle) 實作的記憶體內 Parquet reader / writer PoC。函式庫和 CLI 都由 Rattle 編譯。[Rattle 建置指南](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) 說明如何從原始碼建立編譯器。
 
-[最新實測](reports/performance.md) · [早期配置器對照](results/README.md) · [規格追蹤](reports/coverage.md) · [相容性](reports/compatibility.md) · [證明範圍](reports/verification.md)
+[配置器與重用實測](reports/allocators.md) · [基準測試](reports/performance.md) · [早期配置器對照](results/README.md) · [規格追蹤](reports/coverage.md) · [相容性](reports/compatibility.md) · [證明範圍](reports/verification.md)
 
 ## 範圍
 
-- 寫入平面表格，任意多個具名、必填、無 logical type 的 `INT64` 欄位。支援空表、多個 row group、每欄多個 data page。
-- 寫入 Parquet v1、Data Page V1、PLAIN、小端序、未壓縮。實作 Compact Protocol、schema、footer、column chunk 和 page header。
-- 讀取支援 metadata version 1 / 2、V1 / V2 空頁和非空頁、INT32 無損擴展為 i64，並驗證頁面附帶的 CRC32。讀取器要求遞增的 Thrift field id、檔內依 schema 順序排列且不重疊的 chunks。可跳過統計資訊等選用欄位。支援平面 optional 欄位的 hybrid RLE / bit-packed definition levels。未支援巢狀型別、dictionary、壓縮、加密、投影或串流。僅用於可信的測試資料。
+- 整數 API 支援平面 INT32、INT64。原有的 `encode` 寫入必填 INT64、Data Page V1。新增的 `encode_table(&cols, &fields, group_rows, page_rows)` 寫入可含空值的混合整數欄位、V2 和頁面 CRC32。兩者使用未壓縮 PLAIN。
+- `decode_physical(&bytes)` 支援八種實體型別和巢狀欄位。用 `rows()` 取得列數，`columns()` 取得各葉節點的路徑、型別、定義和重複層級、非空值。層級上限為零時對應向量為空。BOOLEAN 在記憶體內每值一個 byte，其餘用 PLAIN，BYTE_ARRAY 保留長度前綴。
+- `encode_physical(&table)` 重寫已解碼的資料和原始 schema。非空表只寫一個 row group、每欄一個 V1 頁面，略去自訂 key-value metadata、統計和索引。此 API 保留 logical type 註記，尚未解釋其語意或重建 shredded Variant 物件。
+- 讀取支援 metadata version 1 / 2、V1 / V2、CRC32、PLAIN、字典、hybrid levels、Delta 整數與位元組陣列、byte stream split、Snappy 和 LZ4_RAW。讀取器要求遞增的 Thrift field id、檔內按 schema 順序排列且不重疊的 chunks。解壓後每頁上限 512 MiB，schema 深度上限 32。尚缺其他壓縮格式、加密、索引篩選和完整格式驗證。僅用於可信測試資料。
 - [plain.rt](parquet/src/plain.rt) 用原生 Rattle 處理 PLAIN 整數，`page_size` 有 AnTT 合約，驗證正值與 signed i32 大小上限。[bounds.rt](parquet/src/bounds.rt) 驗證版本判斷與範圍檢查。其餘模組使用 Rattle 的 `dialect(Rust)`，保留執行期邊界與溢位檢查。Bazel 啟用 Rattle 證明檢查，測試涵蓋所列子集，尚無完整 Parquet 語意的端到端形式化證明。
 
 ## 使用
 
-在 Bazel 的 Rattle target 加上 `//parquet` 和 `@rattle//library/std` 依賴。API 都回傳 `Result<_, &'static str>`。每個欄位用 `Vec<i64>` 擁有資料，欄名須非空且唯一，所有欄長度一致。
+在 Bazel 的 Rattle target 加上 `//parquet` 和 `@rattle//library/std` 依賴。API 都回傳 `Result<_, &'static str>`。整數 API 每個欄位用 `Vec<i64>` 擁有資料，欄名須非空且唯一，所有欄長度一致。
 
 ```rust
 #![dialect(Rust)]
@@ -29,7 +30,7 @@ fn main() {
 }
 ```
 
-讀取 nullable 資料請用 `decode_table(&bytes)`。回傳的 `(cols, fields)` 按欄位位置配對，`fields[i].width` 為原始寬度（4 或 8 bytes）。若 `fields[i].optional` 為真，請檢查 `fields[i].valid[row]`，null 位置的 0 只是占位值。含 optional 欄位的表格上限是 67,108,864 個儲存格。`decode` 與 `decode_into` 遇到實際的 null 會回傳錯誤。
+讀取 nullable 資料請用 `decode_table(&bytes)`。回傳的 `(cols, fields)` 按欄位位置配對，`fields[i].width` 為原始寬度（4 或 8 bytes）。若 `fields[i].optional` 為真，請檢查 `fields[i].valid[row]`，null 位置的 0 只是占位值。讀取表格上限是 67,108,864 個儲存格。`decode` 與 `decode_into` 遇到實際的 null 會回傳錯誤。
 
 需要重用記憶體時可用 `encode_into(&cols, group_rows, page_rows, &mut bytes)` 和 `decode_into(&bytes, &mut cols)`。結果寫入原來的 `Vec`，讀取時依欄位位置重用配置。若操作失敗，輸出可能不完整，請丟棄其內容。
 
@@ -64,7 +65,7 @@ bazel-bin/cli/pqrt read output.parquet decoded.raw 1
 cmp input.raw decoded.raw
 ```
 
-基準數據取自 [PoC 基線](https://github.com/relationalproof/parquet-rt/tree/2f768159bdeffd64d0c8576b778a424f5d70f058)，後續讀取器已擴充。
+[配置器比較](reports/allocators.md) 涵蓋四種條件和五種資料規模。依照[重跑步驟](perf/README.md)使用 `--strict`，任何一組讀取或寫入的中位數未領先就會失敗。效能範圍限未壓縮的必填 INT64。
 
 ## 測試與計時方式
 
