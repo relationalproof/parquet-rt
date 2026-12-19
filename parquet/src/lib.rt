@@ -16,6 +16,8 @@ mod compress;
 pub use compress::Compression;
 mod crc;
 pub mod crypto;
+mod file_reference;
+pub use file_reference::{FileEntry, FileReference};
 mod geo;
 pub use geo::{GeospatialStatistics, BoundingBox};
 mod gzip;

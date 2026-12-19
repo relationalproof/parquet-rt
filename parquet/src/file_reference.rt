@@ -1,0 +1,116 @@
+//! Materialize FILE group leaves in level order without opening any URI.
+use crate::{Leaf, LogicalType, Outcome, PhysicalTable, compact::Reader};
+
+#[derive(Default)]
+pub struct FileReference<'a> {
+    pub uri: Option<&'a str>,
+    pub offset: Option<usize>,
+    pub size: Option<usize>,
+    pub content_type: Option<&'a str>,
+    pub checksum: Option<&'a str>,
+    pub inline: Option<&'a [u8]>,
+}
+
+impl<'a> FileReference<'a> {
+    fn validate(&self) -> Outcome<()> {
+        if self.uri.is_none() {
+            if self.inline.is_none() { return Err("missing FILE source"); }
+            if self.offset.is_some() || self.size.is_some() { return Err("FILE range without URI"); }
+        }
+        if self.offset.is_some() && self.size.is_none() { return Err("FILE offset without size"); }
+        Ok(())
+    }
+
+    /// Prefer inline bytes, including an empty slice. The caller supplies the
+    /// entire external object with its exact URI. No I/O or integrity check.
+    pub fn resolve<'b>(&'b self, external: Option<(&str, &'b [u8])>) -> Outcome<&'b [u8]> {
+        self.validate()?;
+        if let Some(bytes) = self.inline { return Ok(bytes); }
+        let (uri, bytes) = external.ok_or("missing external FILE bytes")?;
+        if self.uri != Some(uri) { return Err("wrong FILE URI"); }
+        let start = self.offset.unwrap_or(0);
+        let n = self.size.unwrap_or(bytes.len());
+        if !crate::bounds::contains(bytes.len(), start, n) { return Err("FILE range outside object"); }
+        Ok(&bytes[start..start+n])
+    }
+}
+
+/// One entry per definition level, including absent parents and empty lists.
+/// A present group has definition level equal to the group's maximum.
+pub struct FileEntry<'a> {
+    pub repetition: u8,
+    pub definition: u8,
+    pub reference: Option<FileReference<'a>>,
+}
+
+fn bytes<'a>(r: &mut Reader<'a>) -> Outcome<&'a [u8]> {
+    let n = u32::from_le_bytes(r.take(4)?.try_into().unwrap());
+    r.take(n as usize)
+}
+
+fn text<'a>(r: &mut Reader<'a>) -> Outcome<Option<&'a str>> {
+    let s = std::str::from_utf8(bytes(r)?).map_err(|_| "invalid FILE UTF-8")?;
+    Ok(if s.is_empty() { None } else { Some(s) })
+}
+
+fn number(r: &mut Reader) -> Outcome<usize> {
+    let v = i64::from_le_bytes(r.take(8)?.try_into().unwrap());
+    if v < 0 { return Err("negative FILE range"); }
+    Ok(v as usize)
+}
+
+fn assign<'a>(entries: &mut [FileEntry<'a>], leaf: &'a Leaf, depth: usize) -> Outcome<()> {
+    if entries.len() != leaf.definitions.len() { return Err("unequal FILE child counts"); }
+    let mut r = Reader::new(&leaf.values);
+    let max = leaf.max_def as u8;
+    for (i, slot) in entries.iter_mut().enumerate() {
+        let d = leaf.definitions[i];
+        if d.min(max - 1) != slot.definition || leaf.repetitions.get(i).copied().unwrap_or(0) != slot.repetition {
+            return Err("inconsistent FILE parent levels");
+        }
+        if d != max { continue; }
+        let entry = slot.reference.as_mut().ok_or("absent FILE group")?;
+        match leaf.path[depth].as_str() {
+            "uri" => entry.uri = text(&mut r)?,
+            "offset" => entry.offset = Some(number(&mut r)?),
+            "size" => entry.size = Some(number(&mut r)?),
+            "content_type" => entry.content_type = text(&mut r)?,
+            "checksum" => entry.checksum = text(&mut r)?,
+            "inline" => entry.inline = Some(bytes(&mut r)?),
+            _ => return Err("unknown FILE child"),
+        }
+    }
+    if r.pos != r.data.len() { return Err("trailing FILE data"); }
+    Ok(())
+}
+
+impl PhysicalTable {
+    /// Borrow FILE fields along an exact schema path. Invalid non-null references
+    /// fail the call. Null groups retain their original parent levels.
+    pub fn file_references(&self, path: &[&str]) -> Outcome<Vec<FileEntry<'_>>> {
+        let depth = path.len();
+        if depth == 0 { return Err("empty FILE path"); }
+        let mut entries = Vec::new();
+        let mut found = false;
+        for leaf in self.columns() {
+            if leaf.path.len() != depth + 1 || !leaf.path.iter().zip(path).all(|(a, b)| a.as_str() == *b)
+                || !matches!(leaf.annotations[depth - 1].logical, Some(LogicalType::File)) { continue; }
+            if !found {
+                let max = leaf.max_def as u8 - 1; // each FILE child is optional
+                for (i, &level) in leaf.definitions.iter().enumerate() {
+                    entries.push(FileEntry {
+                        definition: level.min(max), repetition: leaf.repetitions.get(i).copied().unwrap_or(0),
+                        reference: if level >= max { Some(FileReference::default()) } else { None },
+                    });
+                }
+                found = true;
+            }
+            assign(&mut entries, leaf, depth)?;
+        }
+        if !found { return Err("unknown FILE path"); }
+        for entry in &entries {
+            if let Some(reference) = &entry.reference { reference.validate()?; }
+        }
+        Ok(entries)
+    }
+}

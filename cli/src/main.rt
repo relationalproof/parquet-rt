@@ -397,6 +397,23 @@ fn run() -> Outcome<()> {
         "lz4" => Some(parquet::Compression::Lz4Raw),
         _ => None,
     };
+    if command == "file-entries" && args.len() >= 5 {
+        let file = fs::read(args[2].as_str()).map_err(|_| "cannot read file")?;
+        let table = parquet::decode_physical(&file)?;
+        let path: Vec<_> = args[4..].iter().map(|part| part.as_str()).collect();
+        let mut out = Vec::new();
+        for item in table.file_references(&path)? {
+            out.extend_from_slice(&[item.repetition, item.definition, item.reference.is_some() as u8]);
+            if let Some(entry) = item.reference {
+                for n in [entry.offset, entry.size] { put(&mut out, n.unwrap_or(usize::MAX)); }
+                for s in [entry.uri, entry.content_type, entry.checksum] {
+                    binary_field(&mut out, s.map(|v| v.as_bytes().to_vec()));
+                }
+                binary_field(&mut out, entry.inline.map(|v| v.to_vec()));
+            }
+        }
+        return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write FILE entries");
+    }
     if command == "summarize" && args.len() >= 5 && args.len() % 2 == 1 {
         let mut files = Vec::new();
         for pair in args[3..].chunks(2) {

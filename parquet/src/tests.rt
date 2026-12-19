@@ -560,3 +560,31 @@ fn reject_invalid_encryption_policies_and_short_provider_replies() {
     config.column_keys.push(ColumnKey::Footer);
     assert_eq!(encrypt(&input, &config, &mut provider).unwrap_err(), "signed footer needs separate column keys");
 }
+
+#[test]
+fn resolve_file_byte_ranges() {
+    let mut f = FileReference { uri: Some("relative"), ..FileReference::default() };
+    let object = Some(("relative", &b"abcde"[..]));
+    assert!(f.resolve(None).is_err());
+    assert!(f.resolve(Some(("other", b"abcde"))).is_err());
+    assert_eq!(f.resolve(object).unwrap(), b"abcde");
+    f.size = Some(2);
+    assert_eq!(f.resolve(object).unwrap(), b"ab");
+    f.offset = Some(3);
+    assert_eq!(f.resolve(object).unwrap(), b"de");
+    f.offset = Some(5);
+    assert!(f.resolve(object).is_err());
+    f.size = Some(0);
+    assert_eq!(f.resolve(object).unwrap(), b"");
+    f.offset = Some(usize::MAX);
+    f.size = Some(1);
+    assert!(f.resolve(object).is_err());
+    f.inline = Some(b"");
+    assert_eq!(f.resolve(None).unwrap(), b"");
+    f.inline = Some(b"local");
+    assert_eq!(f.resolve(object).unwrap(), b"local");
+    f.size = None;
+    assert!(f.resolve(None).is_err());
+    f.uri = None;
+    assert!(f.resolve(None).is_err());
+}
