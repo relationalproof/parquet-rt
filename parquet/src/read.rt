@@ -1,7 +1,7 @@
 use crate::{Column, Outcome, compact::Reader};
 
 // Flat required values have no level streams. V2 also records their lengths.
-fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize) -> Outcome<usize> {
+fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize, width: usize) -> Outcome<usize> {
     let kind = r.integer(0, 1, 5)?;
     if kind != 0 && kind != 3 {
         return Err("expected DATA_PAGE v1 or v2");
@@ -26,7 +26,7 @@ fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize) -> Outcome<usiz
         return Err("wrong page header");
     }
     let n = r.integer(0, 1, 5)?;
-    if n > remaining || size != n * 8 {
+    if n > remaining || size != n * width {
         return Err("inconsistent page size");
     }
     if kind == 0 {
@@ -52,20 +52,27 @@ fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize) -> Outcome<usiz
             return Err("page checksum mismatch");
         }
     }
-    let (words, _) = body.as_chunks::<8>();
-    crate::plain::append_values(values, words);
+    if width == 8 {
+        let (words, _) = body.as_chunks::<8>();
+        crate::plain::append_values(values, words);
+    } else {
+        let (words, _) = body.as_chunks::<4>();
+        for &word in words {
+            values.push(i32::from_le_bytes(word) as i64);
+        }
+    }
     Ok(n)
 }
 
-fn chunk(meta: &mut Reader, data: &[u8], col: &mut Column, next: &mut usize, left: usize) -> Outcome<usize> {
+fn chunk(meta: &mut Reader, data: &[u8], col: &mut Column, next: &mut usize, left: usize, width: usize) -> Outcome<usize> {
     let (id, ty) = meta.field(0)?;
     if id != 2 || ty != 6 {
         return Err("external or invalid column chunk");
     }
     meta.number()?; // deprecated file_offset
     meta.required(2, 3, 12)?;
-    if meta.integer(0, 1, 5)? != 2 {
-        return Err("expected INT64");
+    if meta.integer(0, 1, 5)? != width / 4 {
+        return Err("column type differs from schema");
     }
     meta.required(1, 2, 9)?;
     for _ in 0..meta.list(5)? {
@@ -86,7 +93,7 @@ fn chunk(meta: &mut Reader, data: &[u8], col: &mut Column, next: &mut usize, lef
     let offset = meta.integer(7, 9, 6)?;
     meta.end(9, 0)?;
     meta.end(3, 0)?;
-    if offset < *next || offset > data.len() || size > data.len() - offset {
+    if offset < *next || !crate::bounds::contains(data.len(), offset, size) {
         return Err("overlapping or truncated column chunk");
     }
     *next = offset + size;
@@ -94,7 +101,7 @@ fn chunk(meta: &mut Reader, data: &[u8], col: &mut Column, next: &mut usize, lef
     let mut count = 0;
     // Empty pages can occur anywhere. The header still consumes bytes.
     while pages.pos < size {
-        count += page(&mut pages, &mut col.values, n - count)?;
+        count += page(&mut pages, &mut col.values, n - count, width)?;
     }
     if count != n {
         return Err("incomplete column chunk");
@@ -102,7 +109,7 @@ fn chunk(meta: &mut Reader, data: &[u8], col: &mut Column, next: &mut usize, lef
     Ok(n)
 }
 
-fn schema(meta: &mut Reader, cols: &mut Vec<Column>) -> Outcome<()> {
+fn schema(meta: &mut Reader, cols: &mut Vec<Column>) -> Outcome<Vec<usize>> {
     meta.required(1, 2, 9)?;
     let count = meta.list(12)?;
     if count < 2 {
@@ -114,11 +121,14 @@ fn schema(meta: &mut Reader, cols: &mut Vec<Column>) -> Outcome<()> {
         return Err("nested schema");
     }
     meta.end(5, 0)?;
+    let mut widths = Vec::new();
     cols.truncate(count - 1);
     for i in 0..count - 1 {
-        if meta.integer(0, 1, 5)? != 2 || meta.integer(1, 3, 5)? != 0 {
-            return Err("expected required INT64");
+        let typ = meta.integer(0, 1, 5)?;
+        if (typ != 1 && typ != 2) || meta.integer(1, 3, 5)? != 0 {
+            return Err("expected required INT32 or INT64");
         }
+        widths.push(typ * 4);
         meta.required(3, 4, 8)?;
         let name = std::str::from_utf8(meta.binary()?).map_err(|_| "invalid UTF-8")?;
         if name.is_empty() || cols[..i].iter().any(|c| c.name.as_str() == name) {
@@ -143,7 +153,7 @@ fn schema(meta: &mut Reader, cols: &mut Vec<Column>) -> Outcome<()> {
             cols.push(Column { name: name.to_string(), values: Vec::new() });
         }
     }
-    Ok(())
+    Ok(widths)
 }
 
 /// Read a complete in-memory file into owned columns in schema order.
@@ -169,10 +179,10 @@ pub fn decode_into(file: &[u8], cols: &mut Vec<Column>) -> Outcome<()> {
     if !crate::bounds::known_version(meta.integer(0, 1, 5)?) {
         return Err("unsupported file version");
     }
-    schema(&mut meta, cols)?;
+    let widths = schema(&mut meta, cols)?;
     let rows = meta.integer(2, 3, 6)?;
     // Bound all column allocations by the total available PLAIN payload.
-    if rows > (start - 4) / 8 / cols.len() {
+    if rows > (start - 4) / 4 / cols.len() {
         return Err("impossible row count");
     }
     for col in cols.iter_mut() {
@@ -186,8 +196,8 @@ pub fn decode_into(file: &[u8], cols: &mut Vec<Column>) -> Outcome<()> {
         if meta.list(12)? != cols.len() {
             return Err("wrong column count");
         }
-        for col in cols.iter_mut() {
-            chunk(&mut meta, data, col, &mut next, left)?;
+        for (col, &width) in cols.iter_mut().zip(&widths) {
+            chunk(&mut meta, data, col, &mut next, left, width)?;
         }
         meta.integer(1, 2, 6)?;
         let count = meta.integer(2, 3, 6)?;

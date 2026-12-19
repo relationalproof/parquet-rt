@@ -8,3 +8,11 @@ pub fn known_version(v: usize) -> bool
 {
     v == 1 || v == 2
 }
+
+/// Keep offset addition in bounds even when a malformed header claims a huge size.
+#[total]
+pub fn contains(limit: usize, offset: usize, size: usize) -> bool
+    ensures { result ≡ true ↔ (offset + size ≤ limit) }
+{
+    offset <= limit && size <= limit - offset
+}

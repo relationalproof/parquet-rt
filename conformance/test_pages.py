@@ -60,3 +60,13 @@ class Pages(unittest.TestCase):
                 path.write_bytes(data)
                 with self.assertRaisesRegex(ValueError, "page checksum mismatch"):
                     decode(path)
+
+    def test_apache_int32_checksums(self):
+        import pyarrow.parquet as pq
+        path = CORPUS / "data/datapage_v1-uncompressed-checksum.parquet"
+        table = pq.read_table(path, page_checksum_verification=True)
+        self.assertEqual(table.shape, (5120, 2))
+        expected = b"".join(struct.pack("<5120q", *col.to_pylist()) for col in table.columns)
+        self.assertEqual(decode(path), expected)
+        with self.assertRaisesRegex(ValueError, "page checksum mismatch"):
+            decode(CORPUS / "data/datapage_v1-corrupt-checksum.parquet")

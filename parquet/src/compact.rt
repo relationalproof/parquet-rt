@@ -13,7 +13,7 @@ impl<'a> Reader<'a> {
     }
 
     pub fn take(&mut self, n: usize) -> Outcome<&'a [u8]> {
-        if n > self.data.len() - self.pos {
+        if !crate::bounds::contains(self.data.len(), self.pos, n) {
             return Err("truncated input");
         }
         let start = self.pos;
@@ -58,7 +58,7 @@ impl<'a> Reader<'a> {
     fn list_header(&mut self) -> Outcome<(usize, u8)> {
         let b = self.byte()?;
         let n = if b >= 240 { self.varint()? } else { (b >> 4) as usize };
-        if n > self.data.len() - self.pos {
+        if !crate::bounds::contains(self.data.len(), self.pos, n) {
             return Err("impossible list length");
         }
         Ok((n, b & 15))
