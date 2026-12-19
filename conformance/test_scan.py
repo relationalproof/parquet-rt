@@ -1,4 +1,4 @@
-"""Selective signed-integer scan checks, including proof of page skipping."""
+"""Selective integer scan checks, including proof of page skipping."""
 from pathlib import Path
 import struct
 import subprocess
@@ -14,10 +14,10 @@ from conformance.test_page_index import modify, region
 from conformance.test_pages import PQR
 
 
-def scan(src, column, low, high, bloom=None):
+def scan(src, column, low, high, bloom=None, *, kind="scan"):
     dst = src.parent / "rows"
     dst.unlink(missing_ok=True)
-    result = subprocess.run([PQR, "scan", src, dst, str(column), str(low), str(high)],
+    result = subprocess.run([PQR, kind, src, dst, str(column), str(low), str(high)],
                             capture_output=True, timeout=5)
     if result.returncode == 1 and not dst.exists():
         raise ValueError(result.stderr.decode().strip())
@@ -26,7 +26,7 @@ def scan(src, column, low, high, bloom=None):
     groups, decoded, skipped = struct.unpack_from("<QQQ", data)
     if bloom is not None and bloom != groups:
         raise AssertionError(f"expected {bloom} Bloom skips, got {groups}")
-    return decoded, skipped, list(struct.iter_unpack("<Qq", data[24:]))
+    return decoded, skipped, list(struct.iter_unpack("<QQ" if kind == "scan-unsigned" else "<Qq", data[24:]))
 
 
 class Scan(unittest.TestCase):
@@ -53,6 +53,86 @@ class Scan(unittest.TestCase):
                             self.assertGreater(skipped, 0)
                             if high == -1:
                                 self.assertEqual(decoded, 0)
+
+    def test_unsigned_scan(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "input"
+            types = [pa.uint8(), pa.uint16(), pa.uint32(), pa.uint64()]
+            arrays = {}
+            for typ in types:
+                mid = 1 << (typ.bit_width - 1)
+                values = ([None] * 32 + [0, 1, 2, None] * 16 +
+                          [mid - 1, None, mid, mid + 1] * 16 + [2 * mid - 1] * 64)
+                arrays[str(typ)] = pa.array(values * 2, typ)
+            table = pa.table(arrays)
+            for version, dictionary, indexed in (("1.0", True, True), ("2.0", False, True),
+                                                  ("1.0", False, False), ("2.0", True, False)):
+                pq.write_table(table, src, data_page_version=version, write_page_index=indexed,
+                               use_dictionary=dictionary, write_page_checksum=True,
+                               compression="snappy", row_group_size=224, data_page_size=32,
+                               write_batch_size=16, store_schema=False)
+                oracle = pq.read_table(src, page_checksum_verification=True)
+                for col, typ in enumerate(types):
+                    mid = 1 << (typ.bit_width - 1)
+                    for lo, hi in ((0, 0), (mid-1, mid+1), (2*mid-1, 2*mid-1), (0, 2**64-1)):
+                        with self.subTest(typ=typ, version=version, indexed=indexed, lo=lo, hi=hi):
+                            decoded, skipped, matches = scan(src, col, lo, hi, kind="scan-unsigned")
+                            self.assertEqual(matches, [(i, v) for i, v in enumerate(oracle[col].to_pylist())
+                                                       if v is not None and lo <= v <= hi])
+                            self.assertGreater(decoded, 0)
+                            if indexed and lo == 2*mid-1:
+                                self.assertGreater(skipped, 0)
+                            if not indexed:
+                                self.assertEqual(skipped, 0)
+
+    def test_unsigned_scan_rewrites(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / "input", Path(d) / "output"
+            for typ in (pa.uint32(), pa.uint64()):
+                top = (1 << typ.bit_width) - 1
+                values = [None] * 3 + [0, 1, 2, 3, top, None, top-1, None, top-1]
+                pq.write_table(pa.table({"u": pa.array(values, typ)}), src, store_schema=False,
+                               write_statistics=False)
+                original = src.read_bytes()
+                for annotation in ("logicalType", "converted_type"):
+                    meta = footer(original)
+                    setattr(meta.schema[1], annotation, None)
+                    src.write_bytes(replace_footer(original, meta))
+                    for enc in ("plain", "dict", "delta", "split"):
+                        with self.subTest(typ=typ, removed=annotation, enc=enc):
+                            run(PQR, "physical-indexed", src, dst, enc, "snappy", "3")
+                            self.assertEqual(scan(dst, 0, top, top, kind="scan-unsigned"),
+                                             (1, 3, [(7, top)]))
+                            self.assertEqual(scan(dst, 0, top-1, top, kind="scan-unsigned"),
+                                             (2, 2, [(7, top), (9, top-1), (11, top-1)]))
+                            self.assertEqual(scan(dst, 0, 0, 0, kind="scan-unsigned"), (1, 3, [(3, 0)]))
+                            data = dst.read_bytes()
+                            no_order = footer(data)
+                            no_order.column_orders = None
+                            dst.write_bytes(replace_footer(data, no_order))
+                            self.assertEqual(scan(dst, 0, top, top, kind="scan-unsigned"),
+                                             (4, 0, [(7, top)]))
+
+    def test_unsigned_scan_guardrails(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "input"
+            pq.write_table(pa.table({"u": pa.array([0, 2**32-1], pa.uint32()), "i": [1, 2]}),
+                           src, write_page_index=True)
+            for col, lo, hi in ((1, 0, 1), (0, 1, 0), (0, -1, 0), (0, 0, 2**64)):
+                with self.assertRaises(ValueError):
+                    scan(src, col, lo, hi, kind="scan-unsigned")
+            self.assertEqual(scan(src, 0, 2**32, 2**64-1, kind="scan-unsigned"), (0, 1, []))
+            data = src.read_bytes()
+            def reverse(index):
+                index.min_values, index.max_values = index.max_values, index.min_values
+            src.write_bytes(modify(data, "column_index", reverse))
+            with self.assertRaisesRegex(ValueError, "reversed page bounds"):
+                scan(src, 0, 0, 2**32-1, kind="scan-unsigned")
+            meta = footer(data)
+            meta.schema[1].converted_type = 17
+            src.write_bytes(replace_footer(data, meta))
+            with self.assertRaisesRegex(ValueError, "unsupported integer annotation"):
+                scan(src, 0, 0, 1, kind="scan-unsigned")
 
     def test_skip_crc_only_for_pruned_pages(self):
         with tempfile.TemporaryDirectory() as d:

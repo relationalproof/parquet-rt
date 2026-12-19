@@ -65,6 +65,18 @@ fn put(out: &mut Vec<u8>, v: usize) {
     out.extend_from_slice(&(v as u64).to_le_bytes());
 }
 
+fn scan_output<T>(matches: parquet::Matches<T>, bytes: fn(T) -> [u8; 8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    put(&mut out, matches.bloom_skipped_groups);
+    put(&mut out, matches.decoded_pages);
+    put(&mut out, matches.skipped_pages);
+    for (row, value) in matches.rows.into_iter().zip(matches.values) {
+        put(&mut out, row);
+        out.extend_from_slice(&bytes(value));
+    }
+    out
+}
+
 fn counts(out: &mut Vec<u8>, list: Option<Vec<usize>>) {
     if let Some(items) = list {
         put(out, items.len());
@@ -393,19 +405,18 @@ fn run() -> Outcome<()> {
         };
         return fs::write(args[3].as_str(), &output[..]).map_err(|_| "cannot write output");
     }
-    if args.len() == 7 && args[1] == "scan" {
+    if args.len() == 7 && matches!(args[1].as_str(), "scan" | "scan-unsigned") {
         let data = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
-        let low = args[5].parse::<i64>().map_err(|_| "invalid lower bound")?;
-        let high = args[6].parse::<i64>().map_err(|_| "invalid upper bound")?;
-        let matches = parquet::scan_range(&data, number(&args[4])?, low, high)?;
-        let mut out = Vec::new();
-        put(&mut out, matches.bloom_skipped_groups);
-        put(&mut out, matches.decoded_pages);
-        put(&mut out, matches.skipped_pages);
-        for (i, &value) in matches.values.iter().enumerate() {
-            put(&mut out, matches.rows[i]);
-            out.extend_from_slice(&value.to_le_bytes());
-        }
+        let column = number(&args[4])?;
+        let out = if args[1] == "scan-unsigned" {
+            let low = args[5].parse::<u64>().map_err(|_| "invalid lower bound")?;
+            let high = args[6].parse::<u64>().map_err(|_| "invalid upper bound")?;
+            scan_output(parquet::scan_unsigned_range(&data, column, low, high)?, u64::to_le_bytes)
+        } else {
+            let low = args[5].parse::<i64>().map_err(|_| "invalid lower bound")?;
+            let high = args[6].parse::<i64>().map_err(|_| "invalid upper bound")?;
+            scan_output(parquet::scan_range(&data, column, low, high)?, i64::to_le_bytes)
+        };
         return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write scan");
     }
     if args.len() == 6 && args[1] == "index-page" {

@@ -1,15 +1,34 @@
-//! Indexed range predicates over one flat signed integer leaf.
+//! Indexed range predicates over one flat integer leaf.
 use crate::{ColumnIndex, Field, Outcome, compact::Reader, wire::Chunk};
 
 #[derive(Default)]
-pub struct Matches {
+pub struct Matches<T = i64> {
     /// Zero-based positions in the complete file, in row order.
     pub rows: Vec<usize>,
-    pub values: Vec<i64>,
+    pub values: Vec<T>,
     pub decoded_pages: usize,
     /// Skipped by page bounds. Excludes groups rejected by Bloom filters.
     pub skipped_pages: usize,
     pub bloom_skipped_groups: usize,
+}
+
+// The integer page decoder sign-extends INT32. Interpret both the bounds
+// and candidate values in the requested domain before comparing them.
+trait Value: Copy + Ord + Default {
+    fn decode(raw: i64, width: usize) -> Self;
+    fn bytes(self) -> [u8; 8];
+}
+
+impl Value for i64 {
+    fn decode(raw: i64, _: usize) -> Self { raw }
+    fn bytes(self) -> [u8; 8] { self.to_le_bytes() }
+}
+
+impl Value for u64 {
+    fn decode(raw: i64, width: usize) -> Self {
+        if width == 4 { raw as u32 as u64 } else { raw as u64 }
+    }
+    fn bytes(self) -> [u8; 8] { self.to_le_bytes() }
 }
 
 fn integer(bytes: &[u8], width: usize) -> Outcome<i64> {
@@ -20,23 +39,24 @@ fn integer(bytes: &[u8], width: usize) -> Outcome<i64> {
     }
 }
 
-fn excludes(index: &ColumnIndex, i: usize, width: usize, n: usize, low: i64, high: i64) -> Outcome<bool> {
+fn excludes<T: Value>(index: &ColumnIndex, i: usize, width: usize, n: usize, low: T, high: T) -> Outcome<bool> {
     if let Some(counts) = &index.null_counts {
         if counts[i] > n || (counts[i] == n) != index.null_pages[i] {
             return Err("inconsistent null page");
         }
     }
     if index.null_pages[i] { return Ok(true); }
-    let min = integer(index.min[i], width)?;
-    let max = integer(index.max[i], width)?;
+    let min = T::decode(integer(index.min[i], width)?, width);
+    let max = T::decode(integer(index.max[i], width)?, width);
     if max < min { return Err("reversed page bounds"); }
     Ok(high < min || low > max)
 }
 
-impl Matches {
-    fn collect(&mut self, values: &[i64], field: &Field, base: usize, low: i64, high: i64) {
+impl<T> Matches<T> {
+    fn collect(&mut self, values: &[i64], field: &Field, base: usize, low: T, high: T) where T: Value {
         self.decoded_pages += 1;
-        for (i, &value) in values.iter().enumerate() {
+        for (i, &raw) in values.iter().enumerate() {
+            let value = T::decode(raw, field.width);
             if (!field.optional || field.valid[i]) && value >= low && value <= high {
                 self.rows.push(base + i);
                 self.values.push(value);
@@ -54,13 +74,27 @@ pub(crate) fn signed(label: &crate::Annotation) -> bool {
 /// every candidate value. CRCs are checked only for pages actually read.
 /// Use the full reader when validating a file or dealing with untrusted stats.
 pub fn scan_range(file: &[u8], column: usize, low: i64, high: i64) -> Outcome<Matches> {
+    scan(file, column, low, high, |leaf| signed(&leaf.annotations[0]))
+}
+
+/// Inclusive UINT8, UINT16, UINT32 or UINT64 range. Accept modern and
+/// legacy unsigned annotations. Bounds and results span the full u64 domain.
+pub fn scan_unsigned_range(file: &[u8], column: usize, low: u64, high: u64) -> Outcome<Matches<u64>> {
+    scan(file, column, low, high, |leaf| {
+        matches!(crate::logical::label(leaf), Some(crate::LogicalType::Integer { signed: false, .. })) &&
+            matches!(leaf.annotations[0].converted, None | Some(11..=14))
+    })
+}
+
+fn scan<T: Value>(file: &[u8], column: usize, low: T, high: T,
+                  accepts: fn(&crate::Leaf) -> bool) -> Outcome<Matches<T>> {
     if low > high { return Err("reversed range"); }
     let meta = crate::metadata(file)?;
     let leaf = meta.schema.get(column).ok_or("unknown scan column")?;
     if leaf.path.len() != 1 || leaf.max_rep != 0 || (leaf.typ != 1 && leaf.typ != 2) {
-        return Err("expected flat signed integer");
+        return Err("expected flat integer");
     }
-    if !signed(&leaf.annotations[0]) {
+    if !accepts(leaf) {
         return Err("unsupported integer annotation");
     }
     if meta.rows > 67108864 { return Err("too many scan rows"); }
@@ -77,7 +111,7 @@ pub fn scan_range(file: &[u8], column: usize, low: i64, high: i64) -> Outcome<Ma
             if let Some(filter) = info.bloom_filter(file)? {
                 // A negative result excludes the group. Positives still need
                 // an exact value comparison, even if the bitset is saturated.
-                if !filter.might_contain(&low.to_le_bytes()[..field.width]) {
+                if !filter.might_contain(&low.bytes()[..field.width]) {
                     result.bloom_skipped_groups += 1;
                     base += group.rows;
                     continue;
