@@ -335,10 +335,10 @@ pub fn encode_physical_as(table: &PhysicalTable, preferred: crate::Encoding) -> 
             int(&mut out, 0x15, encoding);
             out.extend_from_slice(&[0x15, 6, 0x15, 6, 0, 0]);
             out.extend_from_slice(&body);
-            chunk_meta(&mut footer, &leaf.path, leaf.typ, count, ChunkMeta {
+            chunk_meta(&mut footer, &leaf.path, leaf.typ, count, &ChunkMeta {
                 offset, size: out.len() - offset, codec: crate::Compression::Uncompressed,
                 saved: 0, encoding, dict_size,
-            });
+            }, None);
         }
         int(&mut footer, 0x16, out.len() - 4);
         int(&mut footer, 0x16, table.rows);

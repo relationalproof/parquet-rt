@@ -80,8 +80,9 @@ RLE examples include hybrid repetition and definition levels. Annotation links
 cover schema parsing, physical-type checks and preservation during rewrite.
 They do not establish logical value conversion, validation of individual
 values, all container layouts, or all combinations.
-Column orders are parsed as tags. Bloom and page index checks cover metadata
-locations and bounds only. They do not test pruning or ordering comparisons.
+Column orders are parsed as tags. Reader checks for Bloom and page indexes cover
+locations and bounds. The V2 integer writer test verifies page bounds, counts and
+offsets with arrow-rs. Neither direction tests pruning or ordering comparisons.
 
 | Item | Reader evidence | Writer evidence |
 |---|---|---|

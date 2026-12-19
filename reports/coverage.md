@@ -1,7 +1,7 @@
 # Feature evidence
 
 Reference [parquet-format 2.14.0](https://github.com/apache/parquet-format/blob/04d56f291ff963e98bc37ab8100e2fc133ff583c/src/main/thrift/parquet.thrift).
-64 read and 52 write entries have passing examples
+64 read and 56 write entries have passing examples
 among 87 tracked items. Each link covers the **tested subset** only.
 A dash means no positive claim. Counts include legacy features and do not
 measure a percentage of the full standard. See [scope](../README.md).
@@ -12,8 +12,9 @@ RLE examples include hybrid repetition and definition levels. Annotation links
 cover schema parsing, physical-type checks and preservation during rewrite.
 They do not establish logical value conversion, validation of individual
 values, all container layouts, or all combinations.
-Column orders are parsed as tags. Bloom and page index checks cover metadata
-locations and bounds only. They do not test pruning or ordering comparisons.
+Column orders are parsed as tags. Reader checks for Bloom and page indexes cover
+locations and bounds. The V2 integer writer test verifies page bounds, counts and
+offsets with arrow-rs. Neither direction tests pruning or ordering comparisons.
 
 | Item | Reader evidence | Writer evidence |
 |---|---|---|
@@ -90,7 +91,7 @@ locations and bounds only. They do not test pruning or ordering comparisons.
 | `PageType.INDEX_PAGE` | — | — |
 | `PageType.DICTIONARY_PAGE` | [test_dictionary](../conformance/test_encodings.py) | [test_write_encodings](../conformance/test_physical.py) |
 | `PageType.DATA_PAGE_V2` | [test_empty_pages](../conformance/test_pages.py) | [test_write_table](../conformance/test_writer.py) |
-| `ColumnOrder.TYPE_ORDER` | [test_footer_details](../conformance/test_metadata.py) | — |
+| `ColumnOrder.TYPE_ORDER` | [test_footer_details](../conformance/test_metadata.py) | [test_write_indexes](../conformance/test_writer.py) |
 | `ColumnOrder.IEEE_754_TOTAL_ORDER` | [test_column_orders](../conformance/test_metadata.py) | — |
 | `ColumnOrder.INT96_TIMESTAMP_ORDER` | [test_column_orders](../conformance/test_metadata.py) | — |
 | `EncryptionAlgorithm.AES_GCM_V1` | — | — |
@@ -98,9 +99,9 @@ locations and bounds only. They do not test pruning or ordering comparisons.
 | `FileMetaData.version` | [test_file_version](../conformance/test_wire.py) | [test_file_version](../conformance/test_wire.py) |
 | `FileMetaData.row_groups` | [test_generated_tables](../conformance/test_wire.py) | [test_generated_tables](../conformance/test_wire.py) |
 | `PageHeader.crc` | [test_checksum](../conformance/test_pages.py) | [test_write_table](../conformance/test_writer.py) |
-| `ColumnMetaData.statistics` | [test_footer_details](../conformance/test_metadata.py) | — |
+| `ColumnMetaData.statistics` | [test_footer_details](../conformance/test_metadata.py) | [test_write_indexes](../conformance/test_writer.py) |
 | `ColumnMetaData.bloom_filter_offset` | [test_bloom_location](../conformance/test_metadata.py) | — |
-| `ColumnChunk.column_index_offset` | [test_footer_details](../conformance/test_metadata.py) | — |
-| `ColumnChunk.offset_index_offset` | [test_footer_details](../conformance/test_metadata.py) | — |
+| `ColumnChunk.column_index_offset` | [test_footer_details](../conformance/test_metadata.py) | [test_write_indexes](../conformance/test_writer.py) |
+| `ColumnChunk.offset_index_offset` | [test_footer_details](../conformance/test_metadata.py) | [test_write_indexes](../conformance/test_writer.py) |
 | `RowGroup.sorting_columns` | [test_footer_details](../conformance/test_metadata.py) | — |
 | `SchemaElement.field_id` | [test_schema_annotations](../conformance/test_annotations.py) | [test_schema_annotations](../conformance/test_annotations.py) |

@@ -1,0 +1,152 @@
+//! Signed integer statistics and Parquet page indexes for the V2 writer.
+use crate::{Column, Compression, Field, Outcome, write::{self, ChunkMeta, int, varint}};
+
+pub struct Bounds {
+    pub nulls: usize,
+    pub min: i64,
+    pub max: i64,
+}
+
+impl Bounds {
+    pub fn empty() -> Self { Self { nulls: 0, min: i64::MAX, max: i64::MIN } }
+
+    fn bound(&self, out: &mut Vec<u8>, width: usize, upper: bool) {
+        if self.min > self.max {
+            out.push(0);
+        } else {
+            out.push(width as u8);
+            let v = if upper { self.max } else { self.min };
+            out.extend_from_slice(&v.to_le_bytes()[..width]);
+        }
+    }
+}
+
+struct Page {
+    bounds: Bounds,
+    offset: usize,
+    size: usize,
+    first: usize,
+}
+
+struct Chunk {
+    pages: Vec<Page>,
+    meta: ChunkMeta,
+}
+
+pub struct Index {
+    bounds: Bounds,
+    column: (usize, usize),
+    offset: (usize, usize),
+}
+
+impl Index {
+    pub fn statistics(&self, out: &mut Vec<u8>, width: usize) {
+        out.push(0x3c); // field 12 after data_page_offset
+        int(out, 0x36, self.bounds.nulls);
+        if self.bounds.min <= self.bounds.max {
+            out.push(0x28);
+            self.bounds.bound(out, width, true);
+            out.push(0x18);
+            self.bounds.bound(out, width, false);
+            out.extend_from_slice(&[0x11, 0x11]); // both bounds exact
+        }
+        out.push(0);
+    }
+
+    pub fn locations(&self, out: &mut Vec<u8>) {
+        int(out, 0x16, self.offset.0);
+        int(out, 0x15, self.offset.1);
+        int(out, 0x16, self.column.0);
+        int(out, 0x15, self.column.1);
+    }
+}
+
+fn list(out: &mut Vec<u8>, n: usize, ty: u8) {
+    out.push(0x19);
+    out.push(((n.min(15) as u8) << 4) | ty);
+    if n >= 15 { varint(out, n); }
+}
+
+fn indexes(out: &mut Vec<u8>, pages: &[Page], width: usize) -> Outcome<Index> {
+    let mut bounds = Bounds::empty();
+    let start = out.len();
+    list(out, pages.len(), 1); // null_pages
+    for p in pages {
+        out.push(if p.bounds.min > p.bounds.max { 1 } else { 2 });
+        bounds.min = bounds.min.min(p.bounds.min);
+        bounds.max = bounds.max.max(p.bounds.max);
+        bounds.nulls += p.bounds.nulls;
+    }
+    for upper in [false, true] {
+        list(out, pages.len(), 8);
+        for p in pages { p.bounds.bound(out, width, upper); }
+    }
+    int(out, 0x15, 0); // UNORDERED
+    list(out, pages.len(), 6);
+    for p in pages { varint(out, 2 * p.bounds.nulls); }
+    out.push(0);
+    let split = out.len();
+    write::structs(out, pages.len());
+    for p in pages {
+        int(out, 0x16, p.offset);
+        int(out, 0x15, p.size);
+        int(out, 0x16, p.first);
+        out.push(0);
+    }
+    out.push(0);
+    if split - start > 0x7fffffff || out.len() - split > 0x7fffffff {
+        return Err("page index too large");
+    }
+    Ok(Index { bounds, column: (start, split - start), offset: (split, out.len() - split) })
+}
+
+pub fn write(out: &mut Vec<u8>, footer: &mut Vec<u8>, cols: &[Column], fields: &[Field],
+             group_rows: usize, page_rows: usize, codec: Compression) -> Outcome<()> {
+    // Keep the indexes together after all column chunks. Their absolute
+    // file offsets are known before we serialize each ColumnChunk.
+    let rows = cols[0].values.len();
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    while start < rows {
+        let count = group_rows.min(rows - start);
+        for (col, field) in cols.iter().zip(fields) {
+            let offset = out.len();
+            let mut pages = Vec::new();
+            let mut first = 0;
+            let mut saved = 0;
+            for values in col.values[start..start + count].chunks(page_rows) {
+                let begin = out.len();
+                let mut bounds = Bounds::empty();
+                saved += write::page_v2(out, values, field, start + first, codec, &mut bounds)?;
+                let size = out.len() - begin;
+                if size > 0x7fffffff { return Err("page location too large"); }
+                pages.push(Page { bounds, offset: begin, size, first });
+                first += values.len();
+            }
+            let meta = ChunkMeta { offset, size: out.len() - offset, saved, codec, encoding: 0, dict_size: 0 };
+            chunks.push(Chunk { pages, meta });
+        }
+        start += count;
+    }
+    start = 0;
+    for group in chunks.chunks(cols.len()) {
+        let count = group_rows.min(rows - start);
+        write::structs(footer, cols.len());
+        let mut size = 0;
+        for (i, chunk) in group.iter().enumerate() {
+            let width = fields[i].width;
+            let index = indexes(out, &chunk.pages, width)?;
+            size += chunk.meta.size + chunk.meta.saved;
+            write::chunk_meta(footer, std::slice::from_ref(&cols[i].name), width / 4, count, &chunk.meta, Some(&index));
+        }
+        int(footer, 0x16, size);
+        int(footer, 0x16, count);
+        footer.push(0);
+        start += count;
+    }
+    let pos = footer.len();
+    write::structs(footer, cols.len());
+    footer[pos] = 0x39; // FileMetaData.column_orders
+    for _ in cols { footer.extend_from_slice(&[0x1c, 0, 0]); }
+    Ok(())
+}

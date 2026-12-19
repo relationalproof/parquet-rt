@@ -48,3 +48,32 @@ class Writer(unittest.TestCase):
                 self.assertTrue(pq.read_table(dst, page_checksum_verification=True).equals(table))
                 self.assertEqual(duckdb.read_parquet(str(dst)).fetchall(),
                                  list(zip(*[col.to_pylist() for col in table.columns])))
+
+    def test_write_indexes(self):
+        from bench import RS
+        from conformance.test_metadata import metadata
+        with tempfile.TemporaryDirectory() as folder:
+            src, dst = Path(folder) / "src.parquet", Path(folder) / "dst.parquet"
+            table = integers()
+            pq.write_table(table, src)
+            for mode, group_size, page_size in [("rewrite", 257, 63), ("snappy", 1024, 256)]:
+                subprocess.run([PQR, mode, src, dst], check=True)
+                info = pq.ParquetFile(dst).metadata
+                self.assertEqual(metadata(dst)[1], [1] * len(table.columns))
+                expected_pages = []
+                for g in range(info.num_row_groups):
+                    group = table.slice(g * group_size, group_size)
+                    for c, col in enumerate(group.columns):
+                        values = col.to_pylist()
+                        valid = [x for x in values if x is not None]
+                        stats = info.row_group(g).column(c).statistics
+                        self.assertEqual(stats.min, min(valid, default=None))
+                        self.assertEqual(stats.max, max(valid, default=None))
+                        self.assertEqual(stats.null_count, values.count(None))
+                        for first in range(0, len(values), page_size):
+                            page = values[first:first + page_size]
+                            present = [x for x in page if x is not None]
+                            low, high = min(present, default="null"), max(present, default="null")
+                            expected_pages.append(f"{g} {c} {first} {page.count(None)} {low} {high}")
+                pages = subprocess.check_output([RS, "indexes", dst], text=True).splitlines()
+                self.assertEqual(pages, expected_pages)

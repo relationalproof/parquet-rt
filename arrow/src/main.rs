@@ -249,9 +249,53 @@ fn check_layout(data: Bytes, rows: usize, cols: usize, group: usize, page: usize
     }
 }
 
+fn print_indexes(data: Bytes) {
+    use parquet::file::{
+        page_index::column_index::ColumnIndexMetaData as Index,
+        serialized_reader::ReadOptionsBuilder,
+    };
+    let options = ReadOptionsBuilder::new().with_page_index().build();
+    let file = SerializedFileReader::new_with_options(data, options).unwrap();
+    let meta = file.metadata();
+    let indexes = meta.page_index().unwrap();
+    for g in 0..meta.num_row_groups() {
+        for c in 0..meta.row_group(g).num_columns() {
+            let col = indexes.column_index(g, c).unwrap();
+            let pages = indexes.offset_index(g, c).unwrap().page_locations();
+            assert_eq!(pages.len(), col.num_pages() as usize);
+            let chunk = meta.row_group(g).column(c);
+            let mut pos = chunk.data_page_offset();
+            for (i, p) in pages.iter().enumerate() {
+                assert_eq!(pos, p.offset);
+                pos += i64::from(p.compressed_page_size);
+                let (min, max) = match col {
+                    Index::INT32(v) => (
+                        v.min_value(i).copied().map(i64::from),
+                        v.max_value(i).copied().map(i64::from),
+                    ),
+                    Index::INT64(v) => (v.min_value(i).copied(), v.max_value(i).copied()),
+                    _ => panic!("expected integer page"),
+                };
+                let value = |v: Option<i64>| v.map_or_else(|| "null".to_owned(), |x| x.to_string());
+                println!(
+                    "{g} {c} {} {} {} {}",
+                    p.first_row_index,
+                    col.null_count(i).unwrap(),
+                    value(min),
+                    value(max)
+                );
+            }
+            assert_eq!(pos, chunk.data_page_offset() + chunk.compressed_size());
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let input = Bytes::from(fs::read(&args[2]).unwrap());
+    if args[1] == "indexes" {
+        return print_indexes(input);
+    }
     if args[1] == "check" {
         let param = |i: usize| args[i].parse::<usize>().unwrap();
         return check_layout(input, param(3), param(4), param(5), param(6));
