@@ -167,3 +167,107 @@ class PhysicalV2(unittest.TestCase):
                 dst.write_bytes(damaged)
                 with self.assertRaisesRegex(ValueError, "checksum mismatch"):
                     scan(dst, 0, 109, 109)
+
+    def check_multiple(self, file, table, enc, limit, indexed):
+        data = file.read_bytes()
+        base = 0
+        for g in footer(data).row_groups:
+            pos = g.file_offset
+            group_raw = 0
+            for i, chunk in enumerate(g.columns):
+                col = chunk.meta_data
+                observed, locations, lengths = [], [], []
+                start = pos
+                raw = count = 0
+                code = ENCODINGS[enc][i]
+                if code == 8:
+                    self.assertEqual(col.dictionary_page_offset, pos)
+                    h, n = parse(spec.PageHeader, data[pos:pos+256])
+                    self.assertEqual(h.type, 2)
+                    observed.append((2, h.dictionary_page_header.encoding))
+                    body = data[pos+n:pos+n+h.compressed_page_size]
+                    self.assertEqual(h.crc & 0xffffffff, zlib.crc32(body))
+                    raw += n+h.uncompressed_page_size
+                    pos += n+len(body)
+                else:
+                    self.assertIsNone(col.dictionary_page_offset)
+                self.assertEqual(pos, col.data_page_offset)
+                for first in range(0, g.num_rows, limit):
+                    h, n = parse(spec.PageHeader, data[pos:])
+                    p = h.data_page_header_v2
+                    self.assertEqual((h.type, p.encoding, p.statistics), (3, code, None))
+                    size = n+h.compressed_page_size
+                    locations.append((pos, size, first))
+                    body = data[pos+n:pos+size]
+                    self.assertEqual(h.crc & 0xffffffff, zlib.crc32(body))
+                    raw += n+h.uncompressed_page_size
+                    pos += size
+                    observed.append((3, code))
+                    count += p.num_values
+                    rows = min(limit, g.num_rows-first)
+                    self.assertEqual(p.num_rows, rows)
+                    r, d = p.repetition_levels_byte_length, p.definition_levels_byte_length
+                    defs = level_stream(body[r:r+d], 3 if i == 8 else 1, p.num_values)
+                    column = table[i].slice(base+first, rows)
+                    items = (column.cast(pa.int64()) if i == 3 else column).to_pylist()
+                    if i == 8:
+                        reps = level_stream(body[:r], 2, p.num_values)
+                        indexes = range(base+first, base+first+rows)
+                        self.assertEqual(list(reps), [v for j in indexes for v in ([0], [0], [0,1], [0,2,1])[j%4]])
+                        self.assertEqual(list(defs), [v for j in indexes for v in ([0], [1], [2,3], [5,4,5])[j%4]])
+                    else:
+                        self.assertEqual(r, 0)
+                        self.assertEqual(defs, bytes(v is not None for v in items))
+                    self.assertEqual(p.num_nulls, p.num_values-defs.count(5 if i == 8 else 1))
+                    if i == 6:
+                        lengths.append(sum(len(v.encode()) for v in items if v is not None))
+                    if code == 10:
+                        values = [v for v in items if v is not None]
+                        payload = body[r+d:]
+                        if p.is_compressed:
+                            payload = pa.Codec("snappy").decompress(payload, h.uncompressed_page_size-r-d, asbytes=True)
+                        fmt = "<f" if i == 4 else "<d"
+                        self.assertEqual(decode_vectors(payload, fmt, len(values)),
+                                         b"".join(struct.pack(fmt, v) for v in values))
+                check_page_encodings(col, observed)
+                self.assertEqual((col.num_values, col.total_uncompressed_size, col.total_compressed_size),
+                                 (count, raw, pos-start))
+                group_raw += raw
+                self.assertIsNone(chunk.column_index_offset)
+                if indexed:
+                    offsets = exact(spec.OffsetIndex, region(data, chunk, "offset_index"))
+                    self.assertEqual([(x.offset, x.compressed_page_size, x.first_row_index)
+                                      for x in offsets.page_locations], locations)
+                    self.assertEqual(offsets.unencoded_byte_array_data_bytes, lengths or None)
+                else:
+                    self.assertIsNone(chunk.offset_index_offset)
+            self.assertEqual((g.total_byte_size, g.total_compressed_size), (group_raw, pos-g.file_offset))
+            base += g.num_rows
+        self.assertEqual(base, table.num_rows)
+
+    def test_physical_v2_multiple_pages(self):
+        table = fixture()
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst, back = [Path(tmp)/name for name in ("input", "file", "back")]
+            pq.write_table(table, src, row_group_size=143, use_deprecated_int96_timestamps=True)
+            for enc in ENCODINGS:
+                for indexed, limit in [(True, 7), (False, 17)]:
+                    with self.subTest(enc=enc, indexed=indexed):
+                        run(PQR, "physical-indexed" if indexed else "physical-v2", src, dst, enc, "snappy", str(limit))
+                        self.check_multiple(dst, table, enc, limit, indexed)
+                        run(PQR, "physical", dst, back)
+                        self.assertTrue(pq.read_table(back).equals(table))
+                        if enc != "alp":
+                            self.assertTrue(pq.read_table(dst, page_checksum_verification=True).equals(table))
+
+    def test_physical_v2_null_pages(self):
+        # The dictionary and split encodings still apply to pages without any dense values.
+        table = fixture().slice(0, 20)
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp)/"input", Path(tmp)/"file"
+            pq.write_table(table, src, use_deprecated_int96_timestamps=True)
+            for enc in ("dict", "split", "delta", "length"):
+                with self.subTest(enc=enc):
+                    run(PQR, "physical-indexed", src, dst, enc, "snappy", "1")
+                    self.check_multiple(dst, table, enc, 1, True)
+                    self.assertTrue(pq.read_table(dst, page_checksum_verification=True).equals(table))
