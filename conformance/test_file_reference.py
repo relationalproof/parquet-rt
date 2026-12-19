@@ -106,3 +106,44 @@ class References(unittest.TestCase):
                 with self.subTest(value=invalid), self.assertRaisesRegex(ValueError, error):
                     annotated(pa.table({"f": pa.array([invalid], typ)}), src)
                     entries(src, out, "f")
+
+    def test_file_locator_combinations(self):
+        # Cross every presence combination, treating zero offsets and lengths
+        # and empty inline bytes as present.
+        typ = pa.struct([("uri", pa.string()), ("inline", pa.binary()),
+                         ("offset", pa.int64()), ("size", pa.int64())])
+        fields = (("uri", "local"), ("inline", b""), ("offset", 0), ("size", 0))
+        with tempfile.TemporaryDirectory() as d:
+            src, out = Path(d) / "in", Path(d) / "out"
+            for mask in range(16):
+                row = {key: value for i, (key, value) in enumerate(fields) if mask & (1 << i)}
+                with self.subTest(row=row):
+                    annotated(pa.table({"f": pa.array([row], typ)}), src)
+                    # Whole URI, inline only, both, prefix and explicit ranges.
+                    if mask in (1, 2, 3, 9, 11, 13, 15):
+                        self.assertEqual(entries(src, out, "f"), [(0, 1, row)])
+                    else:
+                        with self.assertRaises(ValueError):
+                            entries(src, out, "f")
+
+    def test_file_parent_consistency(self):
+        from conformance.idl import parse
+        with tempfile.TemporaryDirectory() as d:
+            src, plain, out = [Path(d) / name for name in ("in", "plain", "out")]
+            typ = pa.struct([("uri", pa.string()), ("inline", pa.binary())])
+            annotated(pa.table({"f": pa.array([{"uri": "abc"}, None], typ)}), src)
+            run(PQR, "physical-v2", src, plain)
+            data = bytearray(plain.read_bytes())
+            meta = footer(data)
+            col = meta.row_groups[0].columns[1].meta_data
+            pos = col.data_page_offset
+            header, n = parse(spec.PageHeader, data[pos:])
+            page = header.data_page_header_v2
+            self.assertEqual((page.num_values, page.num_nulls, page.definition_levels_byte_length), (2, 2, 3))
+            # Both children still have the right number of null values, but
+            # inline now claims the first parent was absent instead of present.
+            self.assertEqual(data[pos+n:pos+n+3], bytes([3, 1, 0]))
+            data[pos+n+1] = 0
+            plain.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, "inconsistent FILE parent"):
+                entries(plain, out, "f")
