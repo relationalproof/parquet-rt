@@ -23,6 +23,7 @@ mod physical;
 pub use physical::{decode_physical, encode_physical, encode_physical_as, PhysicalTable, Leaf};
 mod read;
 mod wire;
+mod xxhash;
 mod zstd;
 mod write;
 

@@ -369,7 +369,9 @@ pub fn decompress(bytes: &[u8], size: usize) -> Outcome<Vec<u8>> {
             if header & 1 != 0 { break; }
         }
         if n != 0 && out.len() != limit { return Err("short Zstd frame"); }
-        if flags & 4 != 0 { return Err("Zstd content checksum unsupported"); }
+        if flags & 4 != 0 && little(&mut r, 4)? != crate::xxhash::hash(&out[frame.start..]) as u32 as usize {
+            return Err("Zstd checksum mismatch");
+        }
     }
     if out.len() != size { return Err("incorrect Zstd output size"); }
     Ok(out)

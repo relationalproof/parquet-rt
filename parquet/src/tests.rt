@@ -356,3 +356,21 @@ fn zstandard_blocks() {
         let _ = decompress(&bad, 8);
     }
 }
+
+#[test]
+fn xxhash_zero_seed() {
+    // libxxhash reference outputs for byte sequences 0..length.
+    let input: Vec<u8> = (0..123).collect();
+    for (length, expected) in [
+        (0, 0xef46db3751d8e999), (1, 0xe934a84adb052768), (3, 0xe5c7bb4533bc65dd),
+        (7, 0x14cc643f630c72d2), (8, 0x884a173614b81b8d), (13, 0x13d17c4c779723a8),
+        (31, 0xc346d2b59b4d8ee1), (32, 0xcbf59c5116ff32b4), (33, 0x0c535d1acafb8ead),
+        (65, 0xc31eb63b2ae4465b), (123, 0x8a420fb3909473d1),
+    ] {
+        assert_eq!(crate::xxhash::hash(&input[..length]), expected);
+    }
+    let mut frame = [40,181,47,253,36,3,25,0,0,0,1,2,0xdd,0x65,0xbc,0x33];
+    assert_eq!(crate::zstd::decompress(&frame, 3).unwrap(), vec![0, 1, 2]);
+    frame[12] ^= 1;
+    assert!(crate::zstd::decompress(&frame, 3).is_err());
+}

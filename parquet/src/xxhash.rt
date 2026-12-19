@@ -1,0 +1,48 @@
+//! XXH64 with seed zero for Parquet bloom filters and Zstd checksums.
+const P1: u64 = 0x9e3779b185ebca87;
+const P2: u64 = 0xc2b2ae3d27d4eb4f;
+const P3: u64 = 0x165667b19e3779f9;
+const P4: u64 = 0x85ebca77c2b2ae63;
+const P5: u64 = 0x27d4eb2f165667c5;
+
+fn round(v: u64, word: u64) -> u64 {
+    v.wrapping_add(word.wrapping_mul(P2)).rotate_left(31).wrapping_mul(P1)
+}
+
+pub fn hash(bytes: &[u8]) -> u64 {
+    let mut h = P5;
+    let mut remaining = bytes;
+    if bytes.len() >= 32 {
+        let mut lanes = [P1.wrapping_add(P2), P2, 0, 0u64.wrapping_sub(P1)];
+        while remaining.len() >= 32 {
+            for lane in &mut lanes {
+                let word = u64::from_le_bytes(remaining[..8].try_into().unwrap());
+                *lane = round(*lane, word);
+                remaining = &remaining[8..];
+            }
+        }
+        h = lanes[0].rotate_left(1).wrapping_add(lanes[1].rotate_left(7))
+            .wrapping_add(lanes[2].rotate_left(12)).wrapping_add(lanes[3].rotate_left(18));
+        for lane in lanes {
+            h = (h ^ round(0, lane)).wrapping_mul(P1).wrapping_add(P4);
+        }
+    }
+    h = h.wrapping_add(bytes.len() as u64);
+    while remaining.len() >= 8 {
+        h ^= round(0, u64::from_le_bytes(remaining[..8].try_into().unwrap()));
+        h = h.rotate_left(27).wrapping_mul(P1).wrapping_add(P4);
+        remaining = &remaining[8..];
+    }
+    if remaining.len() >= 4 {
+        h ^= (u32::from_le_bytes(remaining[..4].try_into().unwrap()) as u64).wrapping_mul(P1);
+        h = h.rotate_left(23).wrapping_mul(P2).wrapping_add(P3);
+        remaining = &remaining[4..];
+    }
+    for &v in remaining {
+        h ^= (v as u64).wrapping_mul(P5);
+        h = h.rotate_left(11).wrapping_mul(P1);
+    }
+    h = (h ^ (h >> 33)).wrapping_mul(P2);
+    h = (h ^ (h >> 29)).wrapping_mul(P3);
+    h ^ (h >> 32)
+}
