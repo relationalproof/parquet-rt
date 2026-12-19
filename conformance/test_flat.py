@@ -157,6 +157,31 @@ class Flat(unittest.TestCase):
                     run(reader, "flat-reuse-batch-read", dst, back, "2")
                     self.assertEqual(back.read_bytes(), src.read_bytes())
 
+    def test_flat_page_local_ids_and_levels(self):
+        # One dictionary, different maximum ID on each page. Decode the
+        # Snappy body independently before looking at the level and ID bytes.
+        values = list(range(64))*8 + list(range(512)) + [None]*512 + [0, 1]*256
+        with tempfile.TemporaryDirectory() as d:
+            src, dst, back = [Path(d)/n for n in ("input", "file", "back")]
+            src.write_bytes(transport(values, True))
+            for codec in ("none", "snappy"):
+                run(PQR, "flat-write", src, dst, "1", "2048", "512", "dict", codec)
+                data = dst.read_bytes()
+                layout(data, 2048, True, 2048, 512, "dict", codec)
+                pos = footer(data).row_groups[0].columns[0].meta_data.data_page_offset
+                for level, bits in [(1, 6), (1, 9), (0, 1), (1, 1)]:
+                    h, n = parse(spec.PageHeader, data[pos:pos+256])
+                    body = data[pos+n:pos+n+h.compressed_page_size]
+                    if codec == "snappy":
+                        body = pa.Codec(codec).decompress(body, h.uncompressed_page_size, asbytes=True)
+                    # Three bytes of levels, one 512-position RLE run.
+                    self.assertEqual(body[:8], bytes([3, 0, 0, 0, 128, 8, level, bits]))
+                    pos += n + h.compressed_page_size
+                self.assertEqual(pq.read_table(dst).column(0).to_pylist(), values)
+                for reader in (PQR, RS):
+                    run(reader, "flat-read", dst, back, "1")
+                    self.assertEqual(back.read_bytes(), src.read_bytes())
+
     def test_flat_dictionary_offsets(self):
         # Mix declared and legacy offsets in the same file. A dictionary
         # buffer reused for group three must not retain values from group one.
