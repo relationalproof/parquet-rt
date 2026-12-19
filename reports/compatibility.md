@@ -128,7 +128,7 @@ Rejection alone does not establish correct error handling for a format feature.
 | `data/int96_from_spark.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/int96_timestamp_order.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/json.parquet` | rejected — expected flat INT32 or INT64 | values checked |
-| `data/large_string_map.brotli.parquet` | rejected — nested schema | rejected — unsupported compression |
+| `data/large_string_map.brotli.parquet` | rejected — nested schema | rejected — invalid uncompressed size |
 | `data/list_columns.parquet` | rejected — nested schema | values checked |
 | `data/lz4_raw_compressed.parquet` | rejected — expected flat INT32 or INT64 | values checked |
 | `data/lz4_raw_compressed_larger.parquet` | rejected — expected flat INT32 or INT64 | values checked |

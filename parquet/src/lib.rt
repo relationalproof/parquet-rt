@@ -8,6 +8,8 @@ pub use annotation::{Annotation, LogicalType};
 mod bloom;
 pub use bloom::BloomFilter;
 mod bounds;
+mod brotli;
+mod brotli_data;
 mod codec;
 mod compact;
 mod compress;

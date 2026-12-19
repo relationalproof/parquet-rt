@@ -162,6 +162,7 @@ fn lzo(r: &mut Reader, out: &mut Vec<u8>, size: usize) -> Outcome<()> {
 }
 
 pub fn decompress(codec: usize, bytes: &[u8], size: usize) -> Outcome<Vec<u8>> {
+    if codec == 4 { return crate::brotli::decompress(bytes, size); }
     if codec == 6 { return crate::zstd::decompress(bytes, size); }
     if codec == 2 { return crate::gzip::decompress(bytes, size); }
     // Bound initial allocation even if the declared length is bogus.

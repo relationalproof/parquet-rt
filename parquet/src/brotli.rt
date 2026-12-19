@@ -1,0 +1,338 @@
+//! RFC 7932 Brotli page streams. Trees and context maps belong to one
+//! meta-block. The sliding window and recent distances span the stream.
+use crate::{Outcome, compact::Reader, brotli_data as data, huffman::{Bits, Tree, tree, symbol}};
+
+enum Code {
+    Single(usize),
+    Many(Tree),
+}
+
+impl Code {
+    fn read(&self, r: &mut Bits) -> Outcome<usize> {
+        match self {
+            Self::Single(v) => Ok(*v),
+            Self::Many(t) => symbol(r, t),
+        }
+    }
+}
+
+fn simple(r: &mut Bits, size: usize) -> Outcome<Code> {
+    let n = 1 + r.get(2)?;
+    let width = (usize::BITS - (size - 1).leading_zeros()) as usize;
+    let mut ids = [0; 4];
+    for i in 0..n {
+        let v = r.get(width)?;
+        if v >= size || ids[..i].contains(&v) { return Err("invalid simple Brotli symbol"); }
+        ids[i] = v;
+    }
+    let lens = match n {
+        1 => return Ok(Code::Single(ids[0])),
+        2 => [1,1,0,0],
+        3 => [1,2,2,0],
+        _ if r.get(1)? == 0 => [2,2,2,2],
+        _ => [1,2,3,3],
+    };
+    let mut lengths = vec![0; size];
+    for i in 0..n { lengths[ids[i]] = lens[i]; }
+    Ok(Code::Many(tree(&lengths, false)?))
+}
+
+fn code(r: &mut Bits, size: usize) -> Outcome<Code> {
+    let skip = r.get(2)?;
+    if skip == 1 { return simple(r, size); }
+    let order = [1,2,3,4,0,5,17,6,16,7,8,9,10,11,12,13,14,15];
+    let mut lengths = [0; 18];
+    let mut used = 0;
+    let mut count = 0;
+    let mut last = 0;
+    for &id in &order[skip..] {
+        let len = match r.get(2)? {
+            0 => 0,
+            1 => 4,
+            2 => 3,
+            _ if r.get(1)? == 0 => 2,
+            _ if r.get(1)? == 0 => 1,
+            _ => 5,
+        };
+        if len != 0 {
+            lengths[id] = len;
+            count += 1;
+            last = id;
+            used += 32 >> len;
+            if used >= 32 { break; }
+        }
+    }
+    let prefix = if count == 1 { Code::Single(last) } else { Code::Many(tree(&lengths, false)?) };
+    let mut lens = Vec::with_capacity(size);
+    let mut prev = 8;
+    let mut repeat = 0;
+    let mut prev_code = 0;
+    let mut space = 0;
+    while space < 32768 {
+        let s = prefix.read(r)?;
+        let (len, n) = if s < 16 {
+            if s != 0 { prev = s; }
+            (s, 1)
+        } else {
+            let bits = s - 14;
+            let old = if prev_code == s { repeat } else { 0 };
+            repeat = 3 + r.get(bits)?;
+            if old != 0 { repeat += (old - 2) << bits; }
+            (if s == 16 { prev } else { 0 }, repeat - old)
+        };
+        prev_code = s;
+        if lens.len() + n > size { return Err("Brotli alphabet overrun"); }
+        lens.resize(lens.len() + n, len as u8);
+        if len != 0 { space += n * (32768 >> len); }
+    }
+    Ok(Code::Many(tree(&lens, false)?))
+}
+
+fn count(r: &mut Bits) -> Outcome<usize> {
+    if r.get(1)? == 0 { return Ok(1); }
+    let bits = r.get(3)?;
+    Ok(1 + (1 << bits) + r.get(bits)?)
+}
+
+const BLOCK: [usize; 26] = [2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,6,6,7,8,9,10,11,12,13,24];
+const INSERT: [usize; 24] = [0,0,0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,7,8,9,10,12,14,24];
+const COPY: [usize; 24] = [0,0,0,0,0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,7,8,9,10,24];
+
+fn length(r: &mut Bits, widths: &[usize], s: usize) -> Outcome<usize> {
+    let mut base = 0;
+    for &w in &widths[..s] { base += 1 << w; }
+    Ok(base + r.get(widths[s])?)
+}
+
+struct Blocks {
+    n: usize,
+    kinds: Code,
+    counts: Code,
+    current: usize,
+    previous: usize,
+    left: usize,
+}
+
+impl Blocks {
+    fn new(r: &mut Bits) -> Outcome<Self> {
+        let n = count(r)?;
+        let mut b = Self { n, kinds: Code::Single(0), counts: Code::Single(0),
+            current: 0, previous: 1, left: usize::MAX };
+        if n > 1 {
+            b.kinds = code(r, n + 2)?;
+            b.counts = code(r, 26)?;
+            let s = b.counts.read(r)?;
+            b.left = 1 + length(r, &BLOCK, s)?;
+        }
+        Ok(b)
+    }
+
+    fn next(&mut self, r: &mut Bits) -> Outcome<usize> {
+        if self.left == 0 {
+            let kind = match self.kinds.read(r)? {
+                0 => self.previous,
+                1 => (self.current + 1) % self.n,
+                s => s - 2,
+            };
+            self.previous = self.current;
+            self.current = kind;
+            let s = self.counts.read(r)?;
+            self.left = 1 + length(r, &BLOCK, s)?;
+        }
+        self.left -= 1;
+        Ok(self.current)
+    }
+}
+
+fn context_map(r: &mut Bits, size: usize) -> Outcome<(usize, Vec<usize>)> {
+    let n = count(r)?;
+    let mut map = vec![0; size];
+    if n == 1 { return Ok((1, map)); }
+    let max = if r.get(1)? == 1 { 1 + r.get(4)? } else { 0 };
+    let codes = code(r, n + max)?;
+    let mut pos = 0;
+    while pos < size {
+        let s = codes.read(r)?;
+        if s > 0 && s <= max {
+            pos += (1 << s) + r.get(s)?;
+            if pos > size { return Err("Brotli context run too long"); }
+        } else {
+            if s != 0 { map[pos] = s - max; }
+            pos += 1;
+        }
+    }
+    if r.get(1)? != 0 {
+        let mut order: Vec<usize> = (0..n).collect();
+        for v in &mut map {
+            let x = order[*v];
+            for i in (1..=*v).rev() { order[i] = order[i - 1]; }
+            order[0] = x;
+            *v = x;
+        }
+    }
+    let mut used = vec![false; n];
+    for &v in &map { used[v] = true; }
+    if used.contains(&false) { return Err("unused Brotli context code"); }
+    Ok((n, map))
+}
+
+fn dictionary(out: &mut Vec<u8>, end: usize, n: usize, id: usize) -> Outcome<()> {
+    const WIDTH: [usize; 25] = [0,0,0,0,10,10,11,11,10,10,10,10,10,9,9,8,7,7,8,7,7,6,6,5,5];
+    if n < 4 || n > 24 { return Err("invalid Brotli dictionary length"); }
+    let form = id >> WIDTH[n];
+    if form >= 121 { return Err("invalid Brotli transform"); }
+    let (bytes, first) = if n < 11 { (data::SHORT, 4) } else { (data::LONG, 11) };
+    let mut start = (id & ((1 << WIDTH[n]) - 1)) * n;
+    for i in first..n { start += i << WIDTH[i]; }
+    let word = &bytes[start..start + n];
+    let t = data::TRANSFORMS;
+    let mut p = data::POS[form];
+    let mut result = Vec::new();
+    while t[p] != 0 { result.push(t[p]); p += 1; }
+    let op = t[p + 1] as usize;
+    p += 2;
+    let mut i = if op >= 3 && op <= 11 { op - 2 } else { 0 };
+    let limit = if op >= 12 { n.saturating_sub(op - 11) } else { n };
+    while i < limit {
+        let b = word[i];
+        if op == 2 || (op == 1 && i == 0) {
+            let width = if b < 192 { 1 } else if b < 224 { 2 } else { 3 };
+            let next = (i + width).min(limit);
+            result.extend_from_slice(&word[i..next]);
+            if next == i + width && (width > 1 || (b >= 97 && b <= 122)) {
+                let k = result.len() - 1;
+                result[k] ^= if width == 3 { 5 } else { 32 };
+            }
+            i = next;
+        } else {
+            result.push(b);
+            i += 1;
+        }
+    }
+    while t[p] != 0 { result.push(t[p]); p += 1; }
+    if result.len() > end - out.len() { return Err("oversized Brotli word"); }
+    out.extend_from_slice(&result);
+    Ok(())
+}
+
+fn distance(r: &mut Bits, s: usize, history: &[usize; 4], direct: usize, post: usize) -> Outcome<usize> {
+    if s < 4 { return Ok(history[s]); }
+    if s < 16 {
+        let d = history[(s - 4) / 6];
+        let delta = (s - 4) % 6 / 2 + 1;
+        if s & 1 != 0 { return Ok(d + delta); }
+        if d <= delta { return Err("nonpositive Brotli distance"); }
+        return Ok(d - delta);
+    }
+    if s < direct + 16 { return Ok(s - 15); }
+    let code = s - 16 - direct;
+    let high = code >> post;
+    let bits = 1 + (high >> 1);
+    let base = ((2 + (high & 1)) << bits) - 4;
+    Ok(((base + r.get(bits)?) << post) + (code & ((1 << post) - 1)) + direct + 1)
+}
+
+fn codes(r: &mut Bits, count: usize, size: usize) -> Outcome<Vec<Code>> {
+    let mut v = Vec::with_capacity(count);
+    for _ in 0..count { v.push(code(r, size)?); }
+    Ok(v)
+}
+
+fn compressed(r: &mut Bits, out: &mut Vec<u8>, end: usize, window: usize,
+              history: &mut [usize; 4]) -> Outcome<()> {
+    let mut literals = Blocks::new(r)?;
+    let mut commands = Blocks::new(r)?;
+    let mut distances = Blocks::new(r)?;
+    let post = r.get(2)?;
+    let direct = r.get(4)? << post;
+    let mut modes = Vec::new();
+    for _ in 0..literals.n { modes.push(r.get(2)?); }
+    let (nl, lm) = context_map(r, 64 * literals.n)?;
+    let (nd, dm) = context_map(r, 4 * distances.n)?;
+    let lit = codes(r, nl, 256)?;
+    let cmd = codes(r, commands.n, 704)?;
+    let dist = codes(r, nd, 16 + direct + (48 << post))?;
+    while out.len() < end {
+        let start = out.len();
+        let before = (r.r.pos, r.count);
+        let c = cmd[commands.next(r)?].read(r)?;
+        let a = [0,0,0,0,8,8,0,16,8,16,16][c >> 6] + ((c >> 3) & 7);
+        let b = [0,8,0,8,0,8,16,0,16,8,16][c >> 6] + (c & 7);
+        let insert = length(r, &INSERT, a)?;
+        let len = 2 + length(r, &COPY, b)?;
+        if insert > end - out.len() { return Err("oversized Brotli insert"); }
+        for _ in 0..insert {
+            let block = literals.next(r)?;
+            let n = out.len();
+            let a = if n == 0 { 0 } else { out[n - 1] as usize };
+            let b = if n < 2 { 0 } else { out[n - 2] as usize };
+            let ctx = data::context(modes[block], a, b);
+            out.push(lit[lm[block * 64 + ctx]].read(r)? as u8);
+        }
+        if out.len() == end { break; }
+        let s = if c < 128 { 0 } else {
+            let block = distances.next(r)?;
+            dist[dm[block * 4 + (len - 2).min(3)]].read(r)?
+        };
+        let d = distance(r, s, history, direct, post)?;
+        let max = window.min(out.len());
+        if d > max {
+            dictionary(out, end, len, d - max - 1)?;
+            if start == out.len() && before == (r.r.pos, r.count) { return Err("empty Brotli command"); }
+        } else {
+            crate::codec::copy(out, end, d, len)?;
+            if s != 0 { *history = [d, history[0], history[1], history[2]]; }
+        }
+    }
+    Ok(())
+}
+
+fn align(r: &mut Bits) -> Outcome<()> {
+    if r.pending != 0 { return Err("nonzero Brotli padding"); }
+    r.align();
+    Ok(())
+}
+
+pub fn decompress(bytes: &[u8], size: usize) -> Outcome<Vec<u8>> {
+    let mut r = Bits { r: Reader::new(bytes), count: 0, pending: 0 };
+    let w = if r.get(1)? == 0 { 16 } else {
+        match r.get(3)? {
+            0 => match r.get(3)? {
+                0 => 17,
+                1 => return Err("reserved Brotli window"),
+                n => 8 + n,
+            },
+            n => 17 + n,
+        }
+    };
+    let mut out = Vec::new();
+    let mut history = [4,11,15,16];
+    loop {
+        let last = r.get(1)? != 0;
+        if last && r.get(1)? != 0 { break; }
+        let n = r.get(2)?;
+        if n == 3 {
+            if r.get(1)? != 0 { return Err("reserved Brotli metadata bit"); }
+            let count = r.get(2)?;
+            let len = if count == 0 { 0 } else { 1 + r.get(count * 8)? };
+            if count > 1 && len <= 1 << ((count - 1) * 8) { return Err("overlong Brotli metadata size"); }
+            align(&mut r)?;
+            r.r.take(len)?;
+        } else {
+            let len = r.get(16 + 4 * n)? + 1;
+            if n > 0 && len <= 1 << (12 + n * 4) { return Err("overlong Brotli length"); }
+            if len > size - out.len() { return Err("oversized Brotli block"); }
+            if !last && r.get(1)? != 0 {
+                align(&mut r)?;
+                out.extend_from_slice(r.r.take(len)?);
+            } else {
+                let end = out.len() + len;
+                compressed(&mut r, &mut out, end, (1 << w) - 16, &mut history)?;
+            }
+        }
+        if last { break; }
+    }
+    align(&mut r)?;
+    if out.len() != size || r.r.pos != bytes.len() { return Err("Brotli size mismatch"); }
+    Ok(out)
+}

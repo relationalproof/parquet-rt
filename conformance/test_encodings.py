@@ -93,3 +93,23 @@ class Encodings(unittest.TestCase):
         self.assertEqual(inspect(path), expected(pq.read_table(path)))
         self.check_stream("zstd", "PLAIN")
         self.check_stream("zstd", "DELTA_BINARY_PACKED")
+
+    def test_brotli(self):
+        from conformance.test_physical import rewrite
+        self.check_stream("brotli", "PLAIN")
+        self.check_stream("brotli", "DELTA_BINARY_PACKED")
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "in"
+            rng = random.Random(993)
+            table = pa.table({
+                "map": pa.array([[("a" * 4096, 1), ("dictionary", 2)], None, []] * 160,
+                                type=pa.map_(pa.string(), pa.int32())),
+                "text": ["The quick brown fox and the implementation of compression. " * (i % 9)
+                         + str(i) + " document.html" for i in range(480)],
+                "data": [rng.randbytes(i % 37) for i in range(480)],
+            })
+            for quality in (0, 1, 4, 6, 9, 11):
+                with self.subTest(quality=quality):
+                    pq.write_table(table, path, compression="brotli", compression_level=quality,
+                                   use_dictionary=quality % 2 == 0, write_page_checksum=True)
+                    self.assertTrue(rewrite(path, Path(d) / "out").equals(table))

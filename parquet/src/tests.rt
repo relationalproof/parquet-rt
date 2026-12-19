@@ -470,3 +470,29 @@ fn lzo_matches_and_corruption() {
     far.extend_from_slice(&[0,0,17,4,0,17,0,0]);
     assert_eq!(decompress(3, &far, 16391).unwrap(), vec![7; 16391]);
 }
+
+#[test]
+fn brotli_constants() {
+    use crate::brotli_data::*;
+    let mut words = SHORT.to_vec();
+    words.extend_from_slice(LONG);
+    assert_eq!(crate::crc::checksum(&words), 0x5136cb04);
+    assert_eq!(crate::crc::checksum(TRANSFORMS), 0x3d965f81);
+    assert_eq!(POS.len(), 121);
+    for mode in 0..4 {
+        for a in 0..256 { assert!(context(mode, a, 255 - a) < 64); }
+    }
+}
+
+#[test]
+fn brotli_validation() {
+    use crate::brotli::decompress;
+    assert_eq!(decompress(&[6], 0).unwrap(), Vec::<u8>::new());
+    // One non-final uncompressed byte, then a final empty block.
+    let raw = [0,0,16,123,3];
+    assert_eq!(decompress(&raw, 1).unwrap(), vec![123]);
+    for end in 0..raw.len() { assert!(decompress(&raw[..end], 1).is_err()); }
+    for data in [&[17][..], &[6,0], &[134], &[0,0,48,123,3], &[28], &[4,0,0,0]] {
+        assert!(decompress(data, 0).is_err());
+    }
+}
