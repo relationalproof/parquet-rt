@@ -11,7 +11,20 @@ fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize) -> Outcome<usiz
         return Err("compressed page");
     }
     let field = if kind == 0 { 5 } else { 8 };
-    r.required(3, field, 12)?;
+    let (id, ty) = r.field(3)?;
+    let mut expected_crc = None;
+    if id == 4 && ty == 5 {
+        // Thrift stores the CRC bits in a signed, zigzag-encoded i32.
+        let zz = r.varint()?;
+        if zz > 0xffffffff {
+            return Err("CRC overflow");
+        }
+        let magnitude = (zz >> 1) as u32;
+        expected_crc = Some(if zz & 1 == 0 { magnitude } else { !magnitude });
+        r.required(4, field, 12)?;
+    } else if id != field || ty != 12 {
+        return Err("wrong page header");
+    }
     let n = r.integer(0, 1, 5)?;
     if n > remaining || size != n * 8 {
         return Err("inconsistent page size");
@@ -33,7 +46,13 @@ fn page(r: &mut Reader, values: &mut Vec<i64>, remaining: usize) -> Outcome<usiz
         r.end(6, 0)?;
     }
     r.end(field, 0)?;
-    let (words, _) = r.take(size)?.as_chunks::<8>();
+    let body = r.take(size)?;
+    if let Some(crc) = expected_crc {
+        if crate::crc::checksum(body) != crc {
+            return Err("page checksum mismatch");
+        }
+    }
+    let (words, _) = body.as_chunks::<8>();
     crate::plain::append_values(values, words);
     Ok(n)
 }

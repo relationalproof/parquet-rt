@@ -41,3 +41,22 @@ class Pages(unittest.TestCase):
                     path.write_bytes(data)
                     with self.assertRaises(ValueError):
                         decode(path)
+
+    def test_checksum(self):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        values = [-2**63, -7, 0, 1, 2**63 - 1]
+        schema = pa.schema([pa.field("id", pa.int64(), nullable=False)])
+        table = pa.Table.from_arrays([pa.array(values)], schema=schema)
+        with tempfile.TemporaryDirectory() as folder:
+            for version in ("1.0", "2.0"):
+                path = Path(folder) / "checksum.parquet"
+                pq.write_table(table, path, compression=None, use_dictionary=False,
+                               write_page_checksum=True, data_page_version=version)
+                raw = struct.pack("<5q", *values)
+                self.assertEqual(decode(path), raw)
+                data = bytearray(path.read_bytes())
+                data[data.index(raw)] ^= 1
+                path.write_bytes(data)
+                with self.assertRaisesRegex(ValueError, "page checksum mismatch"):
+                    decode(path)

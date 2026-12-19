@@ -1,0 +1,11 @@
+//! CRC-32/ISO-HDLC of the serialized page body. No cost for pages without a CRC.
+pub fn checksum(bytes: &[u8]) -> u32 {
+    let mut crc = 0xffffffffu32;
+    for &b in bytes {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 == 0 { crc >> 1 } else { (crc >> 1) ^ 0xedb88320 };
+        }
+    }
+    !crc
+}

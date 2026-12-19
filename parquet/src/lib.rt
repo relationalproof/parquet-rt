@@ -4,6 +4,7 @@
 
 mod bounds;
 mod compact;
+mod crc;
 mod plain;
 mod read;
 mod write;
