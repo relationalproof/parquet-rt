@@ -1,7 +1,7 @@
 # Feature evidence
 
 Reference [parquet-format 2.14.0](https://github.com/apache/parquet-format/blob/04d56f291ff963e98bc37ab8100e2fc133ff583c/src/main/thrift/parquet.thrift).
-82 read and 74 write entries have passing examples
+82 read and 75 write entries have passing examples
 among 87 tracked items. Each link covers the **tested subset** only.
 A dash means no positive claim. Counts include legacy features and do not
 measure a percentage of the full standard. See [scope](../README.md).
@@ -82,7 +82,7 @@ and arrow-rs membership queries. Neither direction tests pruning or ordering com
 | `Encoding.ALP` | [test_apache_alp](../conformance/test_physical.py) | [test_write_alp](../conformance/test_alp.py) |
 | `CompressionCodec.UNCOMPRESSED` | [test_five_engines](../conformance/test_matrix.py) | [test_five_engines](../conformance/test_matrix.py) |
 | `CompressionCodec.SNAPPY` | [test_apache_snappy](../conformance/test_encodings.py) | [test_write_compressed](../conformance/test_writer.py) |
-| `CompressionCodec.GZIP` | [test_gzip](../conformance/test_encodings.py) | — |
+| `CompressionCodec.GZIP` | [test_gzip](../conformance/test_encodings.py) | [test_write_compressed](../conformance/test_writer.py) |
 | `CompressionCodec.LZO` | — | — |
 | `CompressionCodec.BROTLI` | — | — |
 | `CompressionCodec.LZ4` | [test_physical_fixtures](../conformance/test_physical.py) | — |

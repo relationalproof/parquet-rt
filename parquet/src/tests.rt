@@ -223,7 +223,7 @@ fn compression_round_trips() {
     for size in [0, 1, 11, 12, 13, 15, 60, 61, 255, 256, 4097, 65540] {
         let mut input = Vec::new();
         for i in 0..size { input.push((i % 241) as u8); }
-        for codec in [Compression::Snappy, Compression::Lz4Raw] {
+        for codec in [Compression::Snappy, Compression::Lz4Raw, Compression::Gzip] {
             let bytes = crate::compress::block(codec, &input);
             assert_eq!(crate::codec::decompress(codec.id(), &bytes, size).unwrap(), input);
         }

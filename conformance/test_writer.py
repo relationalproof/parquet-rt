@@ -38,7 +38,7 @@ class Writer(unittest.TestCase):
             src, dst = Path(folder) / "src.parquet", Path(folder) / "dst.parquet"
             table = integers()
             pq.write_table(table, src)
-            for codec in ("snappy", "lz4"):
+            for codec in ("snappy", "lz4", "gzip"):
                 subprocess.run([PQR, codec, src, dst], check=True, timeout=5)
                 meta = pq.ParquetFile(dst).metadata
                 col = meta.row_group(0).column(1)

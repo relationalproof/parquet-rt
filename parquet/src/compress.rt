@@ -1,9 +1,10 @@
-//! Raw block compression. A 16-bit history distance works with both formats.
+//! Page value compression with a shared four-byte match finder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Compression {
     Uncompressed,
     Snappy,
     Lz4Raw,
+    Gzip,
 }
 
 impl Compression {
@@ -12,6 +13,7 @@ impl Compression {
             Self::Uncompressed => 0,
             Self::Snappy => 1,
             Self::Lz4Raw => 7,
+            Self::Gzip => 2,
         }
     }
 }
@@ -61,9 +63,73 @@ fn sequence(out: &mut Vec<u8>, codec: Compression, literals: &[u8], offset: u16,
     }
 }
 
+// One final DEFLATE block with fixed Huffman codes. Pending bits are
+// flushed least significant first, except that the codes run MSB first.
+struct Deflate {
+    pending: usize,
+    bits: usize,
+}
+
+impl Deflate {
+    fn put(&mut self, out: &mut Vec<u8>, value: usize, width: usize) {
+        self.pending |= value << self.bits;
+        self.bits += width;
+        while self.bits >= 8 {
+            out.push(self.pending as u8);
+            self.bits -= 8;
+            self.pending >>= 8;
+        }
+    }
+
+    fn code(&mut self, out: &mut Vec<u8>, value: usize, width: usize) {
+        let mut reversed = 0;
+        for i in 0..width { reversed = reversed * 2 + ((value >> i) & 1); }
+        self.put(out, reversed, width);
+    }
+
+    fn symbol(&mut self, out: &mut Vec<u8>, s: usize) {
+        match s {
+            0..=143 => self.code(out, 48 + s, 8),
+            144..=255 => self.code(out, 400 + s - 144, 9),
+            256..=279 => self.code(out, s - 256, 7),
+            _ => self.code(out, 192 + s - 280, 8),
+        }
+    }
+
+    fn emit(&mut self, out: &mut Vec<u8>, literals: &[u8], distance: usize, len: usize) {
+        for &b in literals { self.symbol(out, b as usize); }
+        if len == 0 { return; }
+        if len == 258 {
+            self.symbol(out, 285);
+        } else if len <= 10 {
+            self.symbol(out, len + 254);
+        } else {
+            let n = len - 3;
+            let bits = (usize::BITS - n.leading_zeros()) as usize - 3;
+            self.symbol(out, 257 + 4 * bits + (n >> bits));
+            self.put(out, n & ((1 << bits) - 1), bits);
+        }
+        let n = distance - 1;
+        if n < 4 {
+            self.code(out, n, 5);
+        } else {
+            let bits = (usize::BITS - n.leading_zeros()) as usize - 2;
+            self.code(out, 2 * bits + (n >> bits), 5);
+            self.put(out, n & ((1 << bits) - 1), bits);
+        }
+    }
+}
+
 pub fn block(codec: Compression, input: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     if codec == Compression::Snappy { crate::write::varint(&mut out, input.len()); }
+    let gzip = codec == Compression::Gzip;
+    let mut bits = Deflate { pending: 0, bits: 0 };
+    if gzip {
+        out.extend_from_slice(&[31, 139, 8, 0, 0, 0, 0, 0, 0, 255]);
+        bits.put(&mut out, 3, 3);
+    }
+    let distance = if gzip { 32768 } else { 65535 };
     let mut last = vec![usize::MAX; 4096];
     let mut pos = 0;
     let mut start = 0;
@@ -74,18 +140,30 @@ pub fn block(codec: Compression, input: &[u8]) -> Vec<u8> {
         let slot = (word.wrapping_mul(2654435761) >> 20) as usize;
         let prev = last[slot];
         last[slot] = pos;
-        if prev >= pos || pos - prev > 65535 || input[prev..prev + 4] != input[pos..pos + 4] {
+        if prev >= pos || pos - prev > distance || input[prev..prev + 4] != input[pos..pos + 4] {
             pos += 1;
             continue;
         }
         let mut len = 4;
-        while pos + len + 5 < input.len() && input[prev + len] == input[pos + len] {
+        while (!gzip || len < 258) && pos + len + 5 < input.len() && input[prev + len] == input[pos + len] {
             len += 1;
         }
-        sequence(&mut out, codec, &input[start..pos], (pos - prev) as u16, len);
+        if gzip {
+            bits.emit(&mut out, &input[start..pos], pos - prev, len);
+        } else {
+            sequence(&mut out, codec, &input[start..pos], (pos - prev) as u16, len);
+        }
         pos += len;
         start = pos;
     }
-    sequence(&mut out, codec, &input[start..], 0, 0);
+    if gzip {
+        bits.emit(&mut out, &input[start..], 0, 0);
+        bits.symbol(&mut out, 256);
+        if bits.bits > 0 { out.push(bits.pending as u8); }
+        out.extend_from_slice(&crate::crc::checksum(input).to_le_bytes());
+        out.extend_from_slice(&(input.len() as u32).to_le_bytes());
+    } else {
+        sequence(&mut out, codec, &input[start..], 0, 0);
+    }
     out
 }
