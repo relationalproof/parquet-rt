@@ -94,7 +94,7 @@ fn main() {
 
 ### Selective reads and metadata
 
-Range scans take a zero-based index of a flat leaf and inclusive bounds. Choose the API that matches the schema. Each returns the original zero-based row numbers and matching values in file order. Nulls never match.
+Range scans take a zero-based leaf index and inclusive bounds. A leaf may be nested inside structs if its path has no repeated field. A null parent makes the leaf null. Choose the API that matches the schema. Each returns the original zero-based row numbers and matching values in file order. Nulls never match.
 
 | API | Accepted columns | Bounds and results |
 |---|---|---|
@@ -140,7 +140,7 @@ The positive row limit keeps every nested record together, including long lists.
 
 For multi-page chunks with TYPE_ORDER the writer recomputes ColumnIndex bounds from dense values and null levels for these types.
 
-- Signed and unsigned integer leaves, including repeated leaves, use the declared signedness. DATE, TIME and TIMESTAMP use signed comparisons. Range scans require a flat leaf.
+- Signed and unsigned integer leaves, including repeated leaves, use the declared signedness. DATE, TIME and TIMESTAMP use signed comparisons. Range scans exclude repeated paths.
 - DECIMAL uses signed unscaled values. INT32 and INT64 use little-endian words. Fixed and variable binary decimals use big-endian two’s complement. The comparison handles sign extension without narrowing the value.
 - BOOLEAN and bytewise ordered binary values, including strings and UUIDs, also work in repeated leaves. Empty bytes are distinct from an all-null page.
 - FLOAT16, FLOAT and DOUBLE include per-page NaN counts. Bounds exclude NaNs and use −0 for a zero minimum and +0 for a zero maximum. One page whose present values are all NaNs suppresses the entire chunk's ColumnIndex.
