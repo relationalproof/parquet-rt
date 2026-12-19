@@ -995,3 +995,22 @@ fn snappy_literal_copy_pairs() {
     }
     assert!(codec::decompress(1, &[8, 0, 255, 13, 8], 8).is_err());
 }
+
+#[test]
+fn homogeneous_flat_levels() {
+    for rows in [15, 16, 63, 64, 8192] {
+        for level in [0, 1] {
+            let col = FlatI64 {
+                name: "x".to_string(),
+                definitions: Some(vec![level; rows]),
+                values: vec![5; rows * level as usize],
+            };
+            let mut file = Vec::new();
+            col.write(&mut file, rows, rows, Encoding::Plain, Compression::Uncompressed).unwrap();
+            let mut back = FlatI64::default();
+            back.read(&file).unwrap();
+            assert_eq!(back.definitions, col.definitions);
+            assert_eq!(back.values, col.values);
+        }
+    }
+}

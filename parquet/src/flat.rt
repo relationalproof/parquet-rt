@@ -202,6 +202,13 @@ fn definitions(body: &mut Vec<u8>, levels: &[i16]) -> Outcome<usize> {
         }
         body.push(byte);
     }
+    // A homogeneous page needs only a run length and one level byte.
+    // Small groups can already fit in a two-byte packed run.
+    if levels.len() >= 16 && (n == 0 || n == levels.len()) {
+        body.truncate(4);
+        varint(body, levels.len()*2);
+        body.push((n != 0) as u8);
+    }
     let size = (body.len() - 4) as u32;
     body[..4].copy_from_slice(&size.to_le_bytes());
     Ok(n)
