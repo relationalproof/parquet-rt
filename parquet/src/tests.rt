@@ -892,10 +892,10 @@ fn delta_padding_and_unused_widths() {
 }
 
 #[test]
-fn delta_two_word_groups() {
+fn delta_word_groups() {
     for width in [4, 8] {
         let per = if width == 4 { 32 } else { 64 };
-        for bits in 9..=16 {
+        for bits in (9..=16).chain([20, 24, 28, 32]) {
             let mask = (1u64 << bits) - 1;
             for tail in 0..8 {
                 let mut residuals = vec![0, mask];
@@ -903,17 +903,19 @@ fn delta_two_word_groups() {
                 for i in 2..24+tail {
                     residuals.push((i as u64 * 7919 + 199) & mask);
                 }
+                let min = if bits == 32 { i32::MIN as i64 } else { -1 };
                 for &v in &residuals {
-                    values.push(values.last().unwrap() + v as i64 - 1);
+                    let next = values.last().unwrap() + v as i64 + min;
+                    values.push(if width == 4 { next as i32 as i64 } else { next });
                 }
                 let mut page = Vec::new();
                 pack::delta(&values, width, &mut page);
-                // A single miniblock, minimum delta -1. Compare the
-                // payload with the independent scalar bit packer.
+                // Compare this miniblock with the independent scalar bit packer.
                 residuals.resize(per, 0);
                 let mut expected = Vec::new();
                 pack::pack(&mut expected, &residuals, bits);
-                assert_eq!(&page[10..], expected.as_slice());
+                let header = if bits == 32 { 14 } else { 10 };
+                assert_eq!(&page[header..], expected.as_slice());
                 assert_eq!(encoding::decode(5, &page, values.len(), width).unwrap(), values);
                 page.pop();
                 assert!(encoding::decode(5, &page, values.len(), width).is_err());

@@ -64,7 +64,16 @@ fn delta(r: &mut Reader, n: usize, width: usize, out: &mut Vec<i64>) -> Outcome<
                     out.push(prev);
                 }
             } else if bits == 0 {
-                for _ in 0..count {
+                // An arithmetic progression needs no per-value payload.
+                let mut batch = [0i64; 16];
+                for _ in 0..count/16 {
+                    for (j, v) in batch.iter_mut().enumerate() {
+                        *v = narrow(prev.wrapping_add(min.wrapping_mul(j as i64 + 1)), width);
+                    }
+                    out.extend_from_slice(&batch);
+                    prev = batch[15];
+                }
+                for _ in 0..count%16 {
                     prev = narrow(prev.wrapping_add(min), width);
                     out.push(prev);
                 }
@@ -115,6 +124,27 @@ fn delta(r: &mut Reader, n: usize, width: usize, out: &mut Vec<i64>) -> Outcome<
                         for j in 0..4 {
                             prev = narrow(prev.wrapping_add(min).wrapping_add(((hi >> (j*bits)) & mask) as i64), width);
                             batch[4+j] = prev;
+                        }
+                        out.extend_from_slice(&batch);
+                        i += 8;
+                    }
+                } else if bits <= 32 && bits % 4 == 0 {
+                    // Pairs of 20, 24, 28 or 32 bit residuals occupy whole
+                    // bytes. Read the final pair from the end of each group
+                    // so even the last load stays within the miniblock.
+                    let pair = bits / 4;
+                    let mask = (1u64 << bits) - 1;
+                    while i + 8 <= count {
+                        let start = i/8 * bits;
+                        let group = &bytes[start..start+bits];
+                        let word = |pos: usize| u64::from_le_bytes(group[pos..pos+8].try_into().unwrap());
+                        let pairs = [word(0), word(pair), word(2*pair), word(bits-8) >> (64-2*bits)];
+                        let mut batch = [0i64; 8];
+                        for (j, packed) in pairs.into_iter().enumerate() {
+                            prev = narrow(prev.wrapping_add(min).wrapping_add((packed & mask) as i64), width);
+                            batch[2*j] = prev;
+                            prev = narrow(prev.wrapping_add(min).wrapping_add(((packed >> bits) & mask) as i64), width);
+                            batch[2*j+1] = prev;
                         }
                         out.extend_from_slice(&batch);
                         i += 8;
