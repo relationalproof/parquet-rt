@@ -916,3 +916,25 @@ fn delta_two_word_groups() {
         }
     }
 }
+
+#[test]
+fn compact_dictionary_collision_limit() {
+    // Keep the low-cardinality table in its initial 1,024 slots and
+    // deliberately exercise the probe limit well before 65,536 keys.
+    let mut values = Vec::new();
+    for i in 0..100000u64 {
+        if i.wrapping_mul(11400714819323198485) >> 54 == 0 {
+            values.push(i as i64);
+            if values.len() == 65 { break; }
+        }
+    }
+    assert_eq!(values.len(), 65);
+    let (keys, ids) = flat::dictionary(&values[..64], |_| 0).unwrap();
+    assert_eq!(keys, values[..64]);
+    assert_eq!(ids.len(), 64);
+    assert!(flat::dictionary(&values, |_| 0).is_none());
+    let (keys, ids) = flat::dictionary(&values, |n| n / 10 * 10).unwrap();
+    assert_eq!(keys, values[..60]);
+    assert_eq!(ids.len(), 60);
+    assert_eq!(ids[59], 59);
+}
