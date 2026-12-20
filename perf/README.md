@@ -452,19 +452,29 @@ on non-dictionary pages. This can miss matches. The reader reuses decoded
 dictionary values only after comparing the entire packed run with its
 candidate period. Both runs used CPU 6 on a busy shared machine.
 
-The new run led in all 256 pooled cells and in all three rounds for 254.
+The [second run](https://github.com/relationalproof/parquet-rt/blob/a171a2866aa14330749d941b3021c422060400f4/reports/flat-v2.md)
+led in all 256 pooled cells and in all three rounds for 254.
 Of 512 Snappy data pages, parquet-rt compressed 192 and arrow-rs compressed
 352. The previous parquet-rt build compressed 273. Skipping those 81 pages
 increased three delta files by 480, 484 and 6,663 bytes. Other sizes stayed
 the same. Against arrow-rs, 31 of the 32 files were smaller. The nullable
 periodic PLAIN file with Snappy was 4.60% larger.
 
+The [latest run](../reports/flat-v2.md) checks the shared delta decoder
+on CPU 6. All 32 file sizes and compressed page counts for each writer
+matched the second run. The median read ratio fell from 2.08× to 1.84×
+on the shared host. The write ratio went from 2.90× to 2.91×. All 256
+pooled comparisons led, including the 32 delta reads and 32 delta writes.
+Of the 256 comparisons, 255 led in every round. The exception was writing
+uncompressed random required BYTE_STREAM_SPLIT values with reused buffers
+at 0.912×, 1.238× and 1.192×.
+
 | Profile | Median read ratio | Median write ratio |
 |---|---:|---:|
-| Default | 2.014× | 2.849× |
-| Reuse | 1.981× | 2.993× |
-| Both tuned | 2.146× | 2.954× |
-| glibc only | 2.121× | 3.239× |
+| Default | 1.812× | 2.827× |
+| Reuse | 1.774× | 3.015× |
+| Both tuned | 1.875× | 3.067× |
+| glibc only | 1.840× | 2.862× |
 
 Each entry is the median of the 32 per-input ratios for that operation and
 profile. Each ratio uses the median of 36 timed calls per engine.
