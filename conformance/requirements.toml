@@ -1,0 +1,352 @@
+# Stable IDs. See requirements.md for the review and evidence policy.
+revision = "04d56f291ff963e98bc37ab8100e2fc133ff583c"
+
+[chapter."README.md"]
+FMT-001 = { at = 42, level = "SHOULD", role = "context", rule = "Keep the format broadly usable", status = "context", note = "Project design goal" }
+FMT-002 = { at = 58, level = "SHOULD", role = "context", rule = "Publish stable Java artifacts", status = "context", note = "Apache release process" }
+FMT-003 = { at = 69, level = "MUST", role = "both", rule = "Include file metadata", status = "tested", read = ["test_file_version"], write = ["test_dense_wire_fields"], negative = ["test_corrupt_metadata"] }
+FMT-004 = { at = 93, level = "SHOULD", role = "context", rule = "Consult the format text together with the IDL", status = "context", note = "Reading guidance" }
+FMT-005 = { at = 121, level = "SHOULD", role = "read", rule = "Read selected chunks sequentially", status = "open", note = "Check physical I/O order separately from decoding" }
+FMT-006 = { at = 148, level = "SHOULD", role = "read", rule = "Interpret primitive values through annotations", status = "partial", read = ["test_schema_annotations"], note = "Schema evidence only" }
+FMT-007 = { at = 217, level = "MUST", role = "both", rule = "Place a dictionary first in its chunk", status = "partial", read = ["test_dictionary"], write = ["test_dictionary_wire_fields"], note = "Check all writer paths" }
+FMT-008 = { at = 218, level = "OTHER", role = "both", rule = "Allow at most one dictionary per chunk", status = "partial", write = ["test_flat_dictionary_offsets"], note = "Compact writer only" }
+FMT-009 = { at = 255, level = "SHOULD", role = "context", rule = "Use sufficiently large HDFS blocks", status = "context", note = "Deployment setting" }
+FMT-010 = { at = 258, level = "SHOULD", role = "read", rule = "Treat pages as indivisible I/O units", status = "partial", read = ["test_selective_scan"], note = "Page selection in memory only" }
+
+[chapter."AlpEncoding.md"]
+ALP-001 = { at = 101, level = "MUST", role = "both", rule = "Use integer encoding tag zero", status = "partial", read = ["test_apache_alp"], write = ["test_write_alp"], note = "Missing malformed tag case" }
+ALP-002 = { at = 102, level = "MUST", role = "both", rule = "Restrict log vector size to 3 through 15", status = "partial", read = ["test_apache_alp"], write = ["test_write_alp"], note = "Exercise both endpoints and invalid values" }
+ALP-003 = { at = 239, level = "MUST NOT", role = "both", rule = "Preserve exact exception bits including NaN payloads", status = "partial", read = ["test_apache_alp"], write = ["test_write_alp"], note = "Extend NaN payload coverage" }
+ALP-004 = { at = 258, level = "MUST", role = "read", rule = "Decode by two ordered multiplications", status = "partial", read = ["test_apache_alp", "test_write_alp"], note = "Add cases separating fused and reordered computations" }
+ALP-005 = { at = 261, level = "MUST", role = "read", rule = "Use correctly rounded powers of ten", status = "open", note = "Check every constant against independent bit patterns" }
+ALP-006 = { at = 264, level = "MUST NOT", role = "read", rule = "Avoid runtime power functions for decoding constants", status = "open", note = "Requires implementation review" }
+ALP-007 = { at = 292, level = "MUST", role = "write", rule = "Round in source precision when using the magic constant technique", status = "open", note = "Conditional on encoder strategy" }
+ALP-008 = { at = 305, level = "SHOULD", role = "write", rule = "Prefer the exponent and factor minimizing size", status = "open", note = "Compare with exhaustive small vectors" }
+
+[chapter."BinaryProtocolExtensions.md"]
+EXT-001 = { at = 31, level = "MUST", role = "context", rule = "Identify private extensions unambiguously", status = "context", note = "Applies to designers of extensions" }
+EXT-002 = { at = 78, level = "MUST", role = "context", rule = "Plan for extensibility and both migration forms", status = "context", note = "Hypothetical replacement protocol" }
+EXT-003 = { at = 110, level = "MUST", role = "context", rule = "Make the replacement encoding extensible", status = "context", note = "Hypothetical replacement protocol" }
+
+[chapter."BloomFilter.md"]
+BLM-001 = { at = 65, level = "MUST", role = "both", rule = "Never return false for an inserted key", status = "partial", read = ["test_bloom_bitset"], write = ["test_compact_bloom_chunks", "test_compact_bloom_fallback"], note = "Selected physical values and filters" }
+BLM-002 = { at = 268, level = "OTHER", role = "both", rule = "Associate each multi-block filter with a single chunk", status = "tested", read = ["test_bloom_group_pruning"], write = ["test_compact_bloom_chunks"] }
+BLM-003 = { at = 329, level = "SHOULD", role = "write", rule = "Write total Bloom filter length", status = "partial", write = ["test_compact_bloom_chunks"], note = "Check every emitting API" }
+BLM-004 = { at = 347, level = "SHOULD", role = "write", rule = "Encrypt sensitive column filters with their column key", status = "tested", write = ["test_encrypted_aux", "test_encrypted_compact_filters"], negative = ["test_reject_damaged_aux"] }
+
+[chapter."Compression.md"]
+ZIP-001 = { at = 61, level = "SHOULD", role = "read", rule = "Decode concatenated GZIP members", status = "tested", read = ["test_physical_fixtures"] }
+ZIP-002 = { at = 62, level = "OTHER", role = "write", rule = "Prefer one GZIP member per page by default", status = "open", note = "Count members independently" }
+
+[chapter."Encodings.md"]
+ENC-001 = { at = 54, level = "MUST", role = "both", rule = "Support PLAIN for every physical type", status = "tested", read = ["test_physical_types"], write = ["test_physical_types"] }
+ENC-002 = { at = 141, level = "MUST", role = "both", rule = "Restrict packed and RLE run lengths to 1 through 2147483647", status = "open", note = "Probe both boundaries without allocating full runs" }
+ENC-003 = { at = 259, level = "SHOULD", role = "write", rule = "Zero final delta miniblock padding bits", status = "open" }
+ENC-004 = { at = 260, level = "MUST", role = "read", rule = "Accept arbitrary delta padding bits", status = "partial", read = ["test_delta_scan_padding"], note = "Required INT64 scan only" }
+ENC-005 = { at = 264, level = "SHOULD", role = "write", rule = "Write zero widths for unused delta miniblocks", status = "open" }
+ENC-006 = { at = 265, level = "MUST", role = "read", rule = "Ignore unused miniblock widths", status = "partial", read = ["test_delta_scan_padding"], note = "Required INT64 scan only" }
+ENC-007 = { at = 271, level = "SHOULD", role = "both", rule = "Wrap signed delta arithmetic at physical width", status = "partial", read = ["test_unsigned_delta_wrap"], write = ["test_list_delta_widths"], note = "Extend writer extrema to INT32" }
+ENC-008 = { at = 275, level = "MUST NOT", role = "write", rule = "Bound miniblock width by physical width", status = "partial", write = ["test_list_delta_widths"], note = "INT64 LIST only" }
+ENC-009 = { at = 276, level = "MUST NOT", role = "write", rule = "Limit INT32 miniblocks to 32 bits", status = "open" }
+ENC-010 = { at = 405, level = "OTHER", role = "write", rule = "Make preview ALP opt-in", status = "partial", write = ["test_write_alp"], note = "Check default encoding selection" }
+
+[chapter."Encryption.md"]
+CRYPT-001 = { at = 37, level = "MUST NOT", role = "context", rule = "Keep secrets from storage infrastructure", status = "context", note = "System threat model" }
+CRYPT-002 = { at = 119, level = "OTHER", role = "context", rule = "Provide unique initialization vectors per stream", status = "context", note = "Trusted provider responsibility" }
+CRYPT-003 = { at = 132, level = "SHALL NOT", role = "context", rule = "Limit aggregate authenticated invocations per key", status = "context", note = "Provider and deployment share the key budget" }
+CRYPT-004 = { at = 139, level = "SHALL NOT", role = "context", rule = "Bound total module encryptions across writers", status = "context", note = "Global counter belongs to key management" }
+CRYPT-005 = { at = 146, level = "MUST", role = "context", rule = "Supply keys consistently across writer instances", status = "context", note = "Caller responsibility" }
+CRYPT-006 = { at = 148, level = "SHOULD", role = "write", rule = "Maintain a local invocation count per key", status = "open" }
+CRYPT-007 = { at = 149, level = "SHOULD", role = "write", rule = "Stop output on exceeding the per-key invocation limit", status = "open" }
+CRYPT-008 = { at = 157, level = "MUST", role = "context", rule = "Implement GCM through a conforming provider", status = "context", note = "External provider contract" }
+CRYPT-009 = { at = 171, level = "MUST", role = "context", rule = "Implement CTR through a conforming provider", status = "context", note = "External provider contract" }
+CRYPT-010 = { at = 218, level = "SHOULD", role = "context", rule = "Bind prefix to target identity", status = "context", note = "Application chooses identity" }
+CRYPT-011 = { at = 231, level = "MUST", role = "context", rule = "Supply externally managed prefixes explicitly", status = "context", note = "Caller responsibility" }
+CRYPT-012 = { at = 237, level = "SHOULD", role = "read", rule = "Verify expected file identity through the AAD prefix", status = "tested", read = ["test_authenticated_footer"], negative = ["test_footer_policy"] }
+CRYPT-013 = { at = 242, level = "MUST", role = "context", rule = "Match the partition-specific example prefix", status = "context", note = "Illustrative application policy" }
+CRYPT-014 = { at = 245, level = "SHOULD", role = "context", rule = "Check partition availability and counts", status = "context", note = "Dataset-level caller policy" }
+CRYPT-015 = { at = 323, level = "MUST", role = "read", rule = "Supply external prefix for GCM", status = "partial", read = ["test_decrypt_columns"], negative = ["test_footer_policy"], note = "Add a missing-prefix case for this mode" }
+CRYPT-016 = { at = 335, level = "MUST", role = "read", rule = "Supply external prefix for GCM CTR", status = "partial", read = ["test_decrypt_columns"], negative = ["test_footer_policy"], note = "Add a missing-prefix case for this mode" }
+CRYPT-017 = { at = 348, level = "MUST", role = "both", rule = "Signal and consume omitted external AAD prefixes", status = "partial", read = ["test_decrypt_columns"], write = ["test_crypto_metadata"], negative = ["test_footer_policy"], note = "Verify every footer and cipher pairing" }
+CRYPT-018 = { at = 431, level = "MUST", role = "write", rule = "Keep footer-key column metadata in its original field", status = "partial", write = ["test_crypto_metadata"], note = "Add a direct metadata placement assertion" }
+
+[chapter."Geospatial.md"]
+GEO-001 = { at = 44, level = "MUST", role = "both", rule = "Use longitude then latitude on WGS84 for the default CRS", status = "open" }
+GEO-002 = { at = 152, level = "MUST", role = "both", rule = "Require unique geometry type codes in statistics", status = "open" }
+
+[chapter."PageIndex.md"]
+IDX-001 = { at = 45, level = "SHOULD", role = "read", rule = "Restrict projected page I/O to matching rows across columns", status = "open", note = "Projection design goal" }
+IDX-002 = { at = 79, level = "SHOULD", role = "context", rule = "Expect low overhead for redundant endpoint bounds", status = "context", note = "Cost observation" }
+IDX-003 = { at = 86, level = "SHOULD", role = "write", rule = "Limit index size using valid truncated bounds", status = "open" }
+IDX-004 = { at = 88, level = "SHOULD NOT", role = "read", rule = "Prefer ColumnIndex over inline page statistics", status = "open", note = "Check a fixture with conflicting inline statistics" }
+
+[chapter."LogicalTypes.md"]
+LOG-001 = { at = 24, level = "SHOULD", role = "read", rule = "Interpret primitives according to their logical annotations", status = "partial", read = ["test_schema_annotations"], note = "Annotation preservation only" }
+LOG-002 = { at = 37, level = "SHOULD", role = "read", rule = "Give old and new annotations equivalent semantics", status = "partial", read = ["test_integer_values", "test_decimal_values"], note = "Selected validators" }
+LOG-003 = { at = 38, level = "SHOULD", role = "write", rule = "Populate matching legacy labels", status = "partial", write = ["test_schema_annotations"], note = "Rewrites preserve existing labels" }
+LOG-004 = { at = 54, level = "SHOULD", role = "read", rule = "Interpret legacy-only annotations", status = "partial", read = ["test_legacy_labels", "test_legacy_groups"], note = "Selected primitives and groups" }
+LOG-005 = { at = 55, level = "MUST", role = "write", rule = "Emit applicable modern labels", status = "partial", write = ["test_list_v2_wire", "test_schema_annotations"], note = "Check synthesis from legacy inputs" }
+LOG-006 = { at = 56, level = "MUST", role = "write", rule = "Also emit matching converted labels when defined", status = "partial", write = ["test_schema_annotations"], note = "Check missing or conflicting legacy labels" }
+LOG-007 = { at = 62, level = "SHOULD", role = "read", rule = "Ignore unsupported annotations and associated ordering", status = "partial", read = ["test_physical_compatibility"], note = "Selected repairs require opt-in" }
+LOG-008 = { at = 63, level = "SHOULD", role = "read", rule = "Process unsupported combinations as physical values", status = "partial", read = ["test_physical_compatibility", "test_finite_vector_fallback"], note = "Check generic fallback" }
+LOG-009 = { at = 73, level = "SHOULD", role = "read", rule = "Interpret STRING bytes as UTF-8", status = "tested", read = ["test_text_and_null_values"], negative = ["test_text_and_null_values"] }
+LOG-010 = { at = 85, level = "SHOULD", role = "read", rule = "Expose ENUM as text when lacking a native enum", status = "partial", read = ["test_legacy_labels"], note = "Raw byte preservation only" }
+LOG-011 = { at = 108, level = "SHOULD", role = "both", rule = "Use true signedness on signed INT", status = "partial", read = ["test_schema_annotations"], write = ["test_schema_annotations"], note = "Sampled widths" }
+LOG-012 = { at = 115, level = "MUST NOT", role = "write", rule = "Reject values exceeding the signed annotation range", status = "open", note = "Reader validation alone does not check writes" }
+LOG-013 = { at = 118, level = "MUST", role = "both", rule = "Store signed 8, 16 and 32 bit integers in INT32", status = "partial", read = ["test_integer_values"], write = ["test_schema_annotations"], note = "Add incompatible carrier cases" }
+LOG-014 = { at = 119, level = "MUST", role = "both", rule = "Store signed 64 bit integers in INT64", status = "open", note = "Check explicit modern signed 64-bit labels" }
+LOG-015 = { at = 121, level = "SHOULD", role = "read", rule = "Accept implied signed INT32 and INT64 types", status = "tested", read = ["test_physical_types"] }
+LOG-016 = { at = 131, level = "SHOULD", role = "both", rule = "Use false signedness on unsigned INT", status = "partial", read = ["test_schema_annotations"], write = ["test_schema_annotations"], note = "Check synthesized labels" }
+LOG-017 = { at = 138, level = "MUST NOT", role = "write", rule = "Reject values exceeding the unsigned annotation range", status = "open" }
+LOG-018 = { at = 141, level = "MUST", role = "both", rule = "Store unsigned 8, 16 and 32 bit integers in INT32", status = "partial", read = ["test_unsigned_scan"], write = ["test_schema_annotations"], note = "Add incompatible carrier cases" }
+LOG-019 = { at = 142, level = "MUST", role = "both", rule = "Store unsigned 64 bit integers in INT64", status = "tested", read = ["test_unsigned_scan"], write = ["test_schema_annotations"] }
+LOG-020 = { at = 151, level = "MUST", role = "both", rule = "Store legacy signed 8, 16 and 32 bit integers in INT32", status = "partial", read = ["test_integer_values"], write = ["test_legacy_labels"], note = "Writer samples INT_32" }
+LOG-021 = { at = 152, level = "MUST", role = "both", rule = "Store legacy signed 64 bit integers in INT64", status = "tested", read = ["test_legacy_labels"], write = ["test_legacy_labels"] }
+LOG-022 = { at = 154, level = "SHOULD", role = "read", rule = "Accept omission of full-width signed converted labels", status = "tested", read = ["test_physical_types"] }
+LOG-023 = { at = 159, level = "MUST", role = "both", rule = "Store legacy unsigned 8, 16 and 32 bit integers in INT32", status = "partial", read = ["test_unsigned_scan"], write = ["test_schema_annotations"], note = "Preserved labels only" }
+LOG-024 = { at = 160, level = "MUST", role = "both", rule = "Store legacy UINT_64 in INT64", status = "tested", read = ["test_unsigned_scan"], write = ["test_schema_annotations"] }
+LOG-025 = { at = 225, level = "MUST", role = "both", rule = "Encode binary decimals as big-endian signed two’s complement", status = "partial", read = ["test_decimal_values"], write = ["test_decimal_variable_bounds"], note = "Check new value construction" }
+LOG-026 = { at = 231, level = "MUST", role = "both", rule = "Keep scale between zero and precision", status = "partial", read = ["test_schema_annotations"], write = ["test_schema_annotations"], note = "Add invalid scale and missing scale cases" }
+LOG-027 = { at = 232, level = "MUST", role = "both", rule = "Require positive precision within carrier capacity", status = "partial", read = ["test_decimal_values"], write = ["test_schema_annotations"], note = "Add zero and invalid declared precision" }
+LOG-028 = { at = 242, level = "SHOULD", role = "write", rule = "Minimize variable decimal byte length", status = "open" }
+LOG-029 = { at = 255, level = "SHOULD", role = "write", rule = "Mirror decimal parameters on SchemaElement", status = "tested", write = ["test_schema_annotations"] }
+LOG-030 = { at = 267, level = "SHOULD", role = "write", rule = "Prefer IEEE total order for FLOAT16", status = "partial", write = ["test_total_order_page_bounds"], note = "Existing order preserved only" }
+LOG-031 = { at = 275, level = "MUST", role = "both", rule = "Store DATE as INT32 day counts", status = "tested", read = ["test_temporal_scan"], write = ["test_schema_annotations"] }
+LOG-032 = { at = 289, level = "MUST", role = "both", rule = "Store TIME millis as INT32", status = "tested", read = ["test_time_values"], write = ["test_schema_annotations"] }
+LOG-033 = { at = 293, level = "MUST", role = "both", rule = "Store TIME micros as INT64", status = "tested", read = ["test_time_values"], write = ["test_schema_annotations"] }
+LOG-034 = { at = 297, level = "MUST", role = "both", rule = "Store TIME nanos as INT64", status = "tested", read = ["test_time_values"], write = ["test_schema_annotations"] }
+LOG-035 = { at = 306, level = "MUST", role = "both", rule = "Store TIME_MILLIS as INT32", status = "tested", read = ["test_legacy_labels"], write = ["test_legacy_labels"] }
+LOG-036 = { at = 310, level = "MUST", role = "both", rule = "Store TIME_MICROS as INT64", status = "tested", read = ["test_legacy_labels"], write = ["test_legacy_labels"] }
+LOG-037 = { at = 315, level = "MUST", role = "write", rule = "Add corresponding legacy labels to local times", status = "open" }
+LOG-038 = { at = 370, level = "MUST", role = "both", rule = "Represent UTC adjustment as a boolean", status = "tested", read = ["test_schema_annotations"], write = ["test_schema_annotations"] }
+LOG-039 = { at = 371, level = "MUST", role = "both", rule = "Support millisecond, microsecond and nanosecond timestamps", status = "partial", read = ["test_schema_annotations"], write = ["test_schema_annotations"], note = "Metadata round-trip only" }
+LOG-040 = { at = 372, level = "MUST", role = "read", rule = "Distinguish unsupported future timestamp units from corrupt files", status = "open" }
+LOG-041 = { at = 406, level = "SHOULD", role = "read", rule = "Keep local timestamp fields invariant under timezone changes", status = "open" }
+LOG-042 = { at = 413, level = "MUST", role = "both", rule = "Use a local reference timestamp and local elapsed time", status = "open" }
+LOG-043 = { at = 482, level = "MUST", role = "both", rule = "Store TIMESTAMP_MILLIS as INT64", status = "partial", read = ["test_temporal_scan"], write = ["test_schema_annotations"], note = "Add legacy-only timestamp cases" }
+LOG-044 = { at = 486, level = "MUST", role = "both", rule = "Store TIMESTAMP_MICROS as INT64", status = "partial", read = ["test_temporal_scan"], write = ["test_schema_annotations"], note = "Add legacy-only timestamp cases" }
+LOG-045 = { at = 491, level = "MUST", role = "write", rule = "Add corresponding legacy labels to local timestamps", status = "open" }
+LOG-046 = { at = 539, level = "MUST", role = "both", rule = "Store intervals in twelve bytes with three unsigned little-endian components", status = "partial", read = ["test_legacy_labels"], write = ["test_legacy_labels"], note = "No component API" }
+LOG-047 = { at = 547, level = "SHOULD", role = "context", rule = "Do not require normalizing days to months", status = "context", note = "Example explicitly disclaims a conversion rule" }
+LOG-048 = { at = 552, level = "SHOULD", role = "write", rule = "Omit INTERVAL extrema", status = "open" }
+LOG-049 = { at = 553, level = "MUST", role = "read", rule = "Ignore supplied INTERVAL extrema", status = "open" }
+LOG-050 = { at = 561, level = "MUST", role = "both", rule = "Store valid UTF-8 JSON in BYTE_ARRAY", status = "partial", read = ["test_json_documents"], write = ["test_schema_annotations"], negative = ["test_json_documents"], note = "Writer preserves input without validating documents" }
+LOG-051 = { at = 571, level = "MUST", role = "both", rule = "Store valid BSON in BYTE_ARRAY", status = "open" }
+LOG-052 = { at = 581, level = "MUST", role = "both", rule = "Apply VARIANT to a group", status = "tested", read = ["test_extended_annotations"], write = ["test_unshred_writer"] }
+LOG-053 = { at = 581, nth = 2, level = "MUST", role = "both", rule = "Include metadata and value children", status = "tested", read = ["test_shredded_records"], write = ["test_unshred_writer"], negative = ["test_shredded_reject_wrong_children"] }
+LOG-054 = { at = 582, level = "MUST", role = "both", rule = "Use binary storage for both Variant children", status = "tested", read = ["test_shredded_records"], write = ["test_unshred_writer"] }
+LOG-055 = { at = 587, level = "MUST", role = "both", rule = "Include the Variant version in the group label", status = "tested", read = ["test_extended_annotations"], write = ["test_unshred_writer"] }
+LOG-056 = { at = 589, level = "MUST", role = "both", rule = "Use BYTE_ARRAY for value and metadata", status = "tested", read = ["test_shredded_records"], write = ["test_unshred_writer"] }
+LOG-057 = { at = 591, level = "MUST", role = "both", rule = "Require valid non-null Variant metadata", status = "partial", read = ["test_binary_variants"], write = ["test_unshred_writer"], negative = ["test_malformed_variants"], note = "Check malformed writer inputs" }
+LOG-058 = { at = 593, level = "MUST", role = "both", rule = "Check present Variant values against metadata", status = "partial", read = ["test_binary_variants"], write = ["test_unshred_writer"], negative = ["test_malformed_variants"], note = "Check malformed writer inputs" }
+LOG-059 = { at = 595, level = "OTHER", role = "both", rule = "Require value in unshredded Variant groups", status = "tested", read = ["test_shredded_records"], write = ["test_unshred_writer"] }
+LOG-060 = { at = 619, level = "MUST", role = "both", rule = "Store geometry as WKB in BYTE_ARRAY", status = "partial", read = ["test_extended_annotations"], write = ["test_geo_rewrite"], note = "No geometry payload verification" }
+LOG-061 = { at = 624, level = "MUST", role = "both", rule = "Use default longitude and latitude order", status = "open" }
+LOG-062 = { at = 628, level = "SHOULD", role = "write", rule = "Omit GEOMETRY extrema", status = "open" }
+LOG-063 = { at = 629, level = "MUST", role = "read", rule = "Ignore GEOMETRY extrema", status = "open" }
+LOG-064 = { at = 634, level = "MUST", role = "both", rule = "Store geography as WKB in BYTE_ARRAY", status = "partial", read = ["test_extended_annotations"], write = ["test_geo_rewrite"], note = "No geography payload verification" }
+LOG-065 = { at = 638, level = "MUST", role = "both", rule = "Require a geographic CRS and valid angular ranges", status = "open" }
+LOG-066 = { at = 646, level = "SHOULD", role = "write", rule = "Omit GEOGRAPHY extrema", status = "open" }
+LOG-067 = { at = 647, level = "MUST", role = "read", rule = "Ignore GEOGRAPHY extrema", status = "open" }
+LOG-068 = { at = 692, level = "MUST", role = "read", rule = "Resolve missing FILE offsets to zero", status = "open", note = "Check resolved bytes directly" }
+LOG-069 = { at = 693, level = "MUST", role = "read", rule = "Resolve nonzero FILE offsets at the requested position", status = "open", note = "Check resolved bytes directly" }
+LOG-070 = { at = 694, level = "MUST NOT", role = "read", rule = "Reject negative FILE offsets", status = "tested", read = ["test_file_constraints"], negative = ["test_file_constraints"] }
+LOG-071 = { at = 698, level = "MUST", role = "read", rule = "Accept zero length and reject negative FILE sizes", status = "tested", read = ["test_file_constraints"], negative = ["test_file_constraints"] }
+LOG-072 = { at = 699, level = "MUST", role = "read", rule = "Require FILE size with any offset", status = "tested", read = ["test_file_locator_combinations"], negative = ["test_file_constraints"] }
+LOG-073 = { at = 712, level = "SHOULD", role = "read", rule = "Ignore unknown checksum algorithms", status = "open" }
+LOG-074 = { at = 757, level = "MUST", role = "read", rule = "Require a valid standalone locator alongside inline data", status = "tested", read = ["test_file_locator_combinations"], negative = ["test_file_constraints"] }
+LOG-075 = { at = 760, level = "MUST", role = "read", rule = "Require explicit lengths on offset-based reads", status = "tested", read = ["test_file_locator_combinations"], negative = ["test_file_constraints"] }
+LOG-076 = { at = 777, level = "MUST", role = "read", rule = "Require a URI or inline data on present references", status = "tested", read = ["test_file_locator_combinations"], negative = ["test_file_constraints"] }
+LOG-077 = { at = 782, level = "MUST", role = "read", rule = "Reject FILE offsets lacking size", status = "tested", read = ["test_file_constraints"], negative = ["test_file_constraints"] }
+LOG-078 = { at = 788, level = "MUST NOT", role = "both", rule = "Preserve fixed FILE field names", status = "tested", read = ["test_file_groups"], write = ["test_file_references"], negative = ["test_invalid_file_groups"] }
+LOG-079 = { at = 789, level = "MUST", role = "both", rule = "Keep additional metadata outside FILE groups", status = "partial", negative = ["test_invalid_file_groups"], note = "Add writer placement checks" }
+LOG-080 = { at = 840, level = "SHOULD", role = "read", rule = "Interpret bare repeated fields as required lists of required elements", status = "partial", read = ["test_list_required_and_legacy"], note = "INT64 only" }
+LOG-081 = { at = 844, level = "SHOULD NOT", role = "write", rule = "Avoid legacy bare repeated list output", status = "partial", write = ["test_list_interop"], note = "Compact INT64 only" }
+LOG-082 = { at = 857, level = "SHOULD", role = "write", rule = "Avoid mixing bare repeated fields with LIST or MAP", status = "open" }
+LOG-083 = { at = 863, level = "SHOULD", role = "read", rule = "Interpret LIST groups as lists", status = "partial", read = ["test_list_interop"], note = "INT64 only" }
+LOG-084 = { at = 865, level = "MUST", role = "write", rule = "Emit canonical three-level LIST", status = "partial", write = ["test_list_interop", "test_list_v2_wire"], note = "Compact INT64 only" }
+LOG-085 = { at = 875, level = "MUST", role = "write", rule = "Put a single list child under the LIST group", status = "partial", write = ["test_list_interop"], note = "Compact INT64 only" }
+LOG-086 = { at = 876, level = "MUST", role = "write", rule = "Make the list group required or optional", status = "partial", write = ["test_list_interop"], note = "Optional output only" }
+LOG-087 = { at = 878, level = "MUST", role = "write", rule = "Emit a repeated list group containing only element", status = "partial", write = ["test_list_v2_wire"], note = "Compact INT64 only" }
+LOG-088 = { at = 881, level = "MUST", role = "write", rule = "Make element required or optional", status = "partial", write = ["test_list_interop"], note = "Optional output only" }
+LOG-089 = { at = 918, level = "SHOULD", role = "write", rule = "Use the modern three-level list layout", status = "partial", write = ["test_list_interop"], note = "Compact INT64 only" }
+LOG-090 = { at = 923, level = "OTHER", role = "write", rule = "Name list wrapper and element canonically", status = "partial", write = ["test_list_v2_wire"], note = "Compact INT64 only" }
+LOG-091 = { at = 925, level = "SHOULD NOT", role = "read", rule = "Accept noncanonical legacy list names", status = "partial", read = ["test_list_required_and_legacy"], note = "Add misnamed nested groups" }
+LOG-092 = { at = 926, level = "SHOULD", role = "read", rule = "Interpret the example as nullable list with required strings", status = "open" }
+LOG-093 = { at = 944, level = "SHOULD", role = "read", rule = "Apply all five legacy LIST element inference rules", status = "partial", read = ["test_list_required_and_legacy"], note = "Covers primitive cases" }
+LOG-094 = { at = 946, level = "OTHER", role = "read", rule = "Treat repeated primitives as required elements", status = "partial", read = ["test_list_required_and_legacy"], note = "INT64 only" }
+LOG-095 = { at = 948, level = "OTHER", role = "read", rule = "Treat multi-child repeated groups as required struct elements", status = "open" }
+LOG-096 = { at = 950, level = "OTHER", role = "read", rule = "Preserve repeated groups wrapping a repeated child", status = "open" }
+LOG-097 = { at = 952, level = "OTHER", role = "read", rule = "Treat array and parent_tuple wrappers as required group elements", status = "open" }
+LOG-098 = { at = 955, level = "OTHER", role = "read", rule = "Otherwise use the single child type and repetition", status = "open" }
+LOG-099 = { at = 961, level = "SHOULD NOT", role = "write", rule = "Avoid emitting the legacy layouts", status = "partial", write = ["test_list_interop"], note = "Compact INT64 only" }
+LOG-100 = { at = 1008, level = "SHOULD", role = "read", rule = "Interpret MAP as key to value associations", status = "partial", read = ["test_nested"], note = "Physical levels only" }
+LOG-101 = { at = 1009, level = "MUST", role = "write", rule = "Emit three-level MAP", status = "open" }
+LOG-102 = { at = 1020, level = "MUST", role = "write", rule = "Put a single key_value child under MAP", status = "open" }
+LOG-103 = { at = 1021, level = "MUST", role = "write", rule = "Make the outer MAP required or optional", status = "open" }
+LOG-104 = { at = 1023, level = "MUST", role = "write", rule = "Use repeated key_value groups with a key and optional value field", status = "open" }
+LOG-105 = { at = 1024, level = "MUST NOT", role = "write", rule = "Do not add extra fields to key_value", status = "open" }
+LOG-106 = { at = 1026, level = "MUST", role = "write", rule = "Require MAP keys", status = "open" }
+LOG-107 = { at = 1027, level = "MUST", role = "both", rule = "Ensure each entry contains a key", status = "open" }
+LOG-108 = { at = 1027, nth = 2, level = "MUST", role = "write", rule = "Place key first", status = "open" }
+LOG-109 = { at = 1030, level = "MUST", role = "write", rule = "Place value second when present", status = "open" }
+LOG-110 = { at = 1048, level = "MUST", role = "read", rule = "Use the last value for a duplicate MAP key", status = "open" }
+LOG-111 = { at = 1050, level = "SHOULD NOT", role = "write", rule = "Avoid duplicate keys for multimap semantics", status = "open" }
+LOG-112 = { at = 1055, level = "OTHER", role = "write", rule = "Use canonical MAP wrapper and child names", status = "open" }
+LOG-113 = { at = 1057, level = "SHOULD NOT", role = "read", rule = "Accept legacy MAP names and identify children by position", status = "open" }
+LOG-114 = { at = 1062, level = "SHOULD", role = "read", rule = "Interpret orphan MAP_KEY_VALUE labels as MAP", status = "partial", read = ["test_legacy_groups"], note = "Check object reconstruction" }
+LOG-115 = { at = 1085, level = "OTHER", role = "both", rule = "Store only null values for UNKNOWN", status = "partial", read = ["test_text_and_null_values"], negative = ["test_text_and_null_values"], note = "Add writer enforcement" }
+
+[chapter."VariantEncoding.md"]
+VAR-001 = { at = 47, level = "MUST", role = "both", rule = "Mark the group as VARIANT", status = "tested", read = ["test_extended_annotations"], write = ["test_unshred_writer"] }
+VAR-002 = { at = 48, level = "MUST", role = "both", rule = "Use binary metadata and value fields", status = "tested", read = ["test_shredded_records"], write = ["test_unshred_writer"] }
+VAR-003 = { at = 49, level = "MUST", role = "both", rule = "Require valid metadata", status = "partial", read = ["test_binary_variants"], write = ["test_unshred_writer"], negative = ["test_malformed_variants"], note = "Extend writer rejection cases" }
+VAR-004 = { at = 50, level = "MUST", role = "both", rule = "Require value when unshredded and make it optional when shredded", status = "tested", read = ["test_shredded_records"], write = ["test_unshred_writer", "test_shred_records"] }
+VAR-005 = { at = 51, level = "MUST", role = "both", rule = "Validate present binary values", status = "partial", read = ["test_binary_variants"], write = ["test_shred_records"], negative = ["test_malformed_variants"], note = "Extend writer rejection cases" }
+VAR-006 = { at = 86, level = "MUST", role = "both", rule = "Set metadata version to one", status = "partial", read = ["test_binary_variants"], write = ["test_shred_records"], negative = ["test_malformed_variants"], note = "Add a direct writer version assertion" }
+VAR-007 = { at = 90, level = "MUST", role = "read", rule = "Ignore the reserved metadata flag", status = "open" }
+VAR-008 = { at = 123, level = "MUST", role = "both", rule = "Encode dictionary strings as UTF-8", status = "partial", read = ["test_binary_variants"], write = ["test_shred_records"], note = "Add invalid dictionary UTF-8 cases" }
+VAR-009 = { at = 132, level = "MUST", role = "both", rule = "Encode version one in four bits", status = "partial", read = ["test_binary_variants"], write = ["test_shred_records"], note = "Check reserved bit handling separately" }
+VAR-010 = { at = 137, level = "SHOULD", role = "both", rule = "Include a terminal dictionary offset equal to the string byte length", status = "partial", read = ["test_binary_variants"], write = ["test_shred_records"], note = "Add malformed terminal offsets" }
+VAR-011 = { at = 146, level = "MUST", role = "both", rule = "Require sorted unique keys when sorted_strings is set", status = "partial", read = ["test_binary_variants"], write = ["test_shred_records"], note = "Exercise duplicate and unsorted negative cases" }
+VAR-012 = { at = 210, level = "MUST", role = "read", rule = "Ignore the reserved object flag", status = "open" }
+VAR-013 = { at = 228, level = "MUST", role = "read", rule = "Ignore reserved array flags", status = "open" }
+VAR-014 = { at = 299, level = "MUST", role = "both", rule = "Order object IDs and offsets by key name", status = "partial", read = ["test_shredded_field_ids"], write = ["test_shred_residual_keys"], note = "Add nonmonotonic offset fixtures" }
+VAR-015 = { at = 310, level = "MUST", role = "both", rule = "Sort example field IDs by name", status = "partial", read = ["test_shredded_field_ids"], note = "Example ordering needs a writer oracle" }
+VAR-016 = { at = 311, level = "MUST", role = "both", rule = "Pair example field offsets with ordered IDs and append an end offset", status = "open" }
+VAR-017 = { at = 362, level = "MUST", role = "both", rule = "Match each basic type to its value header", status = "partial", read = ["test_binary_variants"], write = ["test_shred_records"], negative = ["test_malformed_variants"], note = "Selected malformed headers" }
+VAR-018 = { at = 364, level = "MUST", role = "both", rule = "Match each primitive ID to its data representation", status = "partial", read = ["test_binary_variants"], write = ["test_shred_scalars"], negative = ["test_malformed_variants"], note = "Add invalid payload widths per type" }
+VAR-019 = { at = 379, level = "MUST", role = "both", rule = "Match payloads to metadata and omit payloads for null and booleans", status = "partial", read = ["test_binary_variants"], write = ["test_shred_scalars"], note = "Add forbidden extra bytes" }
+VAR-020 = { at = 381, level = "MUST", role = "both", rule = "Store exactly one more offset than elements in arrays and objects", status = "partial", read = ["test_shredded_large_arrays"], write = ["test_shred_lists"], note = "Add object count edge cases" }
+VAR-021 = { at = 388, level = "MUST", role = "both", rule = "Set large flag above 255 elements", status = "partial", read = ["test_shredded_large_arrays"], note = "Add a writer oracle at 255 and 256" }
+VAR-022 = { at = 437, level = "SHOULD", role = "read", rule = "Treat short and long strings equally in expressions", status = "open" }
+VAR-023 = { at = 438, level = "SHOULD", role = "read", rule = "Treat equivalent integer and decimal values equally in expressions", status = "open" }
+VAR-024 = { at = 449, level = "MUST", role = "both", rule = "Encode Variant strings as UTF-8", status = "partial", read = ["test_binary_variants"], write = ["test_shred_scalars"], note = "Add malformed short and long values" }
+VAR-025 = { at = 451, level = "MUST", role = "both", rule = "Require UTF-8 for keys and both string representations", status = "partial", read = ["test_binary_variants"], write = ["test_shred_scalars"], note = "Add targeted malformed cases" }
+VAR-026 = { at = 456, level = "MUST", role = "both", rule = "Use unsigned UTF-8 key order for object IDs and offsets", status = "partial", read = ["test_shredded_field_ids"], write = ["test_shred_residual_keys"], note = "Add high-byte ordering fixtures" }
+VAR-027 = { at = 465, level = "OTHER", role = "both", rule = "Require unique case-sensitive field names even with distinct dictionary IDs", status = "open" }
+VAR-028 = { at = 472, level = "SHOULD", role = "read", rule = "Permit reading unaffected values around unknown types", status = "open" }
+
+[chapter."VariantShredding.md"]
+SHR-001 = { at = 36, level = "MUST", role = "both", rule = "Share one metadata dictionary across all value columns", status = "partial", read = ["test_shredded_records"], write = ["test_shred_records"], note = "Add mixed dictionary corruption" }
+SHR-002 = { at = 37, level = "MUST", role = "both", rule = "Include all field names in metadata", status = "partial", read = ["test_shredded_records"], write = ["test_shred_residual_keys"], note = "Check nested names independently" }
+SHR-003 = { at = 43, level = "MUST", role = "read", rule = "Reassemble typed values according to the shredding rules", status = "partial", read = ["test_shredded_records"], negative = ["test_shredded_rejections"], note = "Pinned layouts only" }
+SHR-004 = { at = 54, level = "MUST", role = "read", rule = "Access Variant children by name", status = "tested", read = ["test_shredded_schema_order"], negative = ["test_shredded_reject_wrong_children"] }
+SHR-005 = { at = 66, level = "MUST", role = "read", rule = "Interpret value and typed_value presence per the truth table", status = "partial", read = ["test_shredded_records"], negative = ["test_shredded_rejections"], note = "Extend per-context truth tables" }
+SHR-006 = { at = 76, level = "MUST NOT", role = "write", rule = "Avoid two present representations except for objects", status = "partial", write = ["test_shred_mixed", "test_shred_lists"], note = "Check every inferred scalar type" }
+SHR-007 = { at = 78, level = "MUST", role = "read", rule = "Materialize missing required values as binary null", status = "partial", read = ["test_shredded_recovery"], note = "Separate recovery policy from strict behavior" }
+SHR-008 = { at = 79, level = "MUST", role = "read", rule = "Return a Variant null when both required example representations are missing", status = "partial", read = ["test_shredded_recovery"], note = "Verify required top-level case directly" }
+SHR-009 = { at = 83, level = "MUST", role = "both", rule = "Match shredded logical types to the allowed carrier table", status = "partial", read = ["test_shredded_records"], write = ["test_shred_scalars"], negative = ["test_shredded_rejections"], note = "Check each allowed type and incompatible carrier" }
+SHR-010 = { at = 113, level = "MUST", role = "both", rule = "Require exactly one representation for present nonobjects", status = "partial", read = ["test_shredded_records"], write = ["test_shred_mixed"], negative = ["test_shredded_rejections"], note = "Check nested nonobject cases" }
+SHR-011 = { at = 119, level = "MUST", role = "write", rule = "Leave typed arrays absent for nonarrays", status = "partial", write = ["test_shred_lists"], note = "Add mixed array and scalar siblings" }
+SHR-012 = { at = 120, level = "MUST", role = "write", rule = "Leave binary value absent for a shredded array", status = "partial", write = ["test_shred_lists"], note = "Add explicit assertion on residual bytes for a populated array" }
+SHR-013 = { at = 122, level = "MUST", role = "both", rule = "Require array elements to be groups with required repetition", status = "partial", read = ["test_shredded_records"], write = ["test_shred_lists"], note = "Reject optional element wrappers" }
+SHR-014 = { at = 127, level = "MUST", role = "both", rule = "Include at least one representation field in each array element schema", status = "partial", read = ["test_shredded_records"], write = ["test_shred_lists"], note = "Add empty wrapper rejection" }
+SHR-015 = { at = 134, level = "MUST", role = "write", rule = "Allow null arrays through optional typed_value", status = "partial", write = ["test_shred_lists"], note = "Inspect wrapper repetition directly" }
+SHR-016 = { at = 145, level = "MUST", role = "both", rule = "Forbid missing elements in arrays", status = "partial", read = ["test_shredded_records"], write = ["test_shred_lists"], note = "Add missing element fixtures" }
+SHR-017 = { at = 146, level = "MUST", role = "both", rule = "Use exactly one representation per array element", status = "partial", read = ["test_shredded_records"], write = ["test_shred_lists"], note = "Add conflicting element fixtures" }
+SHR-018 = { at = 147, level = "MUST", role = "write", rule = "Encode null array elements as binary Variant null", status = "tested", write = ["test_shred_lists"] }
+SHR-019 = { at = 162, level = "MUST", role = "write", rule = "Populate typed_value for shredded objects", status = "tested", write = ["test_shred_residual_keys", "test_shred_records"] }
+SHR-020 = { at = 163, level = "MUST", role = "write", rule = "Omit typed object for nonobjects", status = "partial", write = ["test_shred_residual_keys"], note = "Add explicit object to scalar transitions" }
+SHR-021 = { at = 171, level = "MUST", role = "write", rule = "Exclude shredded keys from residual objects", status = "tested", write = ["test_shred_residual_keys"] }
+SHR-022 = { at = 193, level = "MUST", role = "both", rule = "Require each named object field group", status = "partial", read = ["test_shredded_records"], write = ["test_shred_residual_keys"], negative = ["test_shredded_recovery"], note = "Check repetition per nested field" }
+SHR-023 = { at = 196, level = "MUST", role = "write", rule = "Encode present null object fields as binary null", status = "partial", write = ["test_shred_residual_keys"], note = "Distinguish missing and present null at each depth" }
+SHR-024 = { at = 198, level = "SHOULD", role = "read", rule = "Reject conflicting object field representations", status = "partial", negative = ["test_shredded_rejections", "test_shredded_recovery"], note = "Check conflicts per field type" }
+SHR-025 = { at = 199, level = "MUST", role = "read", rule = "Prefer typed values when recovering overlapping object fields", status = "partial", read = ["test_shredded_recovery"], note = "Recovery applies to selected overlaps" }
+SHR-026 = { at = 222, level = "MUST NOT", role = "write", rule = "Avoid every invalid object combination", status = "partial", write = ["test_shred_records"], note = "Generate the full presence table" }
+SHR-027 = { at = 223, level = "MUST", role = "read", rule = "Build an object when the typed object is present", status = "tested", read = ["test_shredded_records"] }
+SHR-028 = { at = 276, level = "MUST", role = "read", rule = "Restrict typed skipping to known typed values when residuals are all absent", status = "open" }
+SHR-029 = { at = 280, level = "SHOULD NOT", role = "read", rule = "Avoid pruning using incompatible Variant comparison types", status = "open" }
+SHR-030 = { at = 302, level = "MUST", role = "read", rule = "Require a residual object for partial object merges", status = "tested", read = ["test_shredded_records"], negative = ["test_shredded_rejections"] }
+SHR-031 = { at = 303, level = "MUST", role = "read", rule = "Reject overlapping object keys in strict mode", status = "tested", read = ["test_shredded_records"], negative = ["test_shredded_recovery"] }
+SHR-032 = { at = 306, level = "MUST", role = "read", rule = "Assemble IDs and offsets in key order", status = "partial", read = ["test_shredded_field_ids"], note = "Check offsets with reordered input bytes" }
+SHR-033 = { at = 316, level = "MUST NOT", role = "read", rule = "Reject arrays conflicting with binary values", status = "partial", negative = ["test_shredded_rejections"], note = "Identify array conflict independently" }
+SHR-034 = { at = 326, level = "MUST NOT", role = "read", rule = "Reject primitives conflicting with binary values", status = "partial", negative = ["test_shredded_rejections"], note = "Identify primitive conflict independently" }
+SHR-035 = { at = 348, level = "MUST", role = "read", rule = "Support unshredded two-field inputs", status = "tested", read = ["test_shredded_records", "test_variant_entries"] }
+SHR-036 = { at = 350, level = "MUST", role = "read", rule = "Decode supported shredded values even without writing them", status = "tested", read = ["test_shredded_records"] }
+SHR-037 = { at = 350, nth = 2, level = "MUST", role = "read", rule = "Fail explicitly when unable to read a shredded representation", status = "tested", read = ["test_shredded_records"], negative = ["test_shredded_rejections"] }
+
+[chapter."src/main/thrift/parquet.thrift"]
+IDL-001 = { at = 36, level = "SHOULD NOT", role = "write", rule = "Avoid INT96 for newly authored data", status = "open", note = "Preserving legacy inputs is a separate use case" }
+IDL-002 = { at = 45, level = "SHOULD NOT", role = "context", rule = "Freeze the converted type enumeration", status = "context", note = "Upstream schema governance" }
+IDL-003 = { at = 74, level = "MUST", role = "both", rule = "Require decimal scale and precision in the schema", status = "partial", read = ["test_schema_annotations"], write = ["test_schema_annotations"], note = "Add missing legacy field cases" }
+IDL-004 = { at = 215, level = "SHOULD", role = "write", rule = "Count dictionary byte lengths once per occurrence", status = "partial", write = ["test_physical_v2_binary_rows"], note = "Check the exact repeated-key example" }
+IDL-005 = { at = 217, level = "SHOULD", role = "write", rule = "Emit unencoded byte lengths only for BYTE_ARRAY", status = "partial", write = ["test_physical_indexes"], note = "Check all other physical types" }
+IDL-006 = { at = 275, level = "SHOULD", role = "write", rule = "Order modern extrema by logical type", status = "partial", write = ["test_unsigned_page_bounds", "test_decimal_physical_bounds"], note = "Extend across annotations" }
+IDL-007 = { at = 286, level = "SHOULD", role = "write", rule = "Emit null_count even when zero", status = "partial", write = ["test_flat_index_interop"], note = "Check all statistics paths" }
+IDL-008 = { at = 288, level = "MUST", role = "read", rule = "Distinguish absent null_count from zero", status = "partial", read = ["test_footer_details"], note = "Add paired absent and zero chunk fixtures" }
+IDL-009 = { at = 289, level = "MUST NOT", role = "read", rule = "Never infer no nulls from an absent chunk count", status = "open" }
+IDL-010 = { at = 300, level = "MUST", role = "write", rule = "Keep shortened statistics bounds valid in the logical type", status = "open" }
+IDL-011 = { at = 315, level = "MUST", role = "read", rule = "Assume possible NaNs when chunk counts are absent", status = "open" }
+IDL-012 = { at = 316, level = "MUST", role = "read", rule = "Avoid assuming zero NaNs from missing counts", status = "open" }
+IDL-013 = { at = 322, level = "MUST", role = "both", rule = "Use UTF-8 bytes for STRING", status = "partial", read = ["test_text_and_null_values"], write = ["test_schema_annotations"], negative = ["test_text_and_null_values"], note = "Check invalid writer input" }
+IDL-014 = { at = 323, level = "MUST", role = "both", rule = "Store raw UUID bytes in FIXED[16]", status = "tested", read = ["test_schema_annotations"], write = ["test_schema_annotations"], negative = ["test_invalid_logical_type"] }
+IDL-015 = { at = 326, level = "MUST", role = "both", rule = "Use UTF-8 bytes for ENUM", status = "partial", read = ["test_legacy_labels"], write = ["test_legacy_labels"], negative = ["test_text_and_null_values"], note = "Check invalid writer input" }
+IDL-016 = { at = 328, level = "MUST", role = "both", rule = "Use raw half precision bits in FIXED[2]", status = "partial", read = ["test_float16_all_bits"], write = ["test_schema_annotations"], note = "Extend writer bit coverage" }
+IDL-017 = { at = 342, level = "MUST", role = "both", rule = "Restrict decimal scale to zero through precision", status = "partial", read = ["test_schema_annotations"], write = ["test_schema_annotations"], note = "Add invalid scale cases" }
+IDL-018 = { at = 343, level = "MUST", role = "both", rule = "Require positive decimal precision", status = "partial", read = ["test_decimal_values"], write = ["test_schema_annotations"], note = "Add zero precision case" }
+IDL-019 = { at = 346, level = "MUST", role = "write", rule = "Set SchemaElement scale and precision for decimals", status = "tested", write = ["test_schema_annotations"] }
+IDL-020 = { at = 388, level = "MUST", role = "both", rule = "Permit only integer widths 8, 16, 32 and 64", status = "partial", read = ["test_integer_values"], write = ["test_schema_annotations"], note = "Add illegal width cases" }
+IDL-021 = { at = 438, level = "MUST", role = "both", rule = "Use longitude then latitude under default CRS", status = "open" }
+IDL-022 = { at = 486, level = "MUST", role = "write", rule = "Set applicable ConvertedType alongside LogicalType", status = "partial", write = ["test_schema_annotations"], note = "Preservation only" }
+IDL-023 = { at = 536, level = "MUST", role = "both", rule = "Set repetition on non-root nodes", status = "partial", read = ["test_nested"], write = ["test_dense_wire_fields"], note = "Check missing repetition rejection" }
+IDL-024 = { at = 703, level = "MUST", role = "both", rule = "Align indexed V1 pages with row starts", status = "partial", read = ["test_scan_row_boundaries"], note = "Check indexed nested V1 writes" }
+IDL-025 = { at = 727, level = "MUST", role = "both", rule = "Place dictionary first when used", status = "partial", read = ["test_dictionary"], write = ["test_dictionary_wire_fields"], note = "Add misplaced dictionary negatives" }
+IDL-026 = { at = 728, level = "OTHER", role = "both", rule = "Permit at most one dictionary per chunk", status = "partial", write = ["test_flat_dictionary_offsets"], note = "Add duplicate dictionary rejection" }
+IDL-027 = { at = 759, level = "MUST", role = "both", rule = "Begin every V2 page on a record boundary", status = "partial", read = ["test_list_v2_counts"], write = ["test_list_page_level_oracle"], note = "Cover nested groups beyond LIST" }
+IDL-028 = { at = 760, level = "MUST NOT", role = "both", rule = "Never split rows across V2 pages", status = "partial", read = ["test_scan_row_boundaries"], write = ["test_list_hybrid_multi_page"], note = "Check arbitrary nesting" }
+IDL-029 = { at = 958, level = "SHOULD", role = "write", rule = "Include Bloom filter length", status = "partial", write = ["test_compact_bloom_chunks"], note = "Compact filters only" }
+IDL-030 = { at = 1017, level = "SHOULD NOT", role = "read", rule = "Ignore deprecated chunk file_offset", status = "open" }
+IDL-031 = { at = 1018, level = "SHOULD", role = "write", rule = "Set file_offset to zero without external metadata", status = "partial", write = ["test_dense_wire_fields"], note = "Dense writer only" }
+IDL-032 = { at = 1026, level = "MUST", role = "write", rule = "Populate column metadata for ordinary chunks", status = "tested", write = ["test_dense_wire_fields", "test_v2_wire_fields"] }
+IDL-033 = { at = 1051, level = "MUST", role = "both", rule = "List column metadata in schema order", status = "partial", read = ["test_flat_index_interop"], write = ["test_dense_wire_fields"], note = "Check reordered metadata rejection" }
+IDL-034 = { at = 1100, level = "SHOULD", role = "read", rule = "Ignore extrema for an unknown column order", status = "open" }
+IDL-035 = { at = 1146, level = "SHOULD", role = "write", rule = "Use signed days then signed nanos for INT96 timestamp bounds", status = "tested", write = ["test_int96_page_bounds"] }
+IDL-036 = { at = 1151, level = "SHOULD", role = "read", rule = "Ignore TYPE_ORDER bounds for INT96", status = "partial", read = ["test_int96_scan"], note = "Test injected legacy bounds on all paths" }
+IDL-037 = { at = 1156, level = "OTHER", role = "write", rule = "Prefer IEEE total order for floating columns", status = "partial", write = ["test_total_order_page_bounds"], note = "Source order currently preserved" }
+IDL-038 = { at = 1160, level = "SHOULD", role = "read", rule = "Apply floating TYPE_ORDER compatibility rules", status = "partial", read = ["test_legacy_float_scan_bounds"], note = "Selected legacy bounds" }
+IDL-039 = { at = 1161, level = "SHOULD", role = "read", rule = "Ignore NaN minima under TYPE_ORDER", status = "partial", read = ["test_legacy_float_scan_bounds"], note = "Check chunk statistics separately" }
+IDL-040 = { at = 1162, level = "SHOULD", role = "read", rule = "Ignore NaN maxima under TYPE_ORDER", status = "partial", read = ["test_legacy_float_scan_bounds"], note = "Check chunk statistics separately" }
+IDL-041 = { at = 1168, level = "SHOULD", role = "read", rule = "Ignore extrema for NaN predicates", status = "tested", read = ["test_float_scan_orders", "test_legacy_float_scan_bounds"] }
+IDL-042 = { at = 1173, level = "MUST", role = "write", rule = "Apply TYPE_ORDER floating statistics constraints", status = "partial", write = ["test_physical_indexes"], note = "Check all writer paths" }
+IDL-043 = { at = 1174, level = "MUST", role = "write", rule = "Write TYPE_ORDER floating NaN counts including zero", status = "partial", write = ["test_physical_indexes"], note = "Check inline statistics separately" }
+IDL-044 = { at = 1177, level = "MUST NOT", role = "write", rule = "Exclude NaNs from TYPE_ORDER statistics bounds", status = "partial", write = ["test_physical_indexes"], note = "Cover all floating widths" }
+IDL-045 = { at = 1177, nth = 2, level = "MUST", role = "write", rule = "Compute TYPE_ORDER statistics using non-NaNs only", status = "partial", write = ["test_physical_indexes"], note = "Check copied chunk extrema" }
+IDL-046 = { at = 1180, level = "MUST NOT", role = "write", rule = "Omit TYPE_ORDER extrema for all-NaN chunks", status = "open" }
+IDL-047 = { at = 1183, level = "SHOULD", role = "write", rule = "Normalize zero upper statistics bounds to positive zero", status = "open" }
+IDL-048 = { at = 1185, level = "SHOULD", role = "write", rule = "Normalize zero lower statistics bounds to negative zero", status = "open" }
+IDL-049 = { at = 1188, level = "MUST", role = "write", rule = "Apply floating TYPE_ORDER column index rules", status = "partial", write = ["test_physical_v2_float_bounds"], note = "Multi-page V2 only" }
+IDL-050 = { at = 1189, level = "MUST NOT", role = "write", rule = "Keep NaNs out of TYPE_ORDER page extrema", status = "tested", write = ["test_physical_v2_float_bounds"] }
+IDL-051 = { at = 1190, level = "MUST NOT", role = "write", rule = "Omit the TYPE_ORDER index for an all-NaN page", status = "tested", write = ["test_physical_v2_float_bounds"] }
+IDL-052 = { at = 1194, level = "SHOULD", role = "write", rule = "Normalize zero page maxima to positive zero", status = "tested", write = ["test_physical_v2_float_bounds"] }
+IDL-053 = { at = 1196, level = "SHOULD", role = "write", rule = "Normalize zero page minima to negative zero", status = "tested", write = ["test_physical_v2_float_bounds"] }
+IDL-054 = { at = 1211, level = "MUST", role = "write", rule = "Apply IEEE total order statistics rules", status = "partial", write = ["test_total_order_page_bounds"], note = "V2 rewrites only" }
+IDL-055 = { at = 1212, level = "OTHER", role = "write", rule = "Require nan_count for IEEE total order", status = "tested", write = ["test_total_order_page_bounds"] }
+IDL-056 = { at = 1213, level = "MUST", role = "write", rule = "Compute total order bounds over non-NaNs or all NaNs if necessary", status = "tested", write = ["test_total_order_page_bounds"] }
+IDL-057 = { at = 1218, level = "SHOULD", role = "read", rule = "Apply IEEE total order read rules", status = "partial", read = ["test_float_scan_orders"], note = "Scan predicates only" }
+IDL-058 = { at = 1219, level = "SHOULD", role = "read", rule = "Consult NaN counts for total order columns", status = "partial", read = ["test_float_scan_orders"], note = "Check chunk counts separately" }
+IDL-059 = { at = 1247, level = "MUST", role = "both", rule = "Align OffsetIndex pages to row boundaries", status = "partial", read = ["test_scan_row_boundaries"], write = ["test_list_index_interop"], note = "Add malformed indexed V1 cases" }
+IDL-060 = { at = 1262, level = "OTHER", role = "both", rule = "Keep page offsets ordered and first row indices strictly increasing", status = "partial", read = ["test_read_page_indexes"], write = ["test_list_index_interop"], negative = ["test_invalid_page_indexes"], note = "Check equal initial indices explicitly" }
+IDL-061 = { at = 1280, level = "MUST", role = "both", rule = "Always pair ColumnIndex with OffsetIndex", status = "partial", read = ["test_read_page_indexes"], write = ["test_flat_index_interop"], note = "Add orphan ColumnIndex rejection" }
+IDL-062 = { at = 1289, level = "OTHER", role = "write", rule = "Emit empty extrema for null-only pages", status = "tested", write = ["test_flat_index_interop", "test_list_index_interop"] }
+IDL-063 = { at = 1291, level = "MUST", role = "write", rule = "Supply valid bounds for populated page entries", status = "partial", write = ["test_flat_index_interop", "test_physical_v2_byte_bounds"], note = "Selected types" }
+IDL-064 = { at = 1301, level = "MUST", role = "write", rule = "Keep truncated page bounds valid for the logical type", status = "open" }
+IDL-065 = { at = 1302, level = "MUST", role = "read", rule = "Inspect null_pages before using extrema", status = "partial", read = ["test_selective_scan"], note = "Add empty binary versus all-null pages" }
+IDL-066 = { at = 1307, level = "MUST", role = "write", rule = "Handle all-NaN pages according to column order", status = "tested", write = ["test_physical_v2_float_bounds", "test_total_order_page_bounds"] }
+IDL-067 = { at = 1308, level = "MUST NOT", role = "write", rule = "Suppress the TYPE_ORDER index for chunks containing an all-NaN page", status = "tested", write = ["test_physical_v2_float_bounds"] }
+IDL-068 = { at = 1314, level = "MUST", role = "write", rule = "Emit total order NaN bounds for an all-NaN page", status = "tested", write = ["test_total_order_page_bounds"] }
+IDL-069 = { at = 1317, level = "MUST", role = "write", rule = "Select INT96 index policy by column order", status = "tested", write = ["test_int96_page_bounds"] }
+IDL-070 = { at = 1319, level = "MUST NOT", role = "write", rule = "Suppress INT96 indexes under other orders", status = "partial", write = ["test_int96_page_bounds"], note = "Check unknown orders separately" }
+IDL-071 = { at = 1321, level = "MUST", role = "write", rule = "Order INT96 timestamp extrema chronologically", status = "tested", write = ["test_int96_page_bounds"] }
+IDL-072 = { at = 1330, level = "OTHER", role = "read", rule = "Allow overlapping ranges even for ordered page bounds", status = "open" }
+IDL-073 = { at = 1338, level = "SHOULD", role = "write", rule = "Include per-page null counts even for zero nulls", status = "tested", write = ["test_ordered_index_writer", "test_flat_index_interop"] }
+IDL-074 = { at = 1340, level = "MUST", role = "read", rule = "Preserve absent versus explicit zero page null counts", status = "partial", read = ["test_optional_index_fields"], note = "Add paired zero fixture" }
+IDL-075 = { at = 1342, level = "MUST NOT", role = "read", rule = "Avoid inferring zero from missing page null counts", status = "partial", read = ["test_optional_index_fields"], note = "Check filtering separately" }
+IDL-076 = { at = 1352, level = "SHOULD", role = "both", rule = "Size histograms by page count and level domain", status = "tested", read = ["test_scan_level_histograms"], write = ["test_list_index_interop"] }
+IDL-077 = { at = 1368, level = "MUST", role = "read", rule = "Keep pages eligible for NaN matching without page counts", status = "tested", read = ["test_legacy_float_scan_bounds"] }
+IDL-078 = { at = 1383, level = "MUST", role = "read", rule = "Supply external AAD for AES GCM when requested", status = "partial", read = ["test_decrypt_columns"], negative = ["test_footer_policy"], note = "Add explicit missing prefix case" }
+IDL-079 = { at = 1395, level = "MUST", role = "read", rule = "Supply external AAD for GCM CTR when requested", status = "partial", read = ["test_decrypt_columns"], negative = ["test_footer_policy"], note = "Add explicit missing prefix case" }
+IDL-080 = { at = 1411, level = "SHOULD", role = "write", rule = "Emit file metadata version one", status = "partial", write = ["test_file_version"], note = "Audit other writers" }
+IDL-081 = { at = 1413, level = "SHOULD", role = "read", rule = "Accept metadata versions one and two", status = "tested", read = ["test_file_version"] }
+IDL-082 = { at = 1435, level = "SHOULD", role = "write", rule = "Format created_by with application, version and build", status = "open" }
+IDL-083 = { at = 1452, level = "MUST", role = "write", rule = "Include column orders when writing modern bounds", status = "partial", write = ["test_flat_index_interop", "test_list_index_interop"], note = "Audit all rewrite modes" }
