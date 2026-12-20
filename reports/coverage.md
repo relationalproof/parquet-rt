@@ -28,7 +28,10 @@ rewriter offers either inline statistics or indexes. The latter test checks
 single-page chunks, byte-array lengths, NaN counts and missing bounds.
 The [scan tests](../conformance/test_scan.py) check signed and unsigned
 integers, temporal values and integer-backed decimals, skipped CRCs and
-Bloom false positives. The [UINT64 comparison](../conformance/test_scan_bench.py)
+Bloom false positives. The [physical scan tests](../conformance/test_scan_physical.py)
+check binary and decimal comparisons, numeric floating-point ranges, signed
+zeros, all 65,536 binary16 patterns, bit-exact NaN selection and row positions
+in nullable structs. The [UINT64 comparison](../conformance/test_scan_bench.py)
 checks decoded and skipped page counts and exact rows against typed arrow-rs.
 Pruning assumes truthful metadata.
 File paths are tested only in conventional multi-file summaries. The reader
