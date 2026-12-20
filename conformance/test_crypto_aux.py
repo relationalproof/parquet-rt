@@ -79,6 +79,22 @@ class CryptoAux(unittest.TestCase):
                 self.assertEqual(region(data, a.meta_data, "bloom_filter"),
                                  region(restored, b.meta_data, "bloom_filter"))
 
+    def test_encrypted_offset_only(self):
+        table = pa.table({"a": list(range(80)), "b": [None, 7]*40})
+        pq.write_table(table, self.plain, write_statistics=False, write_page_index=True,
+                       max_rows_per_page=10, write_batch_size=10, row_group_size=40)
+        dst = self.root/"encrypted"
+        for command in ("encrypt", "encrypt-split", "encrypt-signed"):
+            with self.subTest(command=command):
+                crypto(command, self.plain, dst, keys(dst))
+                crypto("decrypt-file", dst, self.back, keys(dst))
+                self.check_positions(self.back)
+                self.assertTrue(pq.read_table(self.back).equals(table))
+                for group in footer(self.back.read_bytes()).row_groups:
+                    for col in group.columns:
+                        self.assertIsNone(col.column_index_offset)
+                self.assertEqual(scan(self.back, 0, 79, 79), (8, 0, [(79, 79)]))
+
     def test_reject_damaged_aux(self):
         self.indexed()
         dst = self.root/"encrypted"
@@ -106,4 +122,10 @@ class CryptoAux(unittest.TestCase):
         meta.row_groups[0].columns[0].meta_data.bloom_filter_length += 1
         bad.write_bytes(replace_footer(plain, meta))
         with self.assertRaisesRegex(ValueError, "wrong Bloom filter length"):
+            crypto("encrypt", bad, self.back, keys(dst))
+        meta = footer(plain)
+        col = meta.row_groups[0].columns[0]
+        col.offset_index_offset = col.offset_index_length = None
+        bad.write_bytes(replace_footer(plain, meta))
+        with self.assertRaisesRegex(ValueError, "column index without offset index"):
             crypto("encrypt", bad, self.back, keys(dst))
