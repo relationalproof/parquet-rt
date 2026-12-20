@@ -8,6 +8,7 @@ import pyarrow.parquet as pq
 
 from conformance.idl import exact, footer, parse, replace_footer, spec
 from conformance.test_crypto import DATA, crypto, keys
+from conformance.test_flat import batch_transport
 from conformance.test_matrix import java, PQR, run
 from conformance.test_page_index import modify, region
 from conformance.test_scan import scan
@@ -78,6 +79,27 @@ class CryptoAux(unittest.TestCase):
             for a, b in zip(orig.columns, new.columns, strict=True):
                 self.assertEqual(region(data, a.meta_data, "bloom_filter"),
                                  region(restored, b.meta_data, "bloom_filter"))
+
+    def test_encrypted_compact_filters(self):
+        columns = [list(range(48)), [None]*16 + [-5, 7, None, 7]*4 + [-9, 11]*8]
+        src = self.root/"src"
+        src.write_bytes(batch_transport(columns, [False, True]))
+        run(PQR, "flat-batch-v2-bloom-write", src, self.plain, "1", "16", "4", "dict", "snappy", "1024")
+        original = self.plain.read_bytes()
+        for mode in ("gcm", "ctr"):
+            sealed = self.root/f"private_{mode}"
+            crypto("encrypt-split", self.plain, sealed, keys(sealed), mode)
+            crypto("decrypt-file", sealed, self.back, keys(sealed), mode)
+            self.check_positions(self.back)
+            restored = self.back.read_bytes()
+            for a, b in zip(footer(original).row_groups, footer(restored).row_groups, strict=True):
+                for x, y in zip(a.columns, b.columns, strict=True):
+                    self.assertEqual(region(original, x, "column_index"), region(restored, y, "column_index"))
+                    self.assertEqual(region(original, x.meta_data, "bloom_filter"),
+                                     region(restored, y.meta_data, "bloom_filter"))
+            self.assertEqual(pq.read_table(self.back, page_checksum_verification=True)[1].to_pylist(), columns[1])
+            self.assertEqual(scan(self.back, 1, 7, 7, bloom=2),
+                             (4, 0, [(i, 7) for i, x in enumerate(columns[1]) if x == 7]))
 
     def test_encrypted_offset_only(self):
         table = pa.table({"a": list(range(80)), "b": [None, 7]*40})

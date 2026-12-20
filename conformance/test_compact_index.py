@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+import duckdb
 import pyarrow.parquet as pq
 
 from conformance.idl import exact, footer, spec
@@ -84,6 +85,11 @@ class CompactIndex(unittest.TestCase):
         layout(data, 31, [False, True], *args, v2_columns=columns, indexed=True, full_histograms=True,
                crc=True, bloom_bytes=1024, prefix=lambda g, i: (0 if i == 1 and g == 0 else 2 if g == 2 else 4, None))
         run(RS, "bloom", self.dst)
+        with duckdb.connect(config={"threads": 1}) as db:
+            for value, pruned in [(7, [True, False, False]), (0, [True]*3), (-11, [True, True, False])]:
+                result = db.execute("select * from parquet_bloom_probe(?, 'c1', ?::bigint) order by 2",
+                                    [str(self.dst), value]).fetchall()
+                self.assertEqual([row[2] for row in result], pruned)
         self.assertEqual(pq.read_table(self.dst, page_checksum_verification=True)[1].to_pylist(), columns[1])
         self.assertEqual(scan(self.dst, 1, -11, -11, bloom=2), (1, 1, [(30, -11)]))
         self.assertEqual(scan(self.dst, 1, 0, 0, bloom=3), (0, 0, []))
