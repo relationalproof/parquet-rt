@@ -151,8 +151,80 @@ trailing case. Each run led in every round for 95 of 96 comparisons.
 The exceptions were uncompressed PLAIN half-range queries. Permuted
 data with reuse trailed in round two at 0.984× in the first run.
 Sorted data with tuned glibc alone trailed in round three at 0.953×
-in the repeat. These timings cover one required UINT64 column. Separate
-tests exercise repeated paths without timing their predicates.
+in the repeat. These timings cover one required UINT64 column.
+
+## Indexed LIST of UINT64 scans
+
+```sh
+./run.sh --check-only
+./perf/build-retained.sh
+python3 -m perf.scan --lists --measure --strict --cpu 6 .cache/list-scan.csv "$(git rev-parse HEAD)"
+```
+
+The [required UINT64 method](#indexed-uint64-scans) also applies here.
+PyArrow writes a nullable LIST of nullable UINT64. Starting with the
+sorted or permuted base value `v` for each row, the following shapes
+repeat every eight rows.
+
+```text
+null   []   [null]   [v,null,v]   [v]   [v,v+1]   [null,v]   [v,v,null,v]
+```
+
+Each page has 4,096 rows, 7,680 level positions and 4,608 present values.
+The Python oracle flattens the source lists, retaining the original row
+number for each hit. Both readers must return duplicates in order and
+agree on the number of selected and skipped pages.
+
+| Query | Hits | Sorted pages selected | Permuted pages selected |
+|---|---:|---:|---:|
+| Absent | 0 | 0 | 0 |
+| Narrow | 2,304 | 2 | 64 |
+| Half | 147,456 | 32 | 64 |
+
+The typed arrow-rs reader calls `read_records` with definition and
+repetition buffers. It reuses those buffers across pages within a scan.
+For whole groups of eight packed positions, parquet-rt checks continuations
+and counts with masks and counts row starts through each match. RLE,
+partial groups and fragmented payloads fall back to the compact LIST
+decoder. Both engines reuse the two result vectors across timed calls
+only in the reuse profile. This benchmark measures predicate reads.
+See [LIST V2](../reports/list-v2.md) and [LIST V2 Snappy](../reports/list-v2-snappy.md)
+for separate full-column reads and writes.
+
+The following runs used CPU 6 on a busy shared host. All eight file
+hashes match across runs. Ratios divide the median arrow-rs time by
+the median parquet-rt time. Each row links to both sets of raw samples
+via their reports. The strict check requires a pooled lead in every
+comparison. Individual rounds can vary.
+
+| Implementation | Pooled leads | Median | Repeat leads | Repeat median |
+|---|---:|---:|---:|---:|
+| Generic repeated reader | [35/96](https://github.com/relationalproof/parquet-rt/blob/c1a81b323246c84abab80d935ceac4a498f9bc63/reports/list-scan.md) | 0.680× | [36/96](https://github.com/relationalproof/parquet-rt/blob/c1a81b323246c84abab80d935ceac4a498f9bc63/reports/list-scan-repeat.md) | 0.643× |
+| Compact LIST decoder | [83/96](https://github.com/relationalproof/parquet-rt/blob/9379a99f69fc21e5bf063c12fb23790158647fb0/reports/list-scan.md) | 1.237× | [82/96](https://github.com/relationalproof/parquet-rt/blob/9379a99f69fc21e5bf063c12fb23790158647fb0/reports/list-scan-repeat.md) | 1.268× |
+| Snappy word copies | [88/96](https://github.com/relationalproof/parquet-rt/blob/c8dda18f5e2850b1fbe65f1cb09d8f633c69f925/reports/list-scan.md) | 1.299× | [89/96](https://github.com/relationalproof/parquet-rt/blob/c8dda18f5e2850b1fbe65f1cb09d8f633c69f925/reports/list-scan-repeat.md) | 1.355× |
+| Packed level masks | [95/96](https://github.com/relationalproof/parquet-rt/blob/eb8cb88a3679362154a2af52b199d51fc7d6e30d/reports/list-scan.md) | 1.642× | [93/96](https://github.com/relationalproof/parquet-rt/blob/eb8cb88a3679362154a2af52b199d51fc7d6e30d/reports/list-scan-repeat.md) | 1.649× |
+| Short Thrift fields | [95/96](../reports/list-scan.md) | 1.608× | [96/96](../reports/list-scan-repeat.md) | 1.596× |
+
+The last version handles short varints, consecutive integer tags and
+struct terminators directly. The parser still checks extended field
+IDs, skipped fields, overflow and truncation. This work affects even
+absent queries, which parse both indexes and read no data pages.
+
+| Policy | First leads | Median | Repeat leads | Repeat median |
+|---|---:|---:|---:|---:|
+| Default | 24/24 | 1.751× | 24/24 | 1.690× |
+| Reuse | 24/24 | 1.492× | 24/24 | 1.572× |
+| Both tuned | 23/24 | 1.570× | 24/24 | 1.536× |
+| glibc only | 24/24 | 1.645× | 24/24 | 1.596× |
+
+Only the repeat passed the strict check. Both runs led in all 64 pooled
+comparisons that decoded data. The first run lost the sorted uncompressed
+PLAIN absent query with both allocators tuned at 0.947×. Its three rounds
+measured 1.169×, 0.916× and 0.997×. Neither reader decoded a data page.
+The repeat led in this case. Overall, 93 and 92 comparisons led in all
+three rounds. Median ratios across the matrix were lower than in the
+packed-mask runs, so the shorter parser has no demonstrated overall
+speedup on this host.
 
 ## Segmented output
 

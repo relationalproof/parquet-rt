@@ -180,6 +180,8 @@ cmp input.raw decoded.raw
 
 [UINT64 索引查詢](reports/uint-scan.md)與[重測](reports/uint-scan-repeat.md)使用相同的 PyArrow 檔案，逐筆比對列號和值。在高負載共用主機上，四種配置合併三輪樣本後，兩次都在 96/96 組領先 arrow-rs 低階 API，通過[嚴格驗收](perf/README.md#indexed-uint64-scans)。倍率中位數為 1.543 倍與 1.561 倍，各有 95 組每輪都領先。這組計時限單一必填 UINT64 欄位的讀取。
 
+[可空 UINT64 清單的索引查詢](reports/list-scan.md)與[重測](reports/list-scan-repeat.md)在同一台共用主機上合併三輪樣本後，分別有 95/96 與 96/96 組領先 arrow-rs 低階 API。倍率中位數為 1.608 倍與 1.596 倍，僅重測通過[嚴格驗收](perf/README.md#indexed-list-of-uint64-scans)。首次雙方配置器都調校時，一組無命中的查詢為 0.947 倍。兩次各有 64 組需要解碼資料頁，合併後全部領先。此處只計時條件查詢讀取，同一列的多次命中會逐筆比對。
+
 [混合二進位測試](reports/binary-mixed.md)與[重測](reports/binary-mixed-repeat.md)在高負載共用主機上使用偏態分布和共用前綴資料，涵蓋四種[緩衝區與配置器設定](perf/README.md#mixed-binary-distributions)。合併三輪樣本後，兩次均有 128/128 組領先 arrow-rs 低階 API。讀取倍率中位數為 5.51 倍與 5.84 倍，寫入為 3.34 倍與 3.52 倍。首次測量有兩組各落後一輪。雙方讀取時各自回傳原生格式，寫入的 16 個檔案中有 3 個比 arrow-rs 大，最多增加 3.26%。
 
 [可空二進位欄位比較](reports/binary.md) 與[重測](reports/binary-repeat.md) 使用 BYTE_ARRAY 與 16 位元組的 FIXED_LEN_BYTE_ARRAY，每個檔案含 8 個 V2 頁面。高負載共用主機上，兩次測量各有 128 組比較，三輪合併後全數領先 arrow-rs 低階 API。兩次讀取倍率中位數為 5.59 倍與 5.40 倍，寫入為 3.67 倍與 3.97 倍。分開看各輪，有一組在其中一輪落後，為 0.959 倍。[測量方法](perf/README.md#nullable-binary-columns) 說明原生結果格式、配置器對照和 Snappy 壓縮決策。
