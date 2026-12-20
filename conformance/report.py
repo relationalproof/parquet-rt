@@ -92,7 +92,9 @@ directions and reject damaged modules. See [provider requirements and limits](..
 The [IDL checks](../conformance/test_idl.py) parse wire fields independently.
 Some read links check the resulting values after decoding. Property rewrites
 copy supported statistics and sorting metadata from trusted row groups.
-The V2 integer writer emits ColumnIndex statistics. The physical V2
+The V2 integer writer emits ColumnIndex statistics. The [indexed LIST tests](../conformance/test_list.py)
+check signed bounds, page locations and level histograms against source rows,
+including mixed dictionary and PLAIN pages. The physical V2
 rewriter offers either inline statistics or indexes. The latter test checks
 single-page chunks, byte-array lengths, NaN counts and missing bounds.
 The [scan tests](../conformance/test_scan.py) check signed and unsigned
