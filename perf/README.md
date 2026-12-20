@@ -123,27 +123,36 @@ led in 91 and 90 pooled comparisons, including every delta comparison.
 All losses occurred on uncompressed permuted PLAIN. The narrow query lost
 under all four allocation policies in both runs.
 
-The latest version extends that distance check to batches of required
-64-bit PLAIN values and to the scalar loop for mixed hits and short tails.
-The [latest run](../reports/uint-scan.md) and [repeat](../reports/uint-scan-repeat.md)
-used the same eight input hashes on CPU 6 of a busy shared host. The table
-shows pooled wins and the median of the 24 ratios for each policy.
+Extending that distance check to required 64-bit PLAIN batches and
+scalar tails gave [96 pooled leads](https://github.com/relationalproof/parquet-rt/blob/780657afe5719db5b9c35c69b5a3f0b7f3dafe70/reports/uint-scan.md)
+and [95 on repeat](https://github.com/relationalproof/parquet-rt/blob/780657afe5719db5b9c35c69b5a3f0b7f3dafe70/reports/uint-scan-repeat.md).
+The repeat lost the default absent query on permuted Snappy delta data
+at 0.952×. Neither reader decoded any data pages.
+
+Even absent queries parse the page locations, bounds and counts for
+each group. The index reader now reserves space from the validated list
+lengths, capped at 4,096 entries per vector. It still checks every index
+entry. The [latest run](../reports/uint-scan.md) and
+[repeat](../reports/uint-scan-repeat.md) used the same eight input hashes
+on CPU 6 of a busy shared host. The table shows pooled wins and the
+median of the 24 ratios for each policy.
 
 | Policy | First leads | Median | Repeat leads | Repeat median |
 |---|---:|---:|---:|---:|
-| Default | 24/24 | 1.512× | 23/24 | 1.531× |
-| Reuse | 24/24 | 1.401× | 24/24 | 1.419× |
-| Both tuned | 24/24 | 1.392× | 24/24 | 1.496× |
-| glibc only | 24/24 | 1.380× | 24/24 | 1.446× |
-| All | 96/96 | 1.394× | 95/96 | 1.465× |
+| Default | 24/24 | 1.623× | 24/24 | 1.627× |
+| Reuse | 24/24 | 1.514× | 24/24 | 1.514× |
+| Both tuned | 24/24 | 1.523× | 24/24 | 1.554× |
+| glibc only | 24/24 | 1.541× | 24/24 | 1.548× |
+| All | 96/96 | 1.543× | 96/96 | 1.561× |
 
-The first run passed the strict check. The repeat failed on the absent
-query over permuted Snappy delta data with default allocators. Neither
-engine decoded a page. That comparison went from 1.601× to 0.952×,
-with individual repeat rounds of 1.011×, 0.924× and 1.320×. All 64
-comparisons with matches led in both runs. Across all queries, 94 and
-93 comparisons led both overall and in every round. These measurements
-cover indexed reads of a single required UINT64 column.
+Both runs passed the strict check. All 32 absent queries led in every
+round, with pooled medians of 1.534× and 1.547× for the previously
+trailing case. Each run led in every round for 95 of 96 comparisons.
+The exceptions were uncompressed PLAIN half-range queries. Permuted
+data with reuse trailed in round two at 0.984× in the first run.
+Sorted data with tuned glibc alone trailed in round three at 0.953×
+in the repeat. These timings cover one required UINT64 column. Separate
+tests exercise repeated paths without timing their predicates.
 
 ## Segmented output
 
