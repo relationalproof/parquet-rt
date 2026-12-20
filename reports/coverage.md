@@ -24,7 +24,10 @@ directions and reject damaged modules. See [provider requirements and limits](..
 The [IDL checks](../conformance/test_idl.py) parse wire fields independently.
 Some read links check the resulting values after decoding. Property rewrites
 copy supported statistics and sorting metadata from trusted row groups.
-The V2 integer writer emits ColumnIndex statistics. The [indexed LIST tests](../conformance/test_list.py)
+The V2 integer writer emits ColumnIndex statistics. The [compact index tests](../conformance/test_compact_index.py)
+check mixed INT64 columns, all-null pages and Bloom filters after dictionary
+fallback. DuckDB probes the nullable column and arrow-rs checks the required column.
+The [indexed LIST tests](../conformance/test_list.py)
 check signed bounds, page locations and level histograms against source rows,
 including mixed dictionary and PLAIN pages. The physical V2
 rewriter offers either inline statistics or indexes. The latter test checks
