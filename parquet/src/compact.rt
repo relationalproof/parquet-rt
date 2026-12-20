@@ -73,7 +73,9 @@ impl<'a> Reader<'a> {
 
     pub fn list(&mut self, kind: u8) -> Outcome<usize> {
         let (n, ty) = self.list_header()?;
-        if ty != kind {
+        // Compact Protocol "List and set" permits both Boolean type
+        // codes in the collection header. Elements still carry 1 or 2.
+        if ty != kind && !(kind == 1 && ty == 2) {
             return Err("unexpected list element type");
         }
         Ok(n)

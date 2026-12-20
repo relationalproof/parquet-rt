@@ -94,6 +94,24 @@ class PageIndexes(unittest.TestCase):
                     offsets = exact(spec.OffsetIndex, region(data, chunks[1], "offset_index"))
                     self.assertTrue(offsets.unencoded_byte_array_data_bytes)
 
+    def test_boolean_index_tags(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "in"
+            pq.write_table(pa.table({"v": [None, None, 1, 2]}), src, write_page_index=True,
+                           max_rows_per_page=2, write_batch_size=2)
+            data = bytearray(src.read_bytes())
+            start = footer(data).row_groups[0].columns[0].column_index_offset
+            self.assertEqual(data[start+2:start+4], bytes([1, 2]))
+            for tag in (1, 2, 3):
+                data[start+1] = 0x20 | tag
+                src.write_bytes(data)
+                if tag <= 2:
+                    self.check_indexes(src)
+                else:
+                    proc = subprocess.run([PQR, "page-index", src, Path(d) / "out"], capture_output=True)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn(b"unexpected list element type", proc.stderr)
+
     def test_index_count_widths(self):
         with tempfile.TemporaryDirectory() as d:
             src = Path(d) / "in"
