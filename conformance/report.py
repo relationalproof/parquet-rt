@@ -9,6 +9,7 @@ import unittest
 
 from conformance.behavior import behavior
 from conformance.performance import performance
+from conformance.requirements import requirements
 from conformance.thrift import inventory, expand_evidence
 from conformance.test_compatible import COMPATIBLE
 from conformance.test_crypto import FILES as ENCRYPTED_FILES
@@ -234,6 +235,7 @@ def main():
         raise SystemExit("a required check failed or was skipped")
     for name, report in [("coverage", features(result.passed)), ("compatibility", compatibility()),
                          ("behavior", behavior(SPEC, revision(SPEC), result.passed)),
+                         ("requirements", requirements(SPEC, revision(SPEC), result.passed)),
                          ("verification", verification()), ("performance", performance())]:
         path = ROOT / f"reports/{name}.md"
         if args.update:

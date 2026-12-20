@@ -4,11 +4,11 @@
 
 用 [Rattle](https://github.com/anthropics/rattle) 實作的記憶體內 Parquet reader / writer PoC。函式庫和 CLI 都由 Rattle 編譯。[Rattle 建置指南](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) 說明如何從原始碼建立編譯器。
 
-[配置器與重用實測](reports/allocators.md) · [基準測試](reports/performance.md) · [早期配置器對照](results/README.md) · [規格追蹤](reports/coverage.md) · [規格行為](reports/behavior.md) · [相容性](reports/compatibility.md) · [證明範圍](reports/verification.md)
+[配置器與重用實測](reports/allocators.md) · [基準測試](reports/performance.md) · [早期配置器對照](results/README.md) · [逐條規格清單](reports/requirements.md) · [規格追蹤](reports/coverage.md) · [規格行為](reports/behavior.md) · [相容性](reports/compatibility.md) · [證明範圍](reports/verification.md)
 
 ## 範圍
 
-[規格追蹤](reports/coverage.md) 列出固定版 Thrift 的 239 個欄位、列舉值及 union 分支，每一項都有讀取與寫入測試連結。測試透過 [thriftpy2](conformance/idl.py) 獨立讀取 Apache IDL，逐項核對指定案例。規格文字中的行為要求仍需另外驗證。
+[規格追蹤](reports/coverage.md) 列出固定版 Thrift 的 239 個欄位、列舉值及 union 分支，每一項都有讀取與寫入測試連結。測試透過 [thriftpy2](conformance/idl.py) 獨立讀取 Apache IDL，逐項核對指定案例。[逐條規格清單](reports/requirements.md) 另列出正文與 Thrift 註解中的 MUST、SHALL、SHOULD，標示讀寫證據、缺口及適用範圍。條文出現次數包含重述與範例，無法直接換算成規格相容率。[維護方式](conformance/requirements.md)
 
 - 整數 API 支援平面 INT32、INT64。原有的 `encode` 寫入必填 INT64、Data Page V1。新增的 `encode_table(&cols, &fields, group_rows, page_rows)` 寫入可含空值的混合整數欄位、V2、頁面 CRC32、欄位統計與頁面索引。兩者預設使用未壓縮 PLAIN。`encode_table_compressed` 最後一個參數可指定 `Compression::Snappy`、`Compression::Gzip`、`Compression::Lzo`、`Compression::Brotli`、`Compression::Zstd` 或 `Compression::Lz4Raw`，只壓縮能縮小的 V2 頁面。
 - `DenseMatrix::read(file)` 先按檔案順序核對 chunk 範圍，再按欄解碼所有 row group 的必填 INT32 及 INT64。結果存入單一 `Vec<i64>`，可用 `matrix.column(i)` 借用指定欄。再次讀取會重用 buffer。若讀取失敗，應捨棄部分結果。選填欄位請用 `decode_table`。

@@ -8,7 +8,7 @@
 
 An experimental, in-memory Apache Parquet library written in [Rattle](https://github.com/anthropics/rattle) for x86-64 Linux. It provides a typed integer API and a physical column API for inspecting and rewriting nested files. The project tracks interoperability, executable line coverage, and checked contracts separately.
 
-[繁體中文](README.zh-TW.md) · [Feature evidence](reports/coverage.md) · [Format behaviors](reports/behavior.md) · [Compatibility](reports/compatibility.md) · [Proofs](reports/verification.md) · [Benchmarks](reports/allocators.md)
+[繁體中文](README.zh-TW.md) · [Requirement inventory](reports/requirements.md) · [Feature evidence](reports/coverage.md) · [Format behaviors](reports/behavior.md) · [Compatibility](reports/compatibility.md) · [Proofs](reports/verification.md) · [Benchmarks](reports/allocators.md)
 
 ## Supported files
 
