@@ -320,6 +320,45 @@ fn scan_pages<T: Value>(file: &[u8], column: usize, low: T, high: T,
     let width = leaf.width;
     let key = low.bytes();
     let probe = if low == high { Some(&key[..width]) } else { None };
+    // The compact LIST decoder requires one optional parent, a repeated
+    // node and one optional child. Required path components add no levels.
+    if width == 8 && leaf.max_rep == 1 && leaf.max_def == 3 &&
+       leaf.annotations.iter().filter(|a| a.repetition != 0).nth(1).unwrap().repetition == 2 {
+        let mut list = crate::ListI64::default();
+        let mut scratch = Vec::new();
+        let mut previous = 0;
+        let origin = low.key();
+        let span = high.key() - origin;
+        return walk(file, meta, column, ordered, probe, result,
+            |bounds, i, _| excludes(bounds, i, width, low, high),
+            |data, start, state, hits, _| {
+                if start.boundary { previous = 0; }
+                let mut parts = Vec::new();
+                let page = crate::wire::list_page(data, start.limit, state, &mut scratch, &mut parts)?;
+                if page.kind == 1 { return Ok((0, 0)); }
+                if page.kind == 2 {
+                    crate::plain::append_values(&mut state.dict, page.payload.as_chunks::<8>().0);
+                    return Ok((0, 0));
+                }
+                list.repetitions.clear();
+                list.definitions.clear();
+                list.values.clear();
+                let rows = list.append_page(&page, &parts, state, None, 3, true, true, &mut previous)?;
+                let mut next = start.base;
+                let mut dense = list.values.iter();
+                for (&rep, &def) in list.repetitions.iter().zip(&list.definitions) {
+                    next += (rep == 0) as usize;
+                    if def != 3 { continue; }
+                    let value = T::decode(*dense.next().unwrap(), 8);
+                    if value.key().wrapping_sub(origin) <= span {
+                        hits.rows.push(next-1);
+                        hits.values.push(value);
+                    }
+                }
+                if page.n != 0 { hits.decoded_pages += 1; }
+                Ok((page.n, rows))
+            });
+    }
     // The integer decoder uses a single validity bit. Multiple optional
     // ancestors need the full definition level to identify a present value.
     if leaf.max_def > 1 || leaf.max_rep > 0 {

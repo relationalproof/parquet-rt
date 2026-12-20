@@ -97,7 +97,7 @@ class RepeatedScan(unittest.TestCase):
                         bad = bytearray(data)
                         bad[bit] |= 1
                         self.dst.write_bytes(bad)
-                        with self.assertRaisesRegex(ValueError, "continuation|begins inside"):
+                        with self.assertRaisesRegex(ValueError, "continuation|begins inside|invalid LIST levels"):
                             scan(self.dst, 0, 4, 7)
                         offset = start + header.compressed_page_size
                     for count in (3, 5, 7, 67108865):
