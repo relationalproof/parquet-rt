@@ -1648,3 +1648,30 @@ fn indexed_list_counts_and_pruning() {
     assert_eq!(metadata(&file).unwrap().rows, 0);
     assert!(scan_range(&file, 0, 0, 1).unwrap().rows.is_empty());
 }
+
+#[test]
+fn indexed_flat_chunk_positions() {
+    let col = FlatI64 {
+        name: "x".to_string(), definitions: Some(vec![0,0,1,0,1,1,1,0,1]),
+        values: vec![i64::MIN, 5, 4, 7, i64::MAX],
+    };
+    let mut file = Vec::new();
+    for enc in [Encoding::Plain, Encoding::Dictionary, Encoding::Delta, Encoding::ByteStreamSplit] {
+        col.write_v2_indexed(&mut file, 5, 2, enc, Compression::Snappy, true).unwrap();
+        let m = metadata(&file).unwrap();
+        assert_eq!(m.orders, [1]);
+        let chunk = &m.groups[0].columns[0];
+        let idx = chunk.page_index(&file, &m.schema[0], 5).unwrap().unwrap();
+        let bounds = idx.column.unwrap();
+        assert_eq!(bounds.null_pages, [true, false, false]);
+        assert_eq!(bounds.null_counts.unwrap(), [2,1,0]);
+        assert_eq!(bounds.definitions.unwrap(), [2,0,1,1,0,1]);
+        assert_eq!(idx.locations[2].first_row, 4);
+        let result = scan_range(&file, 0, 4, 7).unwrap();
+        assert_eq!(result.rows, [4,5,6]);
+        assert_eq!((result.decoded_pages, result.skipped_pages), (2,3));
+    }
+    let empty = FlatI64 { name: "x".to_string(), ..FlatI64::default() };
+    empty.write_v2_indexed(&mut file, 1, 1, Encoding::Plain, Compression::Uncompressed, false).unwrap();
+    assert_eq!(metadata(&file).unwrap().rows, 0);
+}

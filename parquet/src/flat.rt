@@ -318,6 +318,13 @@ fn diverse_words(n: usize, load: impl Fn(usize) -> u64) -> bool {
     varying.to_le_bytes().iter().all(|&byte| byte != 0)
 }
 
+struct IndexedChunk {
+    meta: ChunkMeta,
+    locations: crate::index::FlatPages,
+    pages: usize,
+    fallback: usize,
+}
+
 impl FlatI64 {
     /// Write one flat column as V1, without page indexes or statistics.
     /// Optional fields must have one value for each definition level of 1.
@@ -339,9 +346,18 @@ impl FlatI64 {
         write_flat_i64_v2_without_crc(std::slice::from_ref(self), out, group, page_rows, encoding, codec)
     }
 
+    /// Write V2 pages, signed bounds, level counts and page locations.
+    /// Enable CRC32 for both dictionary and data pages with crc=true.
+    pub fn write_v2_indexed(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
+                            encoding: Encoding, codec: Compression, crc: bool) -> Outcome<()> {
+        write_flat_i64_v2_indexed(std::slice::from_ref(self), out, group, page_rows, encoding, codec, crc)
+    }
+
     fn write_chunk(&self, out: &mut Vec<u8>, footer: &mut Vec<u8>, body: &mut Vec<u8>,
                    position: &mut usize, first: usize, end: usize, page_rows: usize,
-                   encoding: Encoding, codec: Compression, format: Pages) -> Outcome<usize> {
+                   encoding: Encoding, codec: Compression, format: Pages,
+                   pending: Option<&mut Vec<IndexedChunk>>) -> Outcome<usize> {
+        let mut locations = crate::index::FlatPages::default();
         let v2 = format != Pages::V1;
         let crc = format == Pages::V2Crc;
         let offset = out.len();
@@ -408,7 +424,9 @@ impl FlatI64 {
                         positions: next-start, rows: next-start, nulls: next-start-n,
                         encoding: page_code, repetitions: 0, definitions, crc,
                     })?;
-                    size += out.len()-before + saved;
+                    let stored = out.len()-before;
+                    if pending.is_some() { locations.push(before, stored, start-first, next-start, values)?; }
+                    size += stored + saved;
                 } else {
                     size += page(out, body, next-start, false, page_code, codec, false)?;
                 }
@@ -420,8 +438,12 @@ impl FlatI64 {
             offset, size: out.len() - offset, uncompressed: size, codec, encoding: code,
             dict_size, root_index: None, level_encoding: 3,
         };
-        let props = crate::write::ChunkProperties::Compact { v2, pages, fallback };
-        chunk_meta(footer, std::slice::from_ref(&self.name), 2, end-first, &meta, None, Some(&props));
+        if let Some(chunks) = pending {
+            chunks.push(IndexedChunk { meta, locations, pages, fallback });
+        } else {
+            let props = crate::write::ChunkProperties::Compact { v2, pages, fallback };
+            chunk_meta(footer, std::slice::from_ref(&self.name), 2, end-first, &meta, None, Some(&props));
+        }
         *position = pos;
         Ok(size)
     }
@@ -443,23 +465,31 @@ pub fn read_flat_i64(file: &[u8], columns: &mut Vec<FlatI64>) -> Outcome<()> {
 /// independent dictionary per row group and its own cursor into dense values.
 pub fn write_flat_i64(columns: &[FlatI64], out: &mut Vec<u8>, group: usize, page_rows: usize,
                       encoding: Encoding, codec: Compression) -> Outcome<()> {
-    write_columns(columns, out, group, page_rows, encoding, codec, Pages::V1)
+    write_columns(columns, out, group, page_rows, encoding, codec, Pages::V1, false)
 }
 
 /// Write V2 pages for one or more compact columns, with CRCs on all pages.
 pub fn write_flat_i64_v2(columns: &[FlatI64], out: &mut Vec<u8>, group: usize, page_rows: usize,
                          encoding: Encoding, codec: Compression) -> Outcome<()> {
-    write_columns(columns, out, group, page_rows, encoding, codec, Pages::V2Crc)
+    write_columns(columns, out, group, page_rows, encoding, codec, Pages::V2Crc, false)
 }
 
 /// Write a V2 table without optional page CRCs. Discard partial output on error.
 pub fn write_flat_i64_v2_without_crc(columns: &[FlatI64], out: &mut Vec<u8>, group: usize,
                                      page_rows: usize, encoding: Encoding, codec: Compression) -> Outcome<()> {
-    write_columns(columns, out, group, page_rows, encoding, codec, Pages::V2)
+    write_columns(columns, out, group, page_rows, encoding, codec, Pages::V2, false)
+}
+
+/// Write exact signed chunk statistics, ColumnIndex and OffsetIndex per column.
+/// Row group and page limits count rows, including nulls.
+pub fn write_flat_i64_v2_indexed(columns: &[FlatI64], out: &mut Vec<u8>, group: usize, page_rows: usize,
+                                encoding: Encoding, codec: Compression, crc: bool) -> Outcome<()> {
+    let format = if crc { Pages::V2Crc } else { Pages::V2 };
+    write_columns(columns, out, group, page_rows, encoding, codec, format, true)
 }
 
 fn write_columns(columns: &[FlatI64], out: &mut Vec<u8>, group: usize, page_rows: usize,
-                 encoding: Encoding, codec: Compression, format: Pages) -> Outcome<()> {
+                 encoding: Encoding, codec: Compression, format: Pages, indexed: bool) -> Outcome<()> {
     let rows = columns.first().ok_or("empty flat table")?.rows();
     if columns.len() >= 0x7fffffff || rows > 67108864 / columns.len() ||
         group == 0 || page_rows == 0 || page_rows > 67108864 {
@@ -502,22 +532,54 @@ fn write_columns(columns: &[FlatI64], out: &mut Vec<u8>, group: usize, page_rows
     structs(&mut footer, rows / group + (rows % group != 0) as usize);
     let mut body = Vec::with_capacity(rows.min(page_rows) * 9 + 16);
     let mut positions = vec![0usize; columns.len()];
+    let mut pending = Vec::new();
     let mut first = 0;
     while first < rows {
         let end = first + group.min(rows - first);
-        structs(&mut footer, columns.len());
+        if !indexed { structs(&mut footer, columns.len()); }
         let mut size = 0;
         for (column, position) in columns.iter().zip(&mut positions) {
             size += column.write_chunk(out, &mut footer, &mut body, position, first, end,
-                                       page_rows, encoding, codec, format)?;
+                                       page_rows, encoding, codec, format, indexed.then_some(&mut pending))?;
         }
-        int(&mut footer, 0x16, size);
-        int(&mut footer, 0x16, end - first);
-        footer.push(0);
+        if !indexed {
+            int(&mut footer, 0x16, size);
+            int(&mut footer, 0x16, end - first);
+            footer.push(0);
+        }
         first = end;
     }
     for (col, pos) in columns.iter().zip(positions) {
         if pos != col.values.len() { return Err("surplus INT64 values"); }
+    }
+    if indexed {
+        // All chunks precede the index region. Chunk sizes and row group
+        // byte totals exclude both auxiliary structures.
+        let mut left = rows;
+        for (ordinal, chunks) in pending.chunks(columns.len()).enumerate() {
+            let count = left.min(group);
+            structs(&mut footer, columns.len());
+            let mut raw = 0;
+            let mut stored = 0;
+            for (column, chunk) in columns.iter().zip(chunks) {
+                let index = chunk.locations.write(out, count, column.definitions.is_some())?;
+                let props = crate::write::ChunkProperties::Compact {
+                    v2: true, pages: chunk.pages, fallback: chunk.fallback,
+                };
+                chunk_meta(&mut footer, std::slice::from_ref(&column.name), 2, count,
+                           &chunk.meta, Some(&index), Some(&props));
+                raw += chunk.meta.uncompressed;
+                stored += chunk.meta.size;
+            }
+            int(&mut footer, 0x16, raw);
+            int(&mut footer, 0x16, count);
+            int(&mut footer, 0x26, chunks[0].meta.offset);
+            int(&mut footer, 0x16, stored);
+            if ordinal <= 32767 { int(&mut footer, 0x14, ordinal); }
+            footer.push(0);
+            left -= count;
+        }
+        crate::index::type_orders(&mut footer, columns.len());
     }
     footer.push(0);
     if footer.len() > 0xffffffff { return Err("flat footer too large"); }

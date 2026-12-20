@@ -85,6 +85,9 @@ pub fn run(args: &[String], input: &[u8]) -> Outcome<Vec<u8>> {
         }
         "flat-write" | "flat-reuse-write" | "flat-batch-write" | "flat-reuse-batch-write" |
         "flat-v2-write" | "flat-reuse-v2-write" | "flat-batch-v2-write" | "flat-reuse-batch-v2-write" |
+        "flat-v2-indexed-write" | "flat-reuse-v2-indexed-write" |
+        "flat-batch-v2-indexed-write" | "flat-reuse-batch-v2-indexed-write" |
+        "flat-v2-indexed-crc-write" | "flat-batch-v2-indexed-crc-write" |
         "flat-v2-nocrc-write" | "flat-reuse-v2-nocrc-write" |
         "flat-batch-v2-nocrc-write" | "flat-reuse-batch-v2-nocrc-write" if args.len() == 9 => {
             let columns = if args[1].contains("-batch-") { batch(input)? } else { vec![parse(input)?] };
@@ -97,7 +100,10 @@ pub fn run(args: &[String], input: &[u8]) -> Outcome<Vec<u8>> {
             };
             let codec = if args[8] == "none" { Compression::Uncompressed }
                         else { super::compression(&args[8]).ok_or("unknown flat codec")? };
-            if args[1].ends_with("v2-nocrc-write") {
+            if args[1].contains("-indexed-") {
+                let crc = args[1].ends_with("-crc-write");
+                output(n, reuse, |out| parquet::write_flat_i64_v2_indexed(&columns, out, group, page, enc, codec, crc))
+            } else if args[1].ends_with("v2-nocrc-write") {
                 output(n, reuse, |out| parquet::write_flat_i64_v2_without_crc(&columns, out, group, page, enc, codec))
             } else if args[1].ends_with("v2-write") {
                 output(n, reuse, |out| parquet::write_flat_i64_v2(&columns, out, group, page, enc, codec))

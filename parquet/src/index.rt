@@ -190,6 +190,23 @@ fn indexes(out: &mut Vec<u8>, pages: &[Page], width: usize, rows: usize, optiona
     Ok(Index { bounds, pages: pages.len(), rows, optional, definitions, bloom: None, column: (start, split - start), offset: (split, out.len() - split) })
 }
 
+#[derive(Default)]
+pub(crate) struct FlatPages {
+    pages: Vec<Page>,
+}
+
+impl FlatPages {
+    pub(crate) fn push(&mut self, offset: usize, size: usize, first: usize, rows: usize,
+                       values: &[i64]) -> Outcome<()> {
+        self.pages.push(Page::dense(offset, size, first, rows, rows, values)?);
+        Ok(())
+    }
+
+    pub(crate) fn write(&self, out: &mut Vec<u8>, rows: usize, optional: bool) -> Outcome<Index> {
+        indexes(out, &self.pages, 8, rows, optional, None)
+    }
+}
+
 // Store only per-page metadata until all data chunks have been written.
 #[derive(Default)]
 pub(crate) struct ListPages {
