@@ -1564,3 +1564,28 @@ fn scan_repeated_outputs_and_reset_on_late_error() {
         assert_eq!((out.rows.capacity(), out.values.capacity()), capacity);
     }
 }
+
+#[test]
+fn snappy_repeated_words_and_overlap() {
+    let mut expected: Vec<u8> = (0..24).collect();
+    let mut commands = vec![92];
+    commands.extend_from_slice(&expected);
+    for i in 0..99 {
+        let distance = [8, 16, 24][i%3];
+        commands.extend_from_slice(&[0, i as u8, 13, distance as u8, 17, 8, 62, 8, 0]);
+        let from = expected.len() - distance;
+        let mut word = expected[from..from+8].to_vec();
+        word[0] = i as u8;
+        for _ in 0..4 { expected.extend_from_slice(&word); }
+        commands.extend_from_slice(&[0, 99, 90, 8, 0]);
+        word[0] = 99;
+        for _ in 0..3 { expected.extend_from_slice(&word); }
+    }
+    let mut data = Vec::new();
+    write::varint(&mut data, expected.len());
+    data.extend_from_slice(&commands);
+    assert_eq!(codec::decompress(1, &data, expected.len()).unwrap(), expected);
+    for n in 1..=30 {
+        assert!(codec::decompress(1, &data[..data.len()-n], expected.len()).is_err());
+    }
+}

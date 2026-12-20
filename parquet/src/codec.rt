@@ -56,30 +56,37 @@ pub(crate) fn literals<'a>(bytes: &'a [u8], size: usize) -> Option<Vec<&'a [u8]>
 // Leave overlaps, long literals and either tail to the general decoder.
 fn short_pairs(r: &mut Reader, out: &mut Vec<u8>, size: usize) {
     while r.data.len() - r.pos >= 36 && size - out.len() >= 48 {
+        // Match whole words or a literal prefix followed by a copy of
+        // the suffix. Repeated INT64 elements often use distance eight,
+        // including copies that overlap the word currently being formed.
+        let begin = r.pos;
+        while r.data.len()-r.pos >= 5 && size-out.len() >= 24 && out.len() >= 8 {
+            let p = &r.data[r.pos..r.pos+5];
+            let (distance, mask, used, words) = match p[0] {
+                0 if p[2] & 31 == 13 => (((p[2] as usize & 224) << 3) | p[3] as usize, 255u64, 4, 1),
+                0 if p[2] == 26 => (u16::from_le_bytes([p[3], p[4]]) as usize, 255, 5, 1),
+                0 if p[2..] == [90, 8, 0] => (8, 255, 5, 3),
+                4 if p[3] & 31 == 9 => (((p[3] as usize & 224) << 3) | p[4] as usize, 65535, 5, 1),
+                17 if p[1] == 8 => (8, 0, 2, 1),
+                62 if p[1..3] == [8, 0] => (8, 0, 3, 2),
+                _ => break,
+            };
+            if distance < 8 || distance > out.len() { break; }
+            let from = out.len()-distance;
+            let high = u64::from_le_bytes(out[from..from+8].try_into().unwrap());
+            let low = u16::from_le_bytes([p[1], p[2]]) as u64;
+            let word = ((high & !mask) | (low & mask)).to_le_bytes();
+            out.extend_from_slice(&word);
+            if words > 1 {
+                out.extend_from_slice(&word);
+                if words == 3 { out.extend_from_slice(&word); }
+            }
+            r.pos += used;
+        }
+        if begin != r.pos { continue; }
         let src = &r.data[r.pos..r.pos+36];
         let lit = src[0] as usize;
         if lit & 131 != 0 { break; }
-        // Both LITERAL(1) + COPY_2(7) and LITERAL(2) + COPY_1(6)
-        // consume five bytes and produce eight. Splice a literal prefix
-        // onto an entire preceding word when all eight bytes are available.
-        if lit <= 4 {
-            let begin = r.pos;
-            while r.data.len()-r.pos >= 5 && size-out.len() >= 8 {
-                let pair = &r.data[r.pos..r.pos+5];
-                let (distance, mask) = if pair[0] == 0 && pair[2] == 26 {
-                    (u16::from_le_bytes([pair[3], pair[4]]) as usize, 255u64)
-                } else if pair[0] == 4 && pair[3] & 31 == 9 {
-                    (((pair[3] as usize & 224) << 3) | pair[4] as usize, 65535u64)
-                } else { break; };
-                if distance < 8 || distance > out.len() { break; }
-                let from = out.len() - distance;
-                let high = u64::from_le_bytes(out[from..from+8].try_into().unwrap());
-                let low = u16::from_le_bytes([pair[1], pair[2]]) as u64;
-                out.extend_from_slice(&((high & !mask) | (low & mask)).to_le_bytes());
-                r.pos += 5;
-            }
-            if begin != r.pos { continue; }
-        }
         let n = 1 + (lit >> 2);
         let cmd = src[1+n] as usize;
         let kind = cmd & 3;
