@@ -1,6 +1,6 @@
 # Compact V2 INT64 versus typed arrow-rs
 
-[Driver](https://github.com/relationalproof/parquet-rt/tree/0c80b1ed62eac87d04ebd4f6849b2be0f2eaeb8a) · [Raw nanoseconds](../results/flat-v2.csv) · [Reproduction](../perf/README.md)
+[Driver](https://github.com/relationalproof/parquet-rt/tree/b3cfa2a32d64652a5b0e809572b204859e334ebb) · [Raw nanoseconds](../results/flat-v2.csv) · [Reproduction](../perf/README.md)
 
 AMD RYZEN AI MAX+ 395 w/ Radeon 8060S. One V2 leaf, 262,144 rows, 65,536 rows per group and 8,192 per page on CPU 6.
 Both readers use the same arrow-rs file. Values are compact and optional columns
@@ -16,141 +16,141 @@ Each engine ran 3 processes per cell with 6 warmups and 12 timed calls each. Rat
 
 | Case | Operation | Default | Reuse | Both tuned | glibc only |
 |---|---|---:|---:|---:|---:|
-| required PLAIN random none | read | 1.602× | 1.625× | 1.499× | 1.527× |
-| required PLAIN random none | write | 1.459× | 1.428× | 1.665× | 1.314× |
-| required PLAIN random snappy | read | 1.464× | 1.718× | 1.543× | 1.684× |
-| required PLAIN random snappy | write | 2.001× | 2.099× | 2.064× | 2.049× |
-| required PLAIN periodic none | read | 1.588× | 1.542× | 1.562× | 1.501× |
-| required PLAIN periodic none | write | 1.383× | 1.433× | 1.437× | 1.421× |
-| required PLAIN periodic snappy | read | 2.237× | 2.210× | 2.208× | 2.258× |
-| required PLAIN periodic snappy | write | 1.965× | 1.949× | 1.935× | 1.962× |
-| required dict random none | read | 2.494× | 2.082× | 1.920× | 1.923× |
-| required dict random none | write | 1.219× | 2.057× | 1.663× | 2.134× |
-| required dict random snappy | read | 1.861× | 1.293× | 1.918× | 1.893× |
-| required dict random snappy | write | 1.729× | 1.976× | 1.618× | 1.730× |
-| required dict periodic none | read | 3.612× | 3.545× | 2.865× | 3.910× |
-| required dict periodic none | write | 1.206× | 1.803× | 1.628× | 1.849× |
-| required dict periodic snappy | read | 3.421× | 3.132× | 3.404× | 3.418× |
-| required dict periodic snappy | write | 1.906× | 1.870× | 1.369× | 1.913× |
-| required delta random none | read | 1.490× | 1.696× | 1.538× | 1.629× |
-| required delta random none | write | 5.494× | 4.852× | 6.222× | 7.282× |
-| required delta random snappy | read | 1.255× | 1.483× | 1.416× | 1.477× |
-| required delta random snappy | write | 6.670× | 5.808× | 5.329× | 5.368× |
-| required delta increasing none | read | 1.775× | 1.713× | 2.116× | 1.773× |
-| required delta increasing none | write | 4.720× | 5.107× | 4.942× | 4.693× |
-| required delta increasing snappy | read | 1.429× | 1.748× | 1.730× | 2.082× |
-| required delta increasing snappy | write | 4.837× | 4.799× | 6.078× | 5.318× |
-| required split random none | read | 2.659× | 3.267× | 4.154× | 4.377× |
-| required split random none | write | 1.052× | 1.132× | 1.116× | 1.220× |
-| required split random snappy | read | 3.899× | 4.019× | 3.353× | 4.703× |
-| required split random snappy | write | 1.058× | 1.204× | 1.453× | 1.174× |
-| required split periodic none | read | 3.992× | 4.386× | 4.109× | 3.791× |
-| required split periodic none | write | 1.247× | 1.200× | 1.113× | 1.109× |
-| required split periodic snappy | read | 6.771× | 8.111× | 6.753× | 6.676× |
-| required split periodic snappy | write | 1.247× | 1.195× | 1.189× | 1.186× |
-| nullable PLAIN random none | read | 2.013× | 1.838× | 2.176× | 2.103× |
-| nullable PLAIN random none | write | 10.048× | 6.489× | 7.585× | 7.000× |
-| nullable PLAIN random snappy | read | 2.001× | 1.731× | 1.955× | 1.695× |
-| nullable PLAIN random snappy | write | 8.772× | 7.989× | 9.501× | 7.959× |
-| nullable PLAIN periodic none | read | 2.907× | 2.340× | 1.435× | 2.138× |
-| nullable PLAIN periodic none | write | 8.000× | 9.423× | 7.638× | 8.123× |
-| nullable PLAIN periodic snappy | read | 1.376× | 1.821× | 2.227× | 2.188× |
-| nullable PLAIN periodic snappy | write | 8.854× | 6.400× | 4.860× | 5.792× |
-| nullable dict random none | read | 1.591× | 1.788× | 1.886× | 2.254× |
-| nullable dict random none | write | 2.682× | 2.195× | 3.529× | 4.196× |
-| nullable dict random snappy | read | 1.858× | 1.975× | 2.507× | 1.489× |
-| nullable dict random snappy | write | 3.618× | 3.001× | 3.028× | 3.848× |
-| nullable dict periodic none | read | 2.613× | 2.385× | 2.590× | 3.228× |
-| nullable dict periodic none | write | 4.122× | 3.614× | 3.167× | 3.921× |
-| nullable dict periodic snappy | read | 2.456× | 2.581× | 2.323× | 2.600× |
-| nullable dict periodic snappy | write | 2.123× | 3.488× | 3.231× | 3.554× |
-| nullable delta random none | read | 1.773× | 1.783× | 1.806× | 1.869× |
-| nullable delta random none | write | 8.146× | 7.740× | 7.853× | 7.694× |
-| nullable delta random snappy | read | 1.721× | 1.686× | 1.771× | 1.801× |
-| nullable delta random snappy | write | 9.561× | 8.515× | 9.917× | 7.920× |
-| nullable delta increasing none | read | 2.016× | 1.988× | 1.987× | 1.952× |
-| nullable delta increasing none | write | 10.948× | 7.482× | 7.453× | 7.458× |
-| nullable delta increasing snappy | read | 2.001× | 1.960× | 2.025× | 2.005× |
-| nullable delta increasing snappy | write | 8.042× | 8.372× | 7.595× | 8.392× |
-| nullable split random none | read | 2.714× | 2.710× | 2.757× | 2.708× |
-| nullable split random none | write | 2.864× | 2.986× | 2.836× | 2.840× |
-| nullable split random snappy | read | 2.537× | 2.553× | 2.497× | 2.557× |
-| nullable split random snappy | write | 2.834× | 2.874× | 2.856× | 2.925× |
-| nullable split periodic none | read | 2.763× | 3.997× | 2.723× | 2.745× |
-| nullable split periodic none | write | 2.871× | 3.016× | 2.881× | 2.850× |
-| nullable split periodic snappy | read | 4.983× | 4.971× | 4.883× | 5.073× |
-| nullable split periodic snappy | write | 2.711× | 2.775× | 2.735× | 2.817× |
+| required PLAIN random none | read | 1.494× | 1.514× | 1.471× | 1.589× |
+| required PLAIN random none | write | 1.336× | 1.352× | 1.419× | 1.325× |
+| required PLAIN random snappy | read | 1.603× | 1.528× | 1.636× | 1.562× |
+| required PLAIN random snappy | write | 2.031× | 2.115× | 2.084× | 2.117× |
+| required PLAIN periodic none | read | 1.527× | 1.563× | 1.540× | 1.543× |
+| required PLAIN periodic none | write | 1.398× | 1.365× | 1.377× | 1.370× |
+| required PLAIN periodic snappy | read | 1.859× | 1.864× | 1.914× | 1.888× |
+| required PLAIN periodic snappy | write | 2.324× | 2.257× | 2.352× | 2.333× |
+| required dict random none | read | 1.705× | 1.717× | 1.852× | 1.629× |
+| required dict random none | write | 1.516× | 1.548× | 1.863× | 1.988× |
+| required dict random snappy | read | 1.550× | 1.627× | 1.662× | 1.636× |
+| required dict random snappy | write | 1.502× | 1.526× | 1.716× | 1.487× |
+| required dict periodic none | read | 3.428× | 3.226× | 3.622× | 3.441× |
+| required dict periodic none | write | 1.491× | 1.537× | 1.903× | 1.680× |
+| required dict periodic snappy | read | 3.031× | 3.146× | 3.208× | 3.345× |
+| required dict periodic snappy | write | 1.585× | 1.628× | 1.779× | 1.630× |
+| required delta random none | read | 1.318× | 1.461× | 1.352× | 1.349× |
+| required delta random none | write | 5.502× | 5.049× | 5.439× | 5.348× |
+| required delta random snappy | read | 1.345× | 1.307× | 1.177× | 1.376× |
+| required delta random snappy | write | 6.090× | 5.886× | 6.336× | 4.501× |
+| required delta increasing none | read | 1.703× | 1.713× | 1.768× | 1.405× |
+| required delta increasing none | write | 4.128× | 4.445× | 4.448× | 4.594× |
+| required delta increasing snappy | read | 1.708× | 1.696× | 1.841× | 1.841× |
+| required delta increasing snappy | write | 4.497× | 4.503× | 4.782× | 4.575× |
+| required split random none | read | 1.462× | 1.644× | 1.540× | 1.473× |
+| required split random none | write | 1.131× | 1.214× | 1.164× | 1.290× |
+| required split random snappy | read | 1.990× | 1.410× | 1.446× | 1.437× |
+| required split random snappy | write | 1.156× | 1.254× | 1.418× | 1.306× |
+| required split periodic none | read | 1.415× | 1.537× | 1.588× | 1.575× |
+| required split periodic none | write | 1.293× | 1.165× | 1.168× | 1.210× |
+| required split periodic snappy | read | 4.762× | 4.717× | 4.868× | 4.856× |
+| required split periodic snappy | write | 1.230× | 1.248× | 1.285× | 1.383× |
+| nullable PLAIN random none | read | 1.869× | 2.030× | 2.037× | 2.282× |
+| nullable PLAIN random none | write | 6.942× | 7.796× | 7.190× | 8.620× |
+| nullable PLAIN random snappy | read | 1.835× | 1.966× | 1.841× | 2.207× |
+| nullable PLAIN random snappy | write | 7.463× | 8.060× | 8.149× | 7.629× |
+| nullable PLAIN periodic none | read | 1.947× | 2.056× | 1.957× | 1.880× |
+| nullable PLAIN periodic none | write | 7.216× | 7.937× | 7.910× | 7.899× |
+| nullable PLAIN periodic snappy | read | 1.788× | 1.956× | 2.186× | 1.855× |
+| nullable PLAIN periodic snappy | write | 6.126× | 7.006× | 6.376× | 6.050× |
+| nullable dict random none | read | 1.887× | 1.863× | 1.941× | 1.831× |
+| nullable dict random none | write | 2.798× | 3.010× | 4.428× | 2.769× |
+| nullable dict random snappy | read | 1.891× | 1.992× | 2.010× | 1.896× |
+| nullable dict random snappy | write | 2.570× | 2.785× | 3.092× | 2.671× |
+| nullable dict periodic none | read | 2.441× | 2.567× | 2.648× | 2.491× |
+| nullable dict periodic none | write | 2.758× | 3.074× | 3.273× | 2.683× |
+| nullable dict periodic snappy | read | 2.510× | 2.362× | 2.657× | 2.543× |
+| nullable dict periodic snappy | write | 2.678× | 2.908× | 3.900× | 2.864× |
+| nullable delta random none | read | 1.708× | 1.621× | 1.840× | 1.839× |
+| nullable delta random none | write | 7.331× | 8.146× | 7.807× | 7.280× |
+| nullable delta random snappy | read | 1.666× | 1.579× | 1.563× | 1.499× |
+| nullable delta random snappy | write | 7.065× | 7.568× | 7.380× | 7.002× |
+| nullable delta increasing none | read | 1.924× | 1.860× | 2.027× | 1.976× |
+| nullable delta increasing none | write | 6.779× | 6.923× | 6.784× | 6.580× |
+| nullable delta increasing snappy | read | 1.884× | 1.871× | 1.946× | 1.974× |
+| nullable delta increasing snappy | write | 6.846× | 6.911× | 6.935× | 6.864× |
+| nullable split random none | read | 1.669× | 1.703× | 1.740× | 1.762× |
+| nullable split random none | write | 2.912× | 3.020× | 2.937× | 2.964× |
+| nullable split random snappy | read | 1.844× | 1.831× | 1.898× | 1.936× |
+| nullable split random snappy | write | 2.997× | 3.082× | 3.042× | 2.986× |
+| nullable split periodic none | read | 1.692× | 1.652× | 2.097× | 1.829× |
+| nullable split periodic none | write | 2.897× | 3.093× | 3.040× | 2.860× |
+| nullable split periodic snappy | read | 4.153× | 3.392× | 3.520× | 3.525× |
+| nullable split periodic snappy | write | 2.856× | 2.845× | 2.788× | 2.866× |
 
-parquet-rt led in **256/256** pooled cells and in all rounds for **254/256** cells. The strict check requires every pooled cell.
+parquet-rt led in **256/256** pooled cells and in all rounds for **255/256** cells. The strict check requires every pooled cell.
 
 ## Default median time in microseconds
 
 | Case | Operation | parquet-rt | arrow-rs |
 |---|---|---:|---:|
-| required PLAIN random none | read | 37.8 | 60.5 |
-| required PLAIN random none | write | 61.2 | 89.2 |
-| required PLAIN random snappy | read | 46.4 | 68.0 |
-| required PLAIN random snappy | write | 77.0 | 154.1 |
-| required PLAIN periodic none | read | 38.0 | 60.4 |
-| required PLAIN periodic none | write | 71.7 | 99.2 |
-| required PLAIN periodic snappy | read | 77.8 | 174.0 |
-| required PLAIN periodic snappy | write | 88.1 | 173.0 |
-| required dict random none | read | 156.2 | 389.4 |
-| required dict random none | write | 634.6 | 773.8 |
-| required dict random snappy | read | 154.7 | 287.8 |
-| required dict random snappy | write | 739.4 | 1278.3 |
-| required dict periodic none | read | 47.6 | 172.0 |
-| required dict periodic none | write | 646.2 | 779.3 |
-| required dict periodic snappy | read | 51.8 | 177.2 |
-| required dict periodic snappy | write | 431.7 | 822.9 |
-| required delta random none | read | 129.0 | 192.2 |
-| required delta random none | write | 206.2 | 1132.8 |
-| required delta random snappy | read | 213.1 | 267.5 |
-| required delta random snappy | write | 153.6 | 1024.3 |
-| required delta increasing none | read | 111.7 | 198.4 |
-| required delta increasing none | write | 144.6 | 682.5 |
-| required delta increasing snappy | read | 154.6 | 220.8 |
-| required delta increasing snappy | write | 147.6 | 713.9 |
-| required split random none | read | 137.2 | 364.9 |
-| required split random none | write | 544.7 | 573.3 |
-| required split random snappy | read | 105.5 | 411.5 |
-| required split random snappy | write | 560.8 | 593.3 |
-| required split periodic none | read | 135.7 | 541.7 |
-| required split periodic none | write | 520.4 | 648.9 |
-| required split periodic snappy | read | 187.1 | 1266.8 |
-| required split periodic snappy | write | 539.2 | 672.5 |
-| nullable PLAIN random none | read | 199.9 | 402.2 |
-| nullable PLAIN random none | write | 135.2 | 1358.9 |
-| nullable PLAIN random snappy | read | 174.1 | 348.3 |
-| nullable PLAIN random snappy | write | 131.9 | 1157.1 |
-| nullable PLAIN periodic none | read | 113.2 | 329.2 |
-| nullable PLAIN periodic none | write | 175.2 | 1401.3 |
-| nullable PLAIN periodic snappy | read | 289.5 | 398.3 |
-| nullable PLAIN periodic snappy | write | 171.6 | 1519.5 |
-| nullable dict random none | read | 304.5 | 484.4 |
-| nullable dict random none | write | 616.5 | 1653.3 |
-| nullable dict random snappy | read | 244.0 | 453.5 |
-| nullable dict random snappy | write | 483.9 | 1750.9 |
-| nullable dict periodic none | read | 121.1 | 316.6 |
-| nullable dict periodic none | write | 440.0 | 1813.5 |
-| nullable dict periodic snappy | read | 140.3 | 344.5 |
-| nullable dict periodic snappy | write | 714.7 | 1517.3 |
-| nullable delta random none | read | 181.7 | 322.1 |
-| nullable delta random none | write | 198.3 | 1615.5 |
-| nullable delta random snappy | read | 211.0 | 363.2 |
-| nullable delta random snappy | write | 201.2 | 1924.1 |
-| nullable delta increasing none | read | 168.3 | 339.2 |
-| nullable delta increasing none | write | 190.2 | 2082.3 |
-| nullable delta increasing snappy | read | 170.7 | 341.7 |
-| nullable delta increasing snappy | write | 190.0 | 1528.3 |
-| nullable split random none | read | 170.8 | 463.7 |
-| nullable split random none | write | 446.3 | 1278.0 |
-| nullable split random snappy | read | 187.8 | 476.3 |
-| nullable split random snappy | write | 456.3 | 1293.2 |
-| nullable split periodic none | read | 165.5 | 457.4 |
-| nullable split periodic none | write | 442.1 | 1269.6 |
-| nullable split periodic snappy | read | 186.4 | 929.0 |
-| nullable split periodic snappy | write | 477.6 | 1294.8 |
+| required PLAIN random none | read | 46.5 | 69.5 |
+| required PLAIN random none | write | 73.9 | 98.7 |
+| required PLAIN random snappy | read | 46.3 | 74.2 |
+| required PLAIN random snappy | write | 79.6 | 161.7 |
+| required PLAIN periodic none | read | 46.0 | 70.3 |
+| required PLAIN periodic none | write | 75.3 | 105.3 |
+| required PLAIN periodic snappy | read | 119.9 | 222.8 |
+| required PLAIN periodic snappy | write | 128.1 | 297.7 |
+| required dict random none | read | 230.0 | 392.2 |
+| required dict random none | write | 840.3 | 1273.8 |
+| required dict random snappy | read | 258.0 | 399.8 |
+| required dict random snappy | write | 927.3 | 1392.7 |
+| required dict periodic none | read | 67.2 | 230.5 |
+| required dict periodic none | write | 844.1 | 1258.8 |
+| required dict periodic snappy | read | 82.0 | 248.5 |
+| required dict periodic snappy | write | 869.8 | 1378.5 |
+| required delta random none | read | 190.7 | 251.4 |
+| required delta random none | write | 199.9 | 1099.6 |
+| required delta random snappy | read | 192.6 | 259.0 |
+| required delta random snappy | write | 198.1 | 1206.2 |
+| required delta increasing none | read | 153.4 | 261.2 |
+| required delta increasing none | write | 209.4 | 864.6 |
+| required delta increasing snappy | read | 153.9 | 262.9 |
+| required delta increasing snappy | write | 209.5 | 942.2 |
+| required split random none | read | 139.2 | 203.6 |
+| required split random none | write | 634.3 | 717.4 |
+| required split random snappy | read | 109.9 | 218.6 |
+| required split random snappy | write | 639.4 | 739.2 |
+| required split periodic none | read | 134.7 | 190.5 |
+| required split periodic none | write | 571.7 | 739.5 |
+| required split periodic snappy | read | 183.2 | 872.1 |
+| required split periodic snappy | write | 675.0 | 830.4 |
+| nullable PLAIN random none | read | 175.4 | 327.7 |
+| nullable PLAIN random none | write | 188.1 | 1305.8 |
+| nullable PLAIN random snappy | read | 190.8 | 350.3 |
+| nullable PLAIN random snappy | write | 171.8 | 1282.0 |
+| nullable PLAIN periodic none | read | 164.6 | 320.5 |
+| nullable PLAIN periodic none | write | 181.3 | 1308.0 |
+| nullable PLAIN periodic snappy | read | 255.4 | 456.7 |
+| nullable PLAIN periodic snappy | write | 242.1 | 1482.9 |
+| nullable dict random none | read | 324.1 | 611.5 |
+| nullable dict random none | write | 797.0 | 2229.9 |
+| nullable dict random snappy | read | 349.5 | 660.8 |
+| nullable dict random snappy | write | 888.7 | 2284.0 |
+| nullable dict periodic none | read | 209.1 | 510.4 |
+| nullable dict periodic none | write | 799.1 | 2203.5 |
+| nullable dict periodic snappy | read | 202.8 | 509.0 |
+| nullable dict periodic snappy | write | 867.2 | 2322.7 |
+| nullable delta random none | read | 291.6 | 498.0 |
+| nullable delta random none | write | 277.4 | 2033.7 |
+| nullable delta random snappy | read | 327.9 | 546.2 |
+| nullable delta random snappy | write | 319.8 | 2259.7 |
+| nullable delta increasing none | read | 257.0 | 494.6 |
+| nullable delta increasing none | write | 284.9 | 1931.1 |
+| nullable delta increasing snappy | read | 265.1 | 499.5 |
+| nullable delta increasing snappy | write | 284.2 | 1946.0 |
+| nullable split random none | read | 263.3 | 439.5 |
+| nullable split random none | write | 602.3 | 1754.0 |
+| nullable split random snappy | read | 284.5 | 524.6 |
+| nullable split random snappy | write | 641.6 | 1922.9 |
+| nullable split periodic none | read | 262.6 | 444.3 |
+| nullable split periodic none | write | 626.3 | 1814.1 |
+| nullable split periodic snappy | read | 197.4 | 819.9 |
+| nullable split periodic snappy | write | 488.0 | 1393.8 |
 
 ## Output bytes
 
@@ -195,10 +195,10 @@ The median and minimum summarize pooled ratios within each row.
 
 | Inputs | Operation | Pooled wins | Wins in all rounds | Median | Minimum |
 |---|---|---:|---:|---:|---:|
-| required | read | 64/64 | 63/64 | 2.002× | 1.255× |
-| required | write | 64/64 | 63/64 | 1.766× | 1.052× |
-| nullable | read | 64/64 | 64/64 | 2.121× | 1.376× |
-| nullable | write | 64/64 | 64/64 | 4.528× | 2.123× |
+| required | read | 64/64 | 64/64 | 1.628× | 1.177× |
+| required | write | 64/64 | 63/64 | 1.606× | 1.131× |
+| nullable | read | 64/64 | 64/64 | 1.911× | 1.499× |
+| nullable | write | 64/64 | 64/64 | 5.239× | 2.570× |
 
 ## Snappy-compressed data pages out of 32
 
@@ -241,5 +241,4 @@ The median and minimum summarize pooled ratios within each row.
 
 | Case | Operation | Profile | Round 1 | Round 2 | Round 3 |
 |---|---|---|---:|---:|---:|
-| required delta random snappy | read | both-tuned | 1.500× | 0.940× | 1.500× |
-| required split random none | write | default | 1.120× | 1.252× | 0.964× |
+| required split random none | write | reuse | 0.912× | 1.238× | 1.192× |
