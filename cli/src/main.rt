@@ -424,6 +424,33 @@ fn run() -> Outcome<()> {
         let out = scan_output(hits, u64::to_le_bytes);
         return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write scan");
     }
+    if args.len() == 9 && args[1] == "scan-int96" {
+        let file = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
+        let bound = |i: usize| -> Outcome<(i32, i64)> {
+            Ok((args[i].parse::<i32>().map_err(|_| "invalid day")?,
+                args[i+1].parse::<i64>().map_err(|_| "invalid nanoseconds")?))
+        };
+        let hits = parquet::scan_int96_range(&file, number(&args[4])?, bound(5)?, bound(7)?)?;
+        let mut out = Vec::new();
+        put(&mut out, hits.bloom_skipped_groups);
+        put(&mut out, hits.decoded_pages);
+        put(&mut out, hits.skipped_pages);
+        for (row, (day, nanos)) in hits.rows.into_iter().zip(hits.values) {
+            put(&mut out, row);
+            out.extend_from_slice(&day.to_le_bytes());
+            out.extend_from_slice(&nanos.to_le_bytes());
+        }
+        return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write scan");
+    }
+    if args.len() == 7 && args[1] == "scan-bool" {
+        let file = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
+        let bound = |i: usize| match args[i].as_str() {
+            "0" => Ok(false), "1" => Ok(true), _ => Err("invalid BOOLEAN bound"),
+        };
+        let hits = parquet::scan_bool_range(&file, number(&args[4])?, bound(5)?, bound(6)?)?;
+        let out = scan_output(hits, |x| (x as u64).to_le_bytes());
+        return fs::write(args[3].as_str(), &out[..]).map_err(|_| "cannot write scan");
+    }
     if (args.len() == 7 && args[1] == "scan-float") || (args.len() == 5 && args[1] == "scan-nan") {
         let file = fs::read(args[2].as_str()).map_err(|_| "cannot read input")?;
         let column = number(&args[4])?;

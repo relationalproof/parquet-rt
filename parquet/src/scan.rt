@@ -493,7 +493,7 @@ fn physical_into<T>(file: &[u8], meta: crate::Metadata, column: usize, ordered: 
             if leaf.max_def > 0 && leaf.definitions[i] as usize != leaf.max_def { continue; }
             let width = if leaf.typ == 6 {
                 u32::from_le_bytes(input.take(4)?.try_into().unwrap()) as usize
-            } else { leaf.width };
+            } else { leaf.width.max(1) }; // BOOLEAN expands to one byte per value.
             if let Some(value) = select(input.take(width)?)? {
                 hits.rows.push(next-1);
                 hits.values.push(value);
@@ -501,6 +501,47 @@ fn physical_into<T>(file: &[u8], meta: crate::Metadata, column: usize, ordered: 
         }
         if input.pos != leaf.values.len() { return Err("inconsistent scan payload"); }
         Ok((count, starts))
+    })
+}
+
+fn ordered_range<T: Copy + Default + Ord>(file: &[u8], column: usize, low: T, high: T,
+                                         typ: usize, order: usize, decode: fn(&[u8]) -> Outcome<T>)
+                                         -> Outcome<Matches<T>> {
+    if high < low { return Err("reversed range"); }
+    let meta = crate::metadata(file)?;
+    let leaf = meta.schema.get(column).ok_or("unknown scan column")?;
+    let a = leaf.annotations.last().ok_or("missing scan annotation")?;
+    if leaf.typ != typ || a.logical.is_some() || a.converted.is_some() {
+        return Err("incompatible scan type");
+    }
+    let ordered = meta.orders.get(column).copied() == Some(order);
+    physical(file, meta, column, ordered, None, |index, i, _| {
+        let min = decode(index.min[i])?;
+        let max = decode(index.max[i])?;
+        if max < min { return Err("reversed page bounds"); }
+        Ok(high < min || low > max)
+    }, |raw| {
+        let value = decode(raw)?;
+        Ok((low <= value && value <= high).then_some(value))
+    })
+}
+
+/// Inclusive BOOLEAN range. TYPE_ORDER places false before true.
+pub fn scan_bool_range(file: &[u8], column: usize, low: bool, high: bool) -> Outcome<Matches<bool>> {
+    ordered_range(file, column, low, high, 0, 1, |raw| match raw {
+        [0] => Ok(false),
+        [1] => Ok(true),
+        _ => Err("invalid BOOLEAN bound"),
+    })
+}
+
+/// Legacy INT96 timestamps in signed (Julian day, nanoseconds) order.
+/// Only INT96_TIMESTAMP_ORDER permits page pruning. No epoch conversion.
+pub fn scan_int96_range(file: &[u8], column: usize, low: (i32, i64), high: (i32, i64))
+                        -> Outcome<Matches<(i32, i64)>> {
+    ordered_range(file, column, low, high, 3, 3, |raw| {
+        if raw.len() != 12 { return Err("invalid INT96 bound"); }
+        Ok(crate::page_index::timestamp96(raw))
     })
 }
 

@@ -310,3 +310,67 @@ class PhysicalScan(unittest.TestCase):
         self.assertEqual(self.binary(self.dst, b"\xff\xff", b"\xff\xff"), (2, 0, matches))
         self.assertEqual(self.binary(self.dst, b"\0\0", b"\0\0"),
                          (2, 0, [(i, b"\0") for i in range(2048)]))
+
+    def test_bool_scan(self):
+        rows = [None, [], [False, None, False], [False], [True, None, True], [True]]
+        table = pa.table({"b": pa.array(rows, pa.list_(pa.bool_()))})
+        for version in ("1.0", "2.0"):
+            pq.write_table(table, self.src, write_page_index=True, write_page_checksum=True,
+                           data_page_version=version, max_rows_per_page=2, write_batch_size=2)
+            run(PQR, "physical-indexed", self.src, self.dst, "plain", "snappy", "2")
+            for path in (self.src, self.dst):
+                for lo, hi in [(0, 0), (1, 1), (0, 1)]:
+                    with self.subTest(version=version, path=path, low=lo, high=hi):
+                        expected = [(i, x) for i, row in enumerate(rows) for x in row or []
+                                    if x is not None and lo <= x <= hi]
+                        self.assertEqual(scan(path, 0, lo, hi, kind="scan-bool"), (hi-lo+1, 2-hi+lo, expected))
+        data = self.dst.read_bytes()
+        self.dst.write_bytes(modify(data, "column_index", lambda x: x.min_values.__setitem__(1, b"\2")))
+        with self.assertRaisesRegex(ValueError, "invalid BOOLEAN bound"):
+            scan(self.dst, 0, 0, 1, kind="scan-bool")
+        with self.assertRaisesRegex(ValueError, "reversed range"):
+            scan(self.src, 0, 1, 0, kind="scan-bool")
+
+    def int96(self, path, low, high):
+        self.out.unlink(missing_ok=True)
+        process = subprocess.run([PQR, "scan-int96", path, self.out, "0", *map(str, (*low, *high))],
+                                 capture_output=True, timeout=10)
+        if process.returncode == 1 and not self.out.exists():
+            raise ValueError(process.stderr.decode().strip())
+        process.check_returncode()
+        data = self.out.read_bytes()
+        groups, decoded, skipped = struct.unpack_from("<3Q", data)
+        self.assertEqual(groups, 0)
+        return decoded, skipped, list(struct.iter_unpack("<Qiq", data[24:]))
+
+    def test_int96_scan(self):
+        # Keep signed days and nanoseconds outside the range of epoch timestamps.
+        values = [(-2**31, 2**63-1), (-1, 0), None, None,
+                  (0, -2**63), (0, -1), (1, 0), (2**31-1, 1)]
+        raw = [None if v is None else struct.pack("<qi", v[1], v[0]) for v in values]
+        pq.write_table(pa.table({"t": pa.array(raw, pa.binary(12))}), self.src, use_dictionary=False,
+                       write_statistics=False, store_schema=False)
+        data = self.src.read_bytes()
+        meta = footer(data)
+        meta.schema[1].type, meta.schema[1].type_length = 3, None
+        meta.row_groups[0].columns[0].meta_data.type = 3
+        meta.column_orders = [spec.ColumnOrder(INT96_TIMESTAMP_ORDER=spec.Int96TimestampOrder())]
+        self.src.write_bytes(replace_footer(data, meta))
+        for enc in ("plain", "dict"):
+            run(PQR, "physical-indexed", self.src, self.dst, enc, "snappy", "2")
+            for lo, hi, pages in [(values[0], values[-1], 3), ((0, -2**63), (0, -1), 1),
+                                  ((-1, 0), (0, -2**63), 2), ((0, 0), (0, 7), 0)]:
+                expected = [(i, *v) for i, v in enumerate(values) if v and lo <= v <= hi]
+                self.assertEqual(self.int96(self.dst, lo, hi), (pages, 4-pages, expected))
+        indexed = self.dst.read_bytes()
+        damaged = modify(indexed, "column_index", lambda x: x.min_values.__setitem__(0, b"x"))
+        self.dst.write_bytes(damaged)
+        with self.assertRaisesRegex(ValueError, "invalid INT96 bound"):
+            self.int96(self.dst, (0, -1), (0, -1))
+        for order in (None, [spec.ColumnOrder(TYPE_ORDER=spec.TypeDefinedOrder())]):
+            meta = footer(damaged)
+            meta.column_orders = order
+            self.dst.write_bytes(replace_footer(damaged, meta))
+            self.assertEqual(self.int96(self.dst, (0, -1), (0, -1)), (4, 0, [(5, 0, -1)]))
+        with self.assertRaisesRegex(ValueError, "incompatible scan type"):
+            scan(self.dst, 0, 0, 1, kind="scan-bool")
