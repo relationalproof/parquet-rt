@@ -101,6 +101,26 @@ class FlatBench(unittest.TestCase):
         self.assertEqual(runs[0][1:], runs[1][1:])
         self.assertNotEqual(runs[0][0], runs[1][0])
 
+    @patch.object(flat, "ROWS", 8192)
+    @patch.object(flat, "GROUP", 2048)
+    @patch.object(flat, "PAGE", 256)
+    def test_flat_indexed_inputs(self):
+        cases = flat.cases_for(False, False, flat_v2=flat.FLAT_INDEXED)
+        self.assertEqual(len(cases), 24)
+        for name, (optional, enc, codec) in cases.items():
+            width, rows, group, page = flat.dimensions(name)
+            values = flat.fixture(name)
+            self.assertEqual((width*rows, rows, group), (len(values), group*4, page*8))
+            other = name.rsplit(" ", 1)[0] + (" none" if codec == "snappy" else " snappy")
+            self.assertEqual(values, flat.fixture(other))
+            for i in range(width):
+                self.assertEqual(None in values[i*rows:(i+1)*rows], bool(i%2 if optional == -1 else optional))
+            suffix = "batch-" if optional == -1 else ""
+            self.assertEqual(flat.command("reuse", "write", name=name), f"flat-reuse-{suffix}v2-indexed-write")
+            self.assertEqual(flat.command("default", "read", name=name), f"flat-{suffix}read")
+            if enc == "plain":
+                self.assertEqual(values, flat.fixture(name.replace("PLAIN", "split")))
+
     def test_published_flat_samples(self):
         root = Path(__file__).resolve().parents[1]
         revision = "06f29e1ddac991c04e02a18d8b93980e891f1b0c"

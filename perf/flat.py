@@ -34,6 +34,16 @@ FLAT_V2 = {
 }
 
 
+FLAT_INDEXED = "flat-indexed"
+INDEXED_COLUMNS = {
+    f"{kind} indexed {label} {codec}": (optional, enc, codec)
+    for kind, optional in (("required", 0), ("nullable", 1), ("mixed", -1))
+    for label, enc in (("PLAIN random", "plain"), ("dict random", "dict"),
+                       ("delta increasing", "delta"), ("split random", "split"))
+    for codec in ("none", "snappy")
+}
+
+
 FALLBACK_GROUP = 16 * PAGE
 FALLBACK = {
     f"{kind} {order} {codec}": (optional, "dict", codec)
@@ -104,7 +114,7 @@ LIST_FALLBACK = {
 
 
 def is_v2(lists, name):
-    return name in FLAT_V2 or lists == INDEXED or lists in V2_MODES or (lists == MIXED_LIST and " V2 " in name)
+    return name in FLAT_V2 or name in INDEXED_COLUMNS or lists == INDEXED or lists in V2_MODES or (lists == MIXED_LIST and " V2 " in name)
 
 
 def mixed_lists(name):
@@ -137,6 +147,8 @@ def mixed_lists(name):
 
 
 def cases_for(batch, lists, fallback=False, flat_v2=False):
+    if flat_v2 == FLAT_INDEXED:
+        return INDEXED_COLUMNS
     if flat_v2:
         return FLAT_V2
     if fallback:
@@ -155,6 +167,8 @@ def cases_for(batch, lists, fallback=False, flat_v2=False):
 
 
 def dimensions(name):
+    if name in INDEXED_COLUMNS and name.startswith("mixed "):
+        return 8, ROWS // 8, GROUP // 8, PAGE // 8
     if name in LIST_INDEXED:
         rows = ROWS // LIST_LENGTHS[name.partition(" / ")[0]]
         return 1, rows, rows // 4, rows // 32
@@ -183,13 +197,14 @@ HEADER = ["case", "optional", "encoding", "codec", "rows", "group_rows", "page_r
 def fixture(name):
     if name in LIST_INDEXED:
         return fixture(name.rsplit(" ", 1)[0].replace(" / indexed ", " / V2 "))
-    if name in FLAT_V2:
-        optional, enc, _ = FLAT_V2[name]
+    if name in FLAT_V2 or name in INDEXED_COLUMNS:
+        optional, enc, _ = (FLAT_V2 if name in FLAT_V2 else INDEXED_COLUMNS)[name]
         rng = random.Random(942)
         values = []
         dense = total = 0
-        for _ in range(ROWS):
-            if rng.randrange(5) == 0 and optional:
+        for i in range(ROWS):
+            nullable = (i // (ROWS // 8)) % 2 if optional == -1 else optional
+            if rng.randrange(5) == 0 and nullable:
                 values.append(None)
                 continue
             raw = rng.randrange(-2**63, 2**63)
@@ -272,15 +287,17 @@ def fixture(name):
 
 def command(profile, op, batch=False, lists=False, name=""):
     if is_v2(lists, name) and op == "write":
-        op = "v2-indexed-write" if lists == INDEXED else "v2-nocrc-write"
+        op = "v2-indexed-write" if lists == INDEXED or name in INDEXED_COLUMNS else "v2-nocrc-write"
     if lists:
         return ("list-reuse-" if profile == "reuse" else "list-") + op
-    if batch:
+    if batch or (name in INDEXED_COLUMNS and name.startswith("mixed ")):
         op = "batch-" + op
     return ("flat-reuse-" if profile == "reuse" else "flat-") + op
 
 
 def header(batch, lists=False, flat_v2=False):
+    if flat_v2 == FLAT_INDEXED:
+        return ["compressed_data_pages", "columns", *HEADER]
     if flat_v2 or lists in (V2_SNAPPY, MIXED_LIST, INDEXED):
         return ["compressed_data_pages", *HEADER]
     return ["columns", *HEADER] if batch else HEADER
@@ -304,11 +321,11 @@ def measure(cpu, path, batch=False, lists=False, fallback=False, flat_v2=False):
             width, rows, group, page = dimensions(name)
             values = fixture(name)
             columns = [values[i:i+rows] for i in range(0, len(values), rows)]
-            flags = [optional] * width
+            flags = [False, True]*4 if optional == -1 else [optional] * width
             if lists:
                 raw.write_bytes(test_list.transport(values))
             else:
-                raw.write_bytes(batch_transport(columns, flags) if batch else transport(values, optional))
+                raw.write_bytes(batch_transport(columns, flags) if batch or width > 1 else transport(values, optional))
             args = (group, page, enc, codec)
             for k in SETTINGS:
                 os.environ.pop(k, None)
@@ -325,13 +342,14 @@ def measure(cpu, path, batch=False, lists=False, fallback=False, flat_v2=False):
                 else:
                     compressed[engine] = layout(
                         dst.read_bytes(), rows, flags, *args, v2_columns=columns if flat_v2 else None,
+                        indexed=flat_v2 == FLAT_INDEXED, full_histograms=engine == "rattle",
                         prefix=(lambda g, i: (12, 65536)) if fallback else None)
                     if flat_v2 and " periodic snappy" in name and compressed[engine] != rows//page:
                         raise ValueError(f"{engine} left periodic flat data pages uncompressed")
                 if pq.ParquetFile(dst).read().to_pydict() != {f"c{i}": v for i, v in enumerate(columns)}:
                     raise ValueError("PyArrow mismatch")
                 for reader in ENGINES:
-                    bench.invoke(reader, command("default", "read", batch, lists), dst, result, 1)
+                    bench.invoke(reader, command("default", "read", batch, lists, name), dst, result, 1)
                     bench.same(raw, result)
             for profile in PROFILES:
                 for k, v in SETTINGS.items():
@@ -353,7 +371,11 @@ def measure(cpu, path, batch=False, lists=False, fallback=False, flat_v2=False):
                             else:
                                 times = bench.invoke(engine, cmd, raw, result, REPS, *args)
                                 bench.same(file, result)
-                            prefix = [compressed[producer]] if flat_v2 or lists in (V2_SNAPPY, MIXED_LIST, INDEXED) else [width] if batch else []
+                            prefix = []
+                            if flat_v2 or lists in (V2_SNAPPY, MIXED_LIST, INDEXED):
+                                prefix.append(compressed[producer])
+                            if batch or flat_v2 == FLAT_INDEXED:
+                                prefix.append(width)
                             writer.writerow(prefix + [name, int(optional), enc, codec, rows, group, page,
                                              cpu, model, profile, engine, cmd, file.stat().st_size, run, *times])
                 f.flush()
@@ -373,7 +395,7 @@ def _load(path, batch, lists, fallback, flat_v2):
             raise ValueError("wrong flat sample header")
         for row in records:
             pages = int(row.pop(0)) if flat_v2 or lists in (V2_SNAPPY, MIXED_LIST, INDEXED) else None
-            width = int(row.pop(0)) if batch else 1
+            width = int(row.pop(0)) if batch or flat_v2 == FLAT_INDEXED else 1
             name, opt, enc, codec, rows, group, page, cpu, model, profile, engine, cmd, size, run, *ns = row
             key = name, profile, engine, cmd, int(run)
             cpus.add((int(cpu), model))
@@ -386,7 +408,7 @@ def _load(path, batch, lists, fallback, flat_v2):
             if int(size) <= 0 or sizes.setdefault(file, int(size)) != int(size):
                 raise ValueError(f"inconsistent file size {key}")
             if pages is not None:
-                limit = 0 if codec == "none" else int(rows)//int(page)
+                limit = 0 if codec == "none" else width*int(rows)//int(page)
                 require_all = " periodic" in name or not is_v2(lists, name)
                 if (not 0 <= pages <= limit or compressed.setdefault(file, pages) != pages
                         or (require_all and pages != limit)):
@@ -408,7 +430,20 @@ def report(path, revision, batch=False, lists=False, fallback=False, flat_v2=Fal
              if batch else f"One V1 leaf, {ROWS:,} rows, {GROUP:,} rows per group and {PAGE:,} per page")
     representation = ["Both readers use the same arrow-rs file. Values are compact and optional columns",
                       "carry one i16 definition level per row. Both writers omit statistics, indexes and CRCs."]
-    if flat_v2:
+    if flat_v2 == FLAT_INDEXED:
+        title = "Indexed compact V2"
+        archive = "flat-indexed-repeat.csv" if path.name == "flat-indexed-repeat.csv" else "flat-indexed.csv"
+        shape = "262,144 cells, four row groups and eight V2 pages per column per group"
+        representation[1:] = [
+            "carry one i16 definition level per row. Mixed files alternate four required columns",
+            "with four nullable columns. Single-column inputs have 262,144 rows, mixed inputs 32,768.",
+            "The writers emit chunk statistics and both page indexes, without CRCs or inline page statistics.",
+            "The wire check compares source values, nulls, bounds, level counts and actual page locations.",
+            "Full reads decode all columns without loading the indexes. The readers share the arrow-rs file.",
+            "PLAIN and split use the same random values. Dictionary inputs have 64 keys and delta inputs",
+            "increase by 1–16. Nullable columns have 20% null probability. The codec pairs share inputs.",
+        ]
+    elif flat_v2:
         title, archive = "Compact V2", "flat-v2.csv"
         shape = f"One V2 leaf, {ROWS:,} rows, {GROUP:,} rows per group and {PAGE:,} per page"
         representation[1:] = [
@@ -561,6 +596,8 @@ def report(path, revision, batch=False, lists=False, fallback=False, flat_v2=Fal
             lines.append(f"| {label} | {op} | {sum(x > 1 for x in ratios)}/{count} | "
                          f"{sum(leads)}/{count} | {statistics.median(ratios):.3f}× | {min(ratios):.3f}× |")
         pages = "32" if flat_v2 or lists in (MIXED_LIST, INDEXED) else "four"
+        if flat_v2 == FLAT_INDEXED:
+            pages = "32 (single) or 256 (mixed)"
         lines.extend(["", f"## Snappy-compressed data pages out of {pages}", "",
                       "| Case | parquet-rt | arrow-rs |", "|---|---:|---:|"])
         for name in cases:
@@ -581,6 +618,8 @@ if __name__ == "__main__":
     parser.add_argument("--cpu", type=int, default=6)
     parser.add_argument("--strict", action="store_true")
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--flat-indexed", dest="flat_v2", action="store_const", const=FLAT_INDEXED,
+                       help="measure indexed V2 required, nullable and mixed eight-column files")
     modes.add_argument("--flat-v2", action="store_true",
                        help="measure required and nullable V2 INT64 encodings without optional CRCs")
     modes.add_argument("--flat-fallback", dest="fallback", action="store_true",
