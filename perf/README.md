@@ -203,28 +203,31 @@ comparison. Individual rounds can vary.
 | Compact LIST decoder | [83/96](https://github.com/relationalproof/parquet-rt/blob/9379a99f69fc21e5bf063c12fb23790158647fb0/reports/list-scan.md) | 1.237× | [82/96](https://github.com/relationalproof/parquet-rt/blob/9379a99f69fc21e5bf063c12fb23790158647fb0/reports/list-scan-repeat.md) | 1.268× |
 | Snappy word copies | [88/96](https://github.com/relationalproof/parquet-rt/blob/c8dda18f5e2850b1fbe65f1cb09d8f633c69f925/reports/list-scan.md) | 1.299× | [89/96](https://github.com/relationalproof/parquet-rt/blob/c8dda18f5e2850b1fbe65f1cb09d8f633c69f925/reports/list-scan-repeat.md) | 1.355× |
 | Packed level masks | [95/96](https://github.com/relationalproof/parquet-rt/blob/eb8cb88a3679362154a2af52b199d51fc7d6e30d/reports/list-scan.md) | 1.642× | [93/96](https://github.com/relationalproof/parquet-rt/blob/eb8cb88a3679362154a2af52b199d51fc7d6e30d/reports/list-scan-repeat.md) | 1.649× |
-| Short Thrift fields | [95/96](../reports/list-scan.md) | 1.608× | [96/96](../reports/list-scan-repeat.md) | 1.596× |
+| Short Thrift fields | [95/96](https://github.com/relationalproof/parquet-rt/blob/38887dbd78079983c4286ae7aef64606a721e0bd/reports/list-scan.md) | 1.608× | [96/96](https://github.com/relationalproof/parquet-rt/blob/38887dbd78079983c4286ae7aef64606a721e0bd/reports/list-scan-repeat.md) | 1.596× |
+| Batched index reads | [96/96](../reports/list-scan.md) | 1.615× | [96/96](../reports/list-scan-repeat.md) | 1.620× |
 
-The last version handles short varints, consecutive integer tags and
-struct terminators directly. The parser still checks extended field
-IDs, skipped fields, overflow and truncation. This work affects even
-absent queries, which parse both indexes and read no data pages.
+The short-field parser handles common varints, consecutive integer tags
+and struct terminators directly. It still checks extended field IDs,
+skipped fields, overflow and truncation. Only its repeat passed the strict
+check. In the first run the sorted uncompressed PLAIN absent query with
+both allocators tuned trailed at 0.947×. Neither reader decoded a page.
+
+The index reader now checks runs of eight-byte bounds and two-byte
+nonnegative counts before decoding them in batches. Mixed widths and
+null pages still use the general bounds parser. Pooled ratios for the
+previously trailing query reached 1.483× and 1.405×. The overall medians
+are close to the short-field runs. The timings include shared-host noise.
 
 | Policy | First leads | Median | Repeat leads | Repeat median |
 |---|---:|---:|---:|---:|
-| Default | 24/24 | 1.751× | 24/24 | 1.690× |
-| Reuse | 24/24 | 1.492× | 24/24 | 1.572× |
-| Both tuned | 23/24 | 1.570× | 24/24 | 1.536× |
-| glibc only | 24/24 | 1.645× | 24/24 | 1.596× |
+| Default | 24/24 | 1.721× | 24/24 | 1.690× |
+| Reuse | 24/24 | 1.604× | 24/24 | 1.625× |
+| Both tuned | 24/24 | 1.605× | 24/24 | 1.598× |
+| glibc only | 24/24 | 1.624× | 24/24 | 1.618× |
 
-Only the repeat passed the strict check. Both runs led in all 64 pooled
-comparisons that decoded data. The first run lost the sorted uncompressed
-PLAIN absent query with both allocators tuned at 0.947×. Its three rounds
-measured 1.169×, 0.916× and 0.997×. Neither reader decoded a data page.
-The repeat led in this case. Overall, 93 and 92 comparisons led in all
-three rounds. Median ratios across the matrix were lower than in the
-packed-mask runs, so the shorter parser has no demonstrated overall
-speedup on this host.
+Both latest runs passed the strict check. The first led in all rounds
+for 95 comparisons, the repeat for 94. All three individual losses used
+permuted Snappy data. Each report lists the affected queries and policies.
 
 ## Segmented output
 
