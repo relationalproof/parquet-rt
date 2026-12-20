@@ -43,6 +43,37 @@ fn integer(bytes: &[u8], width: usize) -> Outcome<i64> {
     }
 }
 
+// The first repetition bin counts row starts. Both histograms count
+// level positions, including placeholders for empty or missing lists.
+fn repeated_positions(index: &ColumnIndex, i: usize, leaf: &crate::Leaf, rows: usize)
+                      -> Outcome<Option<usize>> {
+    let total = |bins: &[usize]| -> Outcome<usize> {
+        let mut sum = 0usize;
+        for &bin in bins { sum = sum.checked_add(bin).ok_or("scan histogram overflow")?; }
+        Ok(sum)
+    };
+    let mut positions = None;
+    if let Some(hist) = &index.repetitions {
+        let width = leaf.max_rep + 1;
+        let bins = &hist[i*width..(i+1)*width];
+        if bins[0] != rows { return Err("wrong repetition row count"); }
+        positions = Some(total(bins)?);
+    }
+    if let Some(hist) = &index.definitions {
+        let width = leaf.max_def + 1;
+        let bins = &hist[i*width..(i+1)*width];
+        let count = total(bins)?;
+        let present = bins[leaf.max_def];
+        if count < rows || positions.is_some_and(|n| n != count) ||
+           (present == 0) != index.null_pages[i] ||
+           index.null_counts.as_ref().is_some_and(|nulls| nulls[i] != count - present) {
+            return Err("inconsistent definition histogram");
+        }
+        positions = Some(count);
+    }
+    Ok(positions)
+}
+
 fn null_page(index: &ColumnIndex, i: usize, n: Option<usize>) -> Outcome<bool> {
     if let (Some(n), Some(counts)) = (n, &index.null_counts) {
         if counts[i] > n || (counts[i] == n) != index.null_pages[i] {
@@ -366,18 +397,21 @@ fn walk<T>(file: &[u8], mut meta: crate::Metadata, column: usize, ordered: bool,
                 let n = next - first;
                 // Offsets count rows. Only a non-repeated path guarantees
                 // one level position per row, including nulls.
-                let positions = if repeated { None } else { Some(n) };
+                let positions = if !repeated { Some(n) }
+                    else if let Some(ref bounds) = pages.column { repeated_positions(bounds, i, leaf, n)? }
+                    else { None };
                 if ordered {
                     if let Some(ref bounds) = pages.column {
                         if null_page(bounds, i, positions)? || exclude(bounds, i, positions)? {
-                            left = left.checked_sub(n).ok_or("wrong skipped position count")?;
-                            unknown |= repeated;
+                            left = left.checked_sub(positions.unwrap_or(n)).ok_or("wrong skipped position count")?;
+                            unknown |= positions.is_none();
                             result.skipped_pages += 1;
                             continue;
                         }
                     }
                 }
-                let start_page = || PageStart { base: base + first, limit: if repeated { left } else { n }, boundary: true };
+                let limit = positions.unwrap_or(left).min(left);
+                let start_page = || PageStart { base: base + first, limit, boundary: true };
                 if need_dict {
                     let mut data = Reader::new(&body[..dict]);
                     if read(&mut data, start_page(), &mut state, result, leaf)? != (0, 0)
@@ -389,7 +423,9 @@ fn walk<T>(file: &[u8], mut meta: crate::Metadata, column: usize, ordered: bool,
                 let pos = location.offset - start;
                 let mut data = Reader { data: &body[..pos + location.size], pos };
                 let (count, rows) = read(&mut data, start_page(), &mut state, result, leaf)?;
-                if rows != n || data.pos != data.data.len() { return Err("page differs from index"); }
+                if rows != n || positions.is_some_and(|p| p != count) || data.pos != data.data.len() {
+                    return Err("page differs from index");
+                }
                 left = left.checked_sub(count).ok_or("wrong indexed position count")?;
             }
             if !unknown && left != 0 { return Err("incomplete indexed column"); }
