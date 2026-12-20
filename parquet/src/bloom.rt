@@ -21,6 +21,11 @@ impl BloomFilter {
 
     pub fn decode(input: &[u8]) -> Outcome<Self> {
         let mut r = Reader::new(input);
+        let size = Self::read_header(&mut r)?;
+        Ok(Self { bytes: r.take(size)?.to_vec() })
+    }
+
+    pub(crate) fn read_header(r: &mut Reader) -> Outcome<usize> {
         let size = r.integer(0, 1, 5)?;
         validate(size)?;
         for field in 2..=4 {
@@ -30,7 +35,7 @@ impl BloomFilter {
             if r.field(1)?.0 != 0 { return Err("invalid Bloom union"); }
         }
         r.end(4, 0)?;
-        Ok(Self { bytes: r.take(size)?.to_vec() })
+        Ok(size)
     }
 
     pub fn append(&self, out: &mut Vec<u8>) {

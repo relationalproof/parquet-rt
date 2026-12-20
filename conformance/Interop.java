@@ -12,6 +12,9 @@ import org.apache.parquet.column.ParquetProperties;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.example.data.simple.SimpleGroupFactory;
 import org.apache.parquet.hadoop.ParquetReader;
+import org.apache.parquet.hadoop.ParquetFileReader;
+import org.apache.parquet.hadoop.util.HadoopInputFile;
+import org.apache.parquet.ParquetReadOptions;
 import org.apache.parquet.hadoop.example.ExampleParquetWriter;
 import org.apache.parquet.hadoop.example.GroupReadSupport;
 import org.apache.parquet.hadoop.metadata.CompressionCodecName;
@@ -86,9 +89,59 @@ public final class Interop {
         return true;
     }
 
+    static void compareAux(Configuration conf, Path sealed, Path plain) throws Exception {
+        var options = ParquetReadOptions.builder().withDecryption(fixtureKeys(sealed)).build();
+        var encrypted = HadoopInputFile.fromPath(new org.apache.hadoop.fs.Path(sealed.toUri()), conf);
+        var reference = HadoopInputFile.fromPath(new org.apache.hadoop.fs.Path(plain.toUri()), conf);
+        try (var a = ParquetFileReader.open(encrypted, options);
+             var b = ParquetFileReader.open(reference)) {
+            int filters = 0;
+            for (int g = 0; g < b.getRowGroups().size(); g++) {
+                var cols = b.getRowGroups().get(g).getColumns();
+                for (int i = 0; i < cols.size(); i++) {
+                    var x = a.getRowGroups().get(g).getColumns().get(i);
+                    var y = cols.get(i);
+                    var left = a.readColumnIndex(x);
+                    var right = b.readColumnIndex(y);
+                    if (!left.getMinValues().equals(right.getMinValues())
+                            || !left.getMaxValues().equals(right.getMaxValues())
+                            || !left.getNullPages().equals(right.getNullPages())) {
+                        throw new AssertionError("column index mismatch");
+                    }
+                    var loc = a.readOffsetIndex(x);
+                    var expected = b.readOffsetIndex(y);
+                    if (loc.getPageCount() != expected.getPageCount()) throw new AssertionError("page count");
+                    long next = x.getFirstDataPageOffset();
+                    for (int j = 0; j < loc.getPageCount(); j++) {
+                        if (loc.getOffset(j) != next || loc.getFirstRowIndex(j) != expected.getFirstRowIndex(j)) {
+                            throw new AssertionError("wrong page location");
+                        }
+                        next += loc.getCompressedPageSize(j);
+                    }
+                    if (next != x.getStartingPos() + x.getTotalSize()) throw new AssertionError("wrong extent");
+                    if (y.getBloomFilterOffset() > 0) {
+                        var actual = new java.io.ByteArrayOutputStream();
+                        var wanted = new java.io.ByteArrayOutputStream();
+                        a.readBloomFilter(x).writeTo(actual);
+                        b.readBloomFilter(y).writeTo(wanted);
+                        if (!java.util.Arrays.equals(actual.toByteArray(), wanted.toByteArray())) {
+                            throw new AssertionError("Bloom bitset mismatch");
+                        }
+                        filters++;
+                    }
+                }
+            }
+            if (filters == 0) throw new AssertionError("no Bloom filters");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         var conf = new Configuration();
         conf.set("fs.file.impl", "org.apache.hadoop.fs.RawLocalFileSystem");
+        if (args[0].equals("crypto-aux")) {
+            for (int i = 1; i < args.length; i += 2) compareAux(conf, Path.of(args[i]), Path.of(args[i+1]));
+            return;
+        }
         if (args[0].equals("compare") || args[0].equals("crypto")) {
             for (int pair = 1; pair < args.length; pair += 2) {
                 var a = new org.apache.hadoop.fs.Path(Path.of(args[pair]).toUri());

@@ -375,7 +375,7 @@ fn physical_io(args: &[String], input: &[u8]) -> Outcome<Vec<u8>> {
 
 fn run() -> Outcome<()> {
     let args: Vec<String> = std::env::args().collect();
-    if (args.len() == 6 && (args[1] == "crypto-footer" || args[1] == "decrypt" || args[1] == "encrypt-split" || args[1] == "encrypt-signed"))
+    if (args.len() == 6 && (args[1] == "crypto-footer" || args[1] == "decrypt-file" || args[1] == "decrypt" || args[1] == "encrypt-split" || args[1] == "encrypt-signed"))
         || ((args.len() == 6 || args.len() == 7) && args[1] == "encrypt") {
         use parquet::crypto::{Algorithm, decrypt_footer};
         let mode = match args[4].as_str() {
@@ -384,7 +384,9 @@ fn run() -> Outcome<()> {
             _ => return Err("unknown algorithm"),
         };
         let input = fs::read(args[2].as_str()).map_err(|_| "cannot read encrypted file")?;
-        let output = if args[1] == "decrypt" {
+        let output = if args[1] == "decrypt-file" {
+            parquet::crypto::decrypt(&input, mode, args[5].as_bytes(), &mut Pipe)?
+        } else if args[1] == "decrypt" {
             parquet::encode_physical(&parquet::crypto::decode_encrypted(&input, mode, args[5].as_bytes(), &mut Pipe)?)?
         } else if args[1].starts_with("encrypt") {
             use parquet::crypto::ColumnKey;
