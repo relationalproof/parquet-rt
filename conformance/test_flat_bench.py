@@ -87,6 +87,20 @@ class FlatBench(unittest.TestCase):
             if enc == "delta":
                 self.assertTrue(all(1 <= b-a <= 16 for a, b in zip([0]+dense, dense)))
 
+    def test_published_indexed_lists(self):
+        revision = "834ff086cc5a79e516849206e03c6527ecc2fcb7"
+        runs = []
+        for name, expected in (("list-indexed", 0), ("list-indexed-repeat", 0)):
+            path = bench.ROOT / "results" / (name + ".csv")
+            runs.append(flat._load(path, False, flat.INDEXED, False, False))
+            report, losses = flat.report(path, revision, lists=flat.INDEXED)
+            self.assertEqual(report, (bench.ROOT / "reports" / (name + ".md")).read_text())
+            self.assertEqual(losses, expected)
+            with self.assertRaises(ValueError):
+                flat.load(path, lists=flat.V2_SNAPPY)
+        self.assertEqual(runs[0][1:], runs[1][1:])
+        self.assertNotEqual(runs[0][0], runs[1][0])
+
     def test_published_flat_samples(self):
         root = Path(__file__).resolve().parents[1]
         revision = "06f29e1ddac991c04e02a18d8b93980e891f1b0c"
