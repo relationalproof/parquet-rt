@@ -197,14 +197,21 @@ pub fn chunk_meta(out: &mut Vec<u8>, path: &[String], typ: usize, rows: usize, m
     }
     if let Some(root) = root_index { int(out, 0x16, root); }
     if dict_size > 0 { int(out, if root_index.is_some() { 0x16 } else { 0x26 }, offset); }
-    if let Some(idx) = index { idx.statistics(out, typ * 4); }
-    match properties {
-        Some(ChunkProperties::Physical { source, v2, pages, .. }) => crate::properties::column(out, source, meta, *v2, *pages),
-        Some(ChunkProperties::Compact { v2, pages, fallback }) => {
-            let mut prev = if dict_size > 0 { 11 } else { 9 };
-            crate::properties::page_encodings(out, &mut prev, meta, *v2, *pages, *fallback);
+    if let Some(idx) = index {
+        let fallback = match properties {
+            Some(ChunkProperties::Compact { fallback, .. }) => *fallback,
+            _ => 0,
+        };
+        idx.statistics(out, typ * 4, meta, fallback);
+    } else {
+        match properties {
+            Some(ChunkProperties::Physical { source, v2, pages, .. }) => crate::properties::column(out, source, meta, *v2, *pages),
+            Some(ChunkProperties::Compact { v2, pages, fallback }) => {
+                let mut prev = if dict_size > 0 { 11 } else { 9 };
+                crate::properties::page_encodings(out, &mut prev, meta, *v2, *pages, *fallback);
+            }
+            None => {}
         }
-        None => {}
     }
     out.push(0);
     if let Some(idx) = index { idx.locations(out); }

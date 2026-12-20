@@ -39,14 +39,15 @@ pub struct Index {
     pages: usize,
     rows: usize,
     optional: bool,
+    definitions: Option<[usize; 4]>,
     bloom: Option<(usize, usize)>,
     pub(crate) column: (usize, usize),
     pub(crate) offset: (usize, usize),
 }
 
 impl Index {
-    pub fn statistics(&self, out: &mut Vec<u8>, width: usize) {
-        out.push(0x3c); // field 12 after data_page_offset
+    pub fn statistics(&self, out: &mut Vec<u8>, width: usize, meta: &ChunkMeta, fallback: usize) {
+        out.push(if meta.dict_size > 0 { 0x1c } else { 0x3c });
         int(out, 0x36, self.bounds.nulls);
         if self.bounds.min <= self.bounds.max {
             out.push(0x28);
@@ -56,12 +57,8 @@ impl Index {
             out.extend_from_slice(&[0x11, 0x11]); // both bounds exact
         }
         out.push(0);
-        // PageEncodingStats for the V2 PLAIN data pages.
-        write::structs(out, 1);
-        int(out, 0x15, 3);
-        int(out, 0x15, 0);
-        int(out, 0x15, self.pages);
-        out.push(0);
+        let mut prev = 12;
+        crate::properties::page_encodings(out, &mut prev, meta, true, self.pages, fallback);
         if let Some((offset, len)) = self.bloom {
             int(out, 0x16, offset);
             int(out, 0x15, len);
@@ -69,7 +66,17 @@ impl Index {
         } else {
             out.push(0x3c);
         }
-        // SizeStatistics fields 2 and 3. All flat repetition levels are zero.
+        // SizeStatistics fields 2 and 3. Every list contributes one row
+        // start, even when it is null or empty.
+        if let Some(bins) = self.definitions {
+            out.extend_from_slice(&[0x29, 0x26]);
+            varint(out, self.rows * 2);
+            varint(out, (bins.iter().sum::<usize>() - self.rows) * 2);
+            list(out, 4, 6);
+            for n in bins { varint(out, n * 2); }
+            out.push(0);
+            return;
+        }
         out.extend_from_slice(&[0x29, 0x16]);
         varint(out, self.rows * 2);
         list(out, if self.optional { 2 } else { 1 }, 6);
@@ -110,7 +117,8 @@ fn order(pages: &[Page]) -> usize {
     if previous.is_none() { 0 } else if ascending { 1 } else if descending { 2 } else { 0 }
 }
 
-fn indexes(out: &mut Vec<u8>, pages: &[Page], width: usize, rows: usize, optional: bool) -> Outcome<Index> {
+fn indexes(out: &mut Vec<u8>, pages: &[Page], width: usize, rows: usize, optional: bool,
+           histograms: Option<&[[usize; 4]]>) -> Outcome<Index> {
     let mut bounds = Bounds::empty();
     let start = out.len();
     list(out, pages.len(), 1); // null_pages
@@ -127,13 +135,31 @@ fn indexes(out: &mut Vec<u8>, pages: &[Page], width: usize, rows: usize, optiona
     int(out, 0x15, order(pages));
     list(out, pages.len(), 6);
     for p in pages { varint(out, 2 * p.bounds.nulls); }
-    list(out, pages.len(), 6);
-    for p in pages { varint(out, 2 * p.rows); }
-    list(out, pages.len() * if optional { 2 } else { 1 }, 6);
-    for p in pages {
-        if optional { varint(out, 2 * p.bounds.nulls); }
-        varint(out, 2 * (p.rows - p.bounds.nulls));
-    }
+    let definitions = if let Some(hist) = histograms {
+        let mut totals = [0; 4];
+        list(out, pages.len()*2, 6);
+        for (p, bins) in pages.iter().zip(hist) {
+            varint(out, 2*p.rows);
+            varint(out, 2*(p.bounds.nulls + bins[3] - p.rows));
+        }
+        list(out, pages.len()*4, 6);
+        for bins in hist {
+            for i in 0..4 {
+                totals[i] += bins[i];
+                varint(out, 2*bins[i]);
+            }
+        }
+        Some(totals)
+    } else {
+        list(out, pages.len(), 6);
+        for p in pages { varint(out, 2 * p.rows); }
+        list(out, pages.len() * if optional { 2 } else { 1 }, 6);
+        for p in pages {
+            if optional { varint(out, 2 * p.bounds.nulls); }
+            varint(out, 2 * (p.rows - p.bounds.nulls));
+        }
+        None
+    };
     out.push(0);
     let split = out.len();
     write::structs(out, pages.len());
@@ -147,7 +173,7 @@ fn indexes(out: &mut Vec<u8>, pages: &[Page], width: usize, rows: usize, optiona
     if split - start > 0x7fffffff || out.len() - split > 0x7fffffff {
         return Err("page index too large");
     }
-    Ok(Index { bounds, pages: pages.len(), rows, optional, bloom: None, column: (start, split - start), offset: (split, out.len() - split) })
+    Ok(Index { bounds, pages: pages.len(), rows, optional, definitions, bloom: None, column: (start, split - start), offset: (split, out.len() - split) })
 }
 
 // Recompute bounds from dense little-endian values. A physical rewrite
@@ -177,7 +203,7 @@ pub fn physical(out: &mut Vec<u8>, leaf: &crate::Leaf, rows: usize,
         if loc.size > 0x7fffffff { return Err("page location too large"); }
         pages.push(Page { bounds, offset: loc.offset, size: loc.size, first, rows: end-first });
     }
-    indexes(out, &pages, leaf.width, rows, leaf.max_def != 0)
+    indexes(out, &pages, leaf.width, rows, leaf.max_def != 0, None)
 }
 
 pub fn write(out: &mut Vec<u8>, footer: &mut Vec<u8>, cols: &[Column], fields: &[Field],
@@ -216,7 +242,7 @@ pub fn write(out: &mut Vec<u8>, footer: &mut Vec<u8>, cols: &[Column], fields: &
         let mut stored = 0;
         for (i, chunk) in group.iter().enumerate() {
             let width = fields[i].width;
-            let mut index = indexes(out, &chunk.pages, width, count, fields[i].optional)?;
+            let mut index = indexes(out, &chunk.pages, width, count, fields[i].optional, None)?;
             if bloom_bytes != 0 {
                 let mut filter = crate::BloomFilter::new(bloom_bytes)?;
                 for row in start..start + count {
