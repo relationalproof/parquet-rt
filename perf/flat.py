@@ -83,6 +83,15 @@ LIST_V2_SNAPPY.update({
 })
 
 
+INDEXED = "list-indexed"
+LIST_INDEXED = {
+    f"{length} / indexed {label} {codec}": (True, enc, codec)
+    for length in ("1–3 items", "1–127 items")
+    for label, enc in (("PLAIN", "plain"), ("dict", "dict"), ("delta increasing", "delta"), ("split", "split"))
+    for codec in ("none", "snappy")
+}
+
+
 MIXED_LIST = "list-fallback"
 LIST_PAGE_ROWS = {"short": 4096, "medium": 1024, "long": 128}
 LIST_FALLBACK = {
@@ -95,7 +104,7 @@ LIST_FALLBACK = {
 
 
 def is_v2(lists, name):
-    return name in FLAT_V2 or lists in V2_MODES or (lists == MIXED_LIST and " V2 " in name)
+    return name in FLAT_V2 or lists == INDEXED or lists in V2_MODES or (lists == MIXED_LIST and " V2 " in name)
 
 
 def mixed_lists(name):
@@ -132,6 +141,8 @@ def cases_for(batch, lists, fallback=False, flat_v2=False):
         return FLAT_V2
     if fallback:
         return FALLBACK
+    if lists == INDEXED:
+        return LIST_INDEXED
     if lists == MIXED_LIST:
         return LIST_FALLBACK
     if lists == V2_SNAPPY:
@@ -144,6 +155,9 @@ def cases_for(batch, lists, fallback=False, flat_v2=False):
 
 
 def dimensions(name):
+    if name in LIST_INDEXED:
+        rows = ROWS // LIST_LENGTHS[name.partition(" / ")[0]]
+        return 1, rows, rows // 4, rows // 32
     if name in LIST_FALLBACK:
         page = LIST_PAGE_ROWS[name.split()[0]]
         return 1, 32*page, 16*page, page
@@ -167,6 +181,8 @@ HEADER = ["case", "optional", "encoding", "codec", "rows", "group_rows", "page_r
 
 
 def fixture(name):
+    if name in LIST_INDEXED:
+        return fixture(name.rsplit(" ", 1)[0].replace(" / indexed ", " / V2 "))
     if name in FLAT_V2:
         optional, enc, _ = FLAT_V2[name]
         rng = random.Random(942)
@@ -256,7 +272,7 @@ def fixture(name):
 
 def command(profile, op, batch=False, lists=False, name=""):
     if is_v2(lists, name) and op == "write":
-        op = "v2-nocrc-write"
+        op = "v2-indexed-write" if lists == INDEXED else "v2-nocrc-write"
     if lists:
         return ("list-reuse-" if profile == "reuse" else "list-") + op
     if batch:
@@ -265,7 +281,7 @@ def command(profile, op, batch=False, lists=False, name=""):
 
 
 def header(batch, lists=False, flat_v2=False):
-    if flat_v2 or lists in (V2_SNAPPY, MIXED_LIST):
+    if flat_v2 or lists in (V2_SNAPPY, MIXED_LIST, INDEXED):
         return ["compressed_data_pages", *HEADER]
     return ["columns", *HEADER] if batch else HEADER
 
@@ -303,7 +319,7 @@ def measure(cpu, path, batch=False, lists=False, fallback=False, flat_v2=False):
                 if lists:
                     compressed[engine] = test_list.layout(
                         dst.read_bytes(), values, *args, v2=is_v2(lists, name),
-                        prefix=(12, 65536) if lists == MIXED_LIST else None)
+                        prefix=(12, 65536) if lists == MIXED_LIST else None, indexed=lists == INDEXED)
                     if lists == V2_SNAPPY and name.endswith(" periodic") and compressed[engine] != 4:
                         raise ValueError(f"{engine} left periodic V2 data pages uncompressed")
                 else:
@@ -337,7 +353,7 @@ def measure(cpu, path, batch=False, lists=False, fallback=False, flat_v2=False):
                             else:
                                 times = bench.invoke(engine, cmd, raw, result, REPS, *args)
                                 bench.same(file, result)
-                            prefix = [compressed[producer]] if flat_v2 or lists in (V2_SNAPPY, MIXED_LIST) else [width] if batch else []
+                            prefix = [compressed[producer]] if flat_v2 or lists in (V2_SNAPPY, MIXED_LIST, INDEXED) else [width] if batch else []
                             writer.writerow(prefix + [name, int(optional), enc, codec, rows, group, page,
                                              cpu, model, profile, engine, cmd, file.stat().st_size, run, *times])
                 f.flush()
@@ -356,7 +372,7 @@ def _load(path, batch, lists, fallback, flat_v2):
         if next(records, None) != header(batch, lists, flat_v2):
             raise ValueError("wrong flat sample header")
         for row in records:
-            pages = int(row.pop(0)) if flat_v2 or lists in (V2_SNAPPY, MIXED_LIST) else None
+            pages = int(row.pop(0)) if flat_v2 or lists in (V2_SNAPPY, MIXED_LIST, INDEXED) else None
             width = int(row.pop(0)) if batch else 1
             name, opt, enc, codec, rows, group, page, cpu, model, profile, engine, cmd, size, run, *ns = row
             key = name, profile, engine, cmd, int(run)
@@ -424,6 +440,19 @@ def report(path, revision, batch=False, lists=False, fallback=False, flat_v2=Fal
             "Each range describes nonempty lists. The inputs also include null and empty lists",
             "and 20% null probability per element. Row counts are 131,072, 32,768 and 4,096.",
         ]
+        if lists == INDEXED:
+            title = "Indexed V2 LIST of"
+            archive = "list-indexed-repeat.csv" if path.name == "list-indexed-repeat.csv" else "list-indexed.csv"
+            shape = "Four row groups of eight V2 data pages per file"
+            representation[1:] = [
+                "and i16 repetition and definition levels. Both writers emit column and offset indexes,",
+                "chunk statistics and level histograms. Neither writes page CRCs or inline page statistics.",
+                "Full-column reads decode all values and levels without requesting the page indexes.",
+                "The wire check independently verifies bounds, counts, offsets, page sizes and level streams.",
+                "Short inputs have 131,072 rows and long inputs have 4,096. Both include null and empty",
+                "lists with 20% null probability per element. PLAIN and split share signed random values.",
+                "Dictionary uses 64 keys and delta uses steps of 1 to 16. The codec pairs share inputs.",
+            ]
         if lists == MIXED_LIST:
             title, archive = "Dictionary fallback on LIST of", "list-fallback.csv"
             shape = "Two groups of 16 data pages with 4,096, 1,024 or 128 lists per page"
@@ -494,6 +523,8 @@ def report(path, revision, batch=False, lists=False, fallback=False, flat_v2=Fal
                 if compressed:
                     if flat_v2:
                         family = name.split()[0]
+                    elif lists == INDEXED:
+                        family = cases[name][2]
                     elif lists == MIXED_LIST:
                         family = name.split()[1]
                     else:
@@ -529,7 +560,7 @@ def report(path, revision, batch=False, lists=False, fallback=False, flat_v2=Fal
             count = len(cells)
             lines.append(f"| {label} | {op} | {sum(x > 1 for x in ratios)}/{count} | "
                          f"{sum(leads)}/{count} | {statistics.median(ratios):.3f}× | {min(ratios):.3f}× |")
-        pages = "32" if flat_v2 or lists == MIXED_LIST else "four"
+        pages = "32" if flat_v2 or lists in (MIXED_LIST, INDEXED) else "four"
         lines.extend(["", f"## Snappy-compressed data pages out of {pages}", "",
                       "| Case | parquet-rt | arrow-rs |", "|---|---:|---:|"])
         for name in cases:
@@ -559,6 +590,8 @@ if __name__ == "__main__":
                        help="measure uncompressed V2 LIST encodings without page CRCs")
     modes.add_argument("--list-v2-snappy", dest="lists", action="store_const", const=V2_SNAPPY,
                        help="measure Snappy V2 LIST encodings and track compressed data pages")
+    modes.add_argument("--list-indexed", dest="lists", action="store_const", const=INDEXED,
+                       help="measure indexed LIST V2 writes and full reads on matched page boundaries")
     modes.add_argument("--list-fallback", dest="lists", action="store_const", const=MIXED_LIST,
                        help="measure LIST dictionary fallback on matched V1 and V2 page boundaries")
     modes.add_argument("--list-codecs", dest="lists", action="store_const", const="codecs",

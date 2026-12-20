@@ -67,6 +67,26 @@ class FlatBench(unittest.TestCase):
             self.assertEqual(flat.command("reuse", "write", name=name), "flat-reuse-v2-nocrc-write")
             self.assertEqual(flat.command("reuse", "read", name=name), "flat-reuse-read")
 
+    @patch.object(flat, "ROWS", 4096)
+    def test_indexed_list_inputs(self):
+        cases = flat.cases_for(False, flat.INDEXED)
+        self.assertEqual(len(cases), 16)
+        for name, (_, enc, codec) in cases.items():
+            width, rows, group, page = flat.dimensions(name)
+            values = flat.fixture(name)
+            self.assertEqual((width, len(values), rows, group), (1, rows, 4*group, 8*page))
+            other = name.rsplit(" ", 1)[0] + (" none" if codec == "snappy" else " snappy")
+            self.assertEqual(values, flat.fixture(other))
+            self.assertTrue(flat.is_v2(flat.INDEXED, name))
+            self.assertEqual(flat.command("reuse", "write", lists=flat.INDEXED, name=name),
+                             "list-reuse-v2-indexed-write")
+            self.assertEqual(flat.command("default", "read", lists=flat.INDEXED, name=name), "list-read")
+            dense = [v for row in values for v in row or [] if v is not None]
+            if enc == "dict":
+                self.assertTrue(all(-32 <= v < 32 for v in dense))
+            if enc == "delta":
+                self.assertTrue(all(1 <= b-a <= 16 for a, b in zip([0]+dense, dense)))
+
     def test_published_flat_samples(self):
         root = Path(__file__).resolve().parents[1]
         revision = "06f29e1ddac991c04e02a18d8b93980e891f1b0c"
