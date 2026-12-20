@@ -15,8 +15,8 @@ An experimental, in-memory Apache Parquet library written in [Rattle](https://gi
 | Capability | Read | Write |
 |---|---|---|
 | Dense integer API | Flat INT32 widened to i64 and INT64 | Required INT64, V1 |
-| Compact `FlatI64` | One or more signed INT64 leaves, required or optional | V1 PLAIN or dictionary with optional Snappy. V2 adds delta, byte stream split, optional CRCs and all supported codecs |
-| Compact `ListI64` | Required, optional and legacy lists of signed INT64 | Three-level optional LIST and elements, V1 or V2, optional V2 indexes, PLAIN, dictionary, delta or byte stream split |
+| Compact `FlatI64` | One or more signed INT64 leaves, required or optional | V1 PLAIN or dictionary with optional Snappy. V2 adds delta, byte stream split, optional CRCs, indexes, Bloom filters and all supported codecs |
+| Compact `ListI64` | Required, optional and legacy lists of signed INT64 | Three-level optional LIST and elements, V1 or V2, optional V2 indexes and Bloom filters, PLAIN, dictionary, delta or byte stream split |
 | Nullable integer API | Flat INT32 and INT64 | INT32 and INT64, V2 with page CRCs, statistics and page indexes |
 | Variant | Reassemble V1 scalars, arrays and partially shredded objects under repeated or non-repeated parents | One optional VARIANT(1) column, optionally nested inside LISTs |
 | Physical API | All eight physical types, including nested columns | V1 or V2 with selectable encoding. V2 adds compression and optional CRCs |
@@ -32,6 +32,8 @@ Use trusted test data. The reader expects increasing Thrift field IDs and non-ov
 
 For V2, call `batch.write_v2` with the same arguments. It checksums dictionary and data pages. Use `batch.write_v2_without_crc` to omit those checksums. Both accept `Encoding::Plain`, `Dictionary`, `Delta` and `ByteStreamSplit` and omit value statistics and indexes. Definition levels stay uncompressed. Each data page stores compressed values only if they shrink. For Snappy, the writer samples encoded values outside dictionary mode and may skip a compression opportunity. The [compact column tests](conformance/test_flat.py) cross-check PyArrow and typed arrow-rs. LZO and legacy LZ4 have same-library round trips only for this API.
 
+Use `batch.write_v2_indexed(&mut out, group_rows, page_rows, encoding, codec, crc)` on a `FlatI64` to add chunk statistics, level histograms, ColumnIndex and OffsetIndex. For multiple columns, use `write_flat_i64_v2_indexed(&columns, &mut out, group_rows, page_rows, encoding, codec, crc)`. The writer recomputes signed bounds per page and per column chunk and omits extrema on all-null pages. Each column has its own dictionary and dense value cursor. The last argument controls checksums for dictionary and data pages.
+
 For a `ListI64`, `batch.read(file)` reuses three vectors. It normalizes required and optional three-level lists, two-level lists of repeated primitives and standalone repeated INT64 to the same nullable layout. Legacy repeated groups named `array` or `<parent>_tuple` describe struct elements and are rejected by this integer API. Each position carries i16 repetition and definition levels. Repetition 0 starts a list and 1 continues it. Definitions 0 through 3 mean null list, empty list, null element and present element. Only present elements consume an i64 in `values`. For example, `[null, [], [null, 7]]` uses repetitions `[0, 0, 0, 1]`, definitions `[0, 1, 2, 3]` and values `[7]`. Both page and group limits count complete rows. Discard partial outputs on error.
 
 | `ListI64` writer | Data page format |
@@ -45,6 +47,8 @@ For a `ListI64`, `batch.read(file)` reuses three vectors. It normalizes required
 The [indexed writer](parquet/src/list.rt) emits signed INT64 extrema, null counts and both level histograms per page and per chunk. Bounds exclude null elements and empty or absent lists. An all-null page has empty bounds. OffsetIndex counts top-level rows and excludes the dictionary page. Indexes follow all chunks. Use `scan_range` on the resulting file to skip pages. A full `ListI64::read` decodes every page without loading the indexes.
 
 Use `Encoding::Plain`, `Dictionary`, `Delta` or `ByteStreamSplit`. INT64 Delta uses four 64-value miniblocks per block. The decoder also accepts other legal block sizes. Each dictionary covers one row group with the same fallback limits as `FlatI64`. If a list triggers fallback, its entire page switches to PLAIN. Snappy may emit one literal for diverse PLAIN values while compressing the levels on V1. This can miss matches. The [LIST tests](conformance/test_list.py) check both page versions with PyArrow and typed arrow-rs. LZO and legacy LZ4 LIST tests cover same-library round trips only.
+
+Both compact types offer `write_v2_with_bloom`. Append a `bloom_bytes` argument to the indexed call above. The batch equivalent is `write_flat_i64_v2_with_bloom`. A nonzero size selects one split-block bitset per column chunk and must be a multiple of 32 bytes up to 128 MiB. Zero retains the page indexes alone. Only present i64 values contribute, including those written after a dictionary fills. A negative filter result lets `scan_range` skip the group for equality queries. The [tests](conformance/test_compact_index.py) check pruning and compare filters across flat and LIST layouts.
 
 Both compact writers store `ColumnMetaData.encoding_stats` per chunk. For example, a mixed V2 chunk can report one PLAIN dictionary page, 12 RLE_DICTIONARY data pages and four PLAIN data pages. Check the page type as well as the encoding when deciding whether all data pages use the dictionary. The reader exposes the writer's counts in `ColumnInfo.encoding_stats`. Older files may omit them.
 
