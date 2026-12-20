@@ -15,6 +15,8 @@ pub fn run(args: &[String], data: &[u8]) -> Outcome<Vec<u8>> {
             Ok(bytes)
         }
         "list-write" | "list-reuse-write" | "list-v2-write" | "list-reuse-v2-write" |
+        "list-v2-indexed-write" | "list-reuse-v2-indexed-write" |
+        "list-v2-indexed-crc-write" | "list-reuse-v2-indexed-crc-write" |
         "list-v2-nocrc-write" | "list-reuse-v2-nocrc-write" if args.len() == 9 => {
             if data.len() < 8 { return Err("short LIST header"); }
             let len = u64::from_le_bytes(data[..8].try_into().unwrap()) as usize;
@@ -36,7 +38,10 @@ pub fn run(args: &[String], data: &[u8]) -> Outcome<Vec<u8>> {
             };
             let codec = if args[8] == "none" { Compression::Uncompressed }
                         else { super::compression(&args[8]).ok_or("unknown LIST codec")? };
-            if args[1].ends_with("v2-nocrc-write") {
+            if args[1].contains("-indexed-") {
+                let crc = args[1].ends_with("-crc-write");
+                output(n, reuse, |out| col.write_v2_indexed(out, group, page, enc, codec, crc))
+            } else if args[1].ends_with("v2-nocrc-write") {
                 output(n, reuse, |out| col.write_v2_without_crc(out, group, page, enc, codec))
             } else if args[1].ends_with("v2-write") {
                 output(n, reuse, |out| col.write_v2(out, group, page, enc, codec))

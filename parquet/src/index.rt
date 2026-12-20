@@ -176,6 +176,36 @@ fn indexes(out: &mut Vec<u8>, pages: &[Page], width: usize, rows: usize, optiona
     Ok(Index { bounds, pages: pages.len(), rows, optional, definitions, bloom: None, column: (start, split - start), offset: (split, out.len() - split) })
 }
 
+// Store only per-page metadata until all data chunks have been written.
+#[derive(Default)]
+pub(crate) struct ListPages {
+    pages: Vec<Page>,
+    definitions: Vec<[usize; 4]>,
+}
+
+impl ListPages {
+    pub(crate) fn push(&mut self, offset: usize, size: usize, first: usize, rows: usize,
+                       defs: &[i16], values: &[i64]) -> Outcome<()> {
+        if size > 0x7fffffff { return Err("page location too large"); }
+        // ListI64 validates levels and dense element counts before encoding.
+        let mut bins = [0; 4];
+        for &d in defs { bins[d as usize] += 1; }
+        let mut bounds = Bounds::empty();
+        bounds.nulls = defs.len() - values.len();
+        for &v in values {
+            bounds.min = bounds.min.min(v);
+            bounds.max = bounds.max.max(v);
+        }
+        self.pages.push(Page { bounds, offset, size, first, rows });
+        self.definitions.push(bins);
+        Ok(())
+    }
+
+    pub(crate) fn write(&self, out: &mut Vec<u8>, rows: usize) -> Outcome<Index> {
+        indexes(out, &self.pages, 8, rows, true, Some(&self.definitions))
+    }
+}
+
 // Recompute bounds from dense little-endian values. A physical rewrite
 // can change every page boundary, so source page bounds cannot be reused.
 pub fn physical(out: &mut Vec<u8>, leaf: &crate::Leaf, rows: usize,

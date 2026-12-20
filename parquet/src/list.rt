@@ -324,25 +324,33 @@ impl ListI64 {
     /// PLAIN at the beginning of the page containing the first rejected key.
     pub fn write_encoded(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
                          encoding: Encoding, codec: Compression) -> Outcome<()> {
-        self.write_pages(out, group, page_rows, encoding, codec, Pages::V1)
+        self.write_pages(out, group, page_rows, encoding, codec, Pages::V1, false)
     }
 
     /// V2 data pages keep levels outside compression and carry a CRC32.
     /// Dictionary pages are always compressed with the column codec.
     pub fn write_v2(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
                     encoding: Encoding, codec: Compression) -> Outcome<()> {
-        self.write_pages(out, group, page_rows, encoding, codec, Pages::V2Crc)
+        self.write_pages(out, group, page_rows, encoding, codec, Pages::V2Crc, false)
     }
 
     /// V2 with the optional CRC omitted from both dictionary and data pages.
     /// Use write_v2 for corruption detection.
     pub fn write_v2_without_crc(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
                                 encoding: Encoding, codec: Compression) -> Outcome<()> {
-        self.write_pages(out, group, page_rows, encoding, codec, Pages::V2)
+        self.write_pages(out, group, page_rows, encoding, codec, Pages::V2, false)
+    }
+
+    /// V2 with signed TYPE_ORDER bounds, page locations and level histograms.
+    /// The checksum option applies to both dictionary and data pages.
+    pub fn write_v2_indexed(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
+                            encoding: Encoding, codec: Compression, crc: bool) -> Outcome<()> {
+        let pages = if crc { Pages::V2Crc } else { Pages::V2 };
+        self.write_pages(out, group, page_rows, encoding, codec, pages, true)
     }
 
     fn write_pages(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
-                   encoding: Encoding, codec: Compression, pages: Pages) -> Outcome<()> {
+                   encoding: Encoding, codec: Compression, pages: Pages, indexed: bool) -> Outcome<()> {
         let v2 = pages != Pages::V1;
         let crc = pages == Pages::V2Crc;
         if !matches!(encoding, Encoding::Plain | Encoding::Dictionary | Encoding::Delta | Encoding::ByteStreamSplit) {
@@ -367,7 +375,9 @@ impl ListI64 {
         let mut first = 0;
         let mut pos = 0;
         let mut left = rows;
+        let mut pending = Vec::new();
         while left > 0 {
+            let mut locations = crate::index::ListPages::default();
             let start = first;
             let offset = out.len();
             let mut size = 0;
@@ -444,6 +454,9 @@ impl ListI64 {
                         encoding: code, repetitions, definitions, crc,
                     })?;
                     size += out.len()-before + saved;
+                    if indexed {
+                        locations.push(before, out.len()-before, count-remaining, take, defs, values)?;
+                    }
                 } else {
                     size += crate::flat::page(out, &body, end-first, false, code, codec, false)?;
                 }
@@ -452,16 +465,31 @@ impl ListI64 {
                 remaining -= take;
                 left -= take;
             }
-            structs(&mut footer, 1);
             let meta = ChunkMeta {
                 offset, size: out.len()-offset, uncompressed: size, codec, encoding: code,
                 dict_size, root_index: None, level_encoding: 3,
             };
             let props = crate::write::ChunkProperties::Compact { v2, pages, fallback };
+            if indexed {
+                pending.push((locations, meta, props, count, first-start));
+                continue;
+            }
+            structs(&mut footer, 1);
             chunk_meta(&mut footer, &path, 2, first-start, &meta, None, Some(&props));
             int(&mut footer, 0x16, size);
             int(&mut footer, 0x16, count);
             footer.push(0);
+        }
+        if indexed {
+            for (locations, meta, props, count, positions) in pending {
+                let index = locations.write(out, count)?;
+                structs(&mut footer, 1);
+                chunk_meta(&mut footer, &path, 2, positions, &meta, Some(&index), Some(&props));
+                int(&mut footer, 0x16, meta.uncompressed);
+                int(&mut footer, 0x16, count);
+                footer.push(0);
+            }
+            footer.extend_from_slice(&[0x39, 0x1c, 0x1c, 0, 0]); // one TYPE_ORDER
         }
         footer.push(0);
         if footer.len() > 0xffffffff { return Err("LIST footer too large"); }
