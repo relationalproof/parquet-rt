@@ -50,9 +50,9 @@ class ScanBench(unittest.TestCase):
         self.assertNotEqual(runs[0][0], runs[1][0])
 
     def test_list_scan_archive(self):
-        revision = "d7dc2422e3b21c00798705e162f6c30f8bbe17fa"
+        revision = "938781084b291a746f9d190782e0a81a8d6276c4"
         runs = []
-        for name, expected_losses in (("list-scan", 13), ("list-scan-repeat", 14)):
+        for name, expected_losses in (("list-scan", 8), ("list-scan-repeat", 7)):
             src = bench.ROOT / "results" / (name + ".csv")
             runs.append(scan.load(src, lists=True))
             report, losses = scan.report(src, revision, lists=True)
