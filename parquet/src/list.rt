@@ -130,6 +130,39 @@ fn shape(leaf: &crate::Leaf) -> Outcome<(bool, bool)> {
 }
 
 impl ListI64 {
+    pub(crate) fn append_page(&mut self, page: &wire::Page, parts: &[&[u8]], chunk: &wire::Chunk,
+                              keys: Option<&[[u8; 8]]>, max_def: usize, nullable: bool,
+                              items: bool, previous: &mut i16) -> Outcome<usize> {
+        let first = self.repetitions.len();
+        let mut body = Reader::new(page.payload);
+        let v2 = page.kind == 3;
+        if v2 || page.n != 0 || !page.payload.is_empty() {
+            let (rep, def) = page.levels.split_at(page.rep);
+            levels(&mut body, page.n, v2.then_some(rep), page.packed_rep, 1, &mut self.repetitions)?;
+            levels(&mut body, page.n, v2.then_some(def), page.packed_def, max_def, &mut self.definitions)?;
+        }
+        let defs = &mut self.definitions[first..];
+        if max_def < 3 {
+            for d in defs.iter_mut() {
+                if *d as usize > max_def { return Err("invalid LIST definition"); }
+                let present = *d as usize == max_def;
+                *d += (!nullable) as i16 + (present && !items) as i16;
+            }
+        }
+        let (starts, present) = counts(&self.repetitions[first..], defs, if v2 { 0 } else { *previous })?;
+        if v2 && (page.rows != starts || page.nulls != page.n - present) {
+            return Err("wrong LIST V2 counts");
+        }
+        if let Some(&d) = defs.last() { *previous = d; }
+        let data = &body.data[body.pos..];
+        if parts.len() > 1 {
+            append_fragments(data, &parts[1..], present, &mut self.values)?;
+        } else {
+            crate::flat::append_i64(page.encoding, data, present, chunk, keys, &mut self.values)?;
+        }
+        Ok(starts)
+    }
+
     /// Read one LIST, normalizing required fields and legacy repeated
     /// primitives to the optional representation. Reuses all three buffers.
     /// Discard partial output on error.
@@ -175,33 +208,8 @@ impl ListI64 {
                     crate::plain::append_values(&mut chunk.dict, page.payload.as_chunks::<8>().0);
                     continue;
                 }
-                let first = self.repetitions.len();
-                let mut body = Reader::new(page.payload);
-                let v2 = page.kind == 3;
-                if v2 || page.n != 0 || !page.payload.is_empty() {
-                    let (rep, def) = page.levels.split_at(page.rep);
-                    levels(&mut body, page.n, v2.then_some(rep), page.packed_rep, 1, &mut self.repetitions)?;
-                    levels(&mut body, page.n, v2.then_some(def), page.packed_def, leaf.max_def, &mut self.definitions)?;
-                }
-                let defs = &mut self.definitions[first..];
-                if leaf.max_def < 3 {
-                    for d in defs.iter_mut() {
-                        if *d as usize > leaf.max_def { return Err("invalid LIST definition"); }
-                        let present = *d as usize == leaf.max_def;
-                        *d += (!nullable) as i16 + (present && !items) as i16;
-                    }
-                }
-                let (starts, present) = counts(&self.repetitions[first..], defs, if v2 { 0 } else { previous })?;
-                if v2 && (page.rows != starts || page.nulls != page.n - present) {
-                    return Err("wrong LIST V2 counts");
-                }
-                if let Some(&d) = defs.last() { previous = d; }
-                let data = &body.data[body.pos..];
-                if parts.len() > 1 {
-                    append_fragments(data, &parts[1..], present, &mut self.values)?;
-                } else {
-                    crate::flat::append_i64(page.encoding, data, present, &chunk, keys, &mut self.values)?;
-                }
+                let starts = self.append_page(&page, &parts, &chunk, keys, leaf.max_def,
+                                              nullable, items, &mut previous)?;
                 rows += starts;
                 left -= page.n;
             }
