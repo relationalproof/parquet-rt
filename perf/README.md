@@ -525,6 +525,68 @@ output of each timed process must equal the reference bytes for that engine.
 All readers time the same arrow-rs file. Compression ratios can differ across
 writers, so the [report](../reports/flat.md) includes output sizes.
 
+## Indexed compact INT64
+
+```sh
+./run.sh --check-only
+./perf/build-retained.sh
+python3 -m perf.flat --flat-indexed --measure --strict --cpu 6 .cache/flat-indexed.csv "$(git rev-parse HEAD)"
+```
+
+Repeat with `.cache/flat-indexed-repeat.csv`. To replay a report, omit
+`--measure` and supply the published CSV and linked driver revision.
+The [run](../reports/flat-indexed.md) and [repeat](../reports/flat-indexed-repeat.md)
+use the [four allocation policies](#acceptance-matrix) on a busy shared host.
+There are 24 inputs, two operations and four profiles. Each cell uses
+three processes per engine, six warmups and twelve timed calls per process.
+
+| Input | Columns | Rows | Rows per group | Rows per V2 page | Data pages per file |
+|---|---:|---:|---:|---:|---:|
+| Required or nullable | 1 | 262,144 | 65,536 | 8,192 | 32 |
+| Mixed | 8 | 32,768 | 8,192 | 1,024 | 256 |
+
+Mixed files alternate required and optional INT64, starting with required.
+The CSV uses `optional=-1` for this shape. The other values are 0 for
+required and 1 for nullable. Both writers receive identical dense values
+and optional i16 definition levels. PLAIN and BYTE_STREAM_SPLIT share
+random signed values. Dictionary values use 64 keys. DELTA_BINARY_PACKED
+uses increasing values with steps of 1–16. Each runs with and without Snappy.
+
+Before timing, the [layout check](../conformance/test_flat.py) parses
+the headers and levels and the [index check](../conformance/flat_index.py)
+recomputes exact chunk and page bounds, null counts, level histograms and
+page locations from the input and page extents. Both low-level readers
+and PyArrow read both files. Each timed write must reproduce that writer's
+output bytes. Full reads share the arrow-rs file and return all columns
+without loading the indexes. Output reuse retains values and levels for
+reads and the serialized vector for writes. Disk I/O and output comparisons
+are outside the timer.
+
+Both writers enable page indexes and chunk statistics and disable CRCs,
+Bloom filters and inline page statistics. parquet-rt writes level counts
+even for zero maximum levels. arrow-rs omits those optional histograms and
+includes legacy chunk extrema. In six required single-column cases
+parquet-rt wrote 153 extra bytes per file, at most 0.111% larger. Its
+other 18 files were smaller. V2 permits raw value bytes on individual
+pages. The reports show how many data pages each writer compressed.
+The timings include these choices. For example, on mixed delta input
+with Snappy the writers compressed 15 and 128 of 256 pages respectively.
+
+| Policy | Read | Repeat read | Write | Repeat write |
+|---|---:|---:|---:|---:|
+| Default | 1.959× | 2.003× | 3.886× | 4.217× |
+| Reuse | 1.910× | 2.016× | 3.939× | 4.366× |
+| Both tuned | 2.019× | 1.924× | 4.781× | 4.082× |
+| glibc only | 1.959× | 1.919× | 3.813× | 4.524× |
+| All | 1.959× | 1.964× | 3.950× | 4.355× |
+
+Each policy row gives the median of 24 pooled arrow-rs time / parquet-rt
+time ratios per operation. Both runs passed all 192 pooled comparisons.
+The first led in every round for 190. The two exceptions were uncompressed
+required split writes under the default policy at 0.853× in round one and
+Snappy nullable split reads with only glibc tuned at 0.857× in round two.
+The repeat led in every round for all 192 comparisons.
+
 ## Compact INT64 with V2 data pages
 
 ```sh
