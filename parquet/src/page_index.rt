@@ -31,9 +31,13 @@ fn region(file: &[u8], range: (usize, usize)) -> Outcome<Reader<'_>> {
     Ok(Reader::new(&file[start..start + size]))
 }
 
+// Compact list headers already bound counts by the remaining wire bytes.
+// Limit speculative capacity on malformed or very large indexes.
+const INDEX_RESERVE: usize = 4096;
+
 fn counts(r: &mut Reader, expected: usize) -> Outcome<Vec<usize>> {
     if r.list(6)? != expected { return Err("wrong index count length"); }
-    let mut values = Vec::new();
+    let mut values = Vec::with_capacity(expected.min(INDEX_RESERVE));
     for _ in 0..expected { values.push(r.number()?); }
     Ok(values)
 }
@@ -41,7 +45,7 @@ fn counts(r: &mut Reader, expected: usize) -> Outcome<Vec<usize>> {
 fn bounds<'a>(r: &mut Reader<'a>, field: usize, nulls: &[bool]) -> Outcome<Vec<&'a [u8]>> {
     r.required(field-1, field, 9)?;
     if r.list(8)? != nulls.len() { return Err("wrong index bounds count"); }
-    let mut values = Vec::new();
+    let mut values = Vec::with_capacity(nulls.len().min(INDEX_RESERVE));
     for &null in nulls {
         let value = r.binary()?;
         if null && !value.is_empty() { return Err("bounds on all-null page"); }
@@ -53,8 +57,9 @@ fn bounds<'a>(r: &mut Reader<'a>, field: usize, nulls: &[bool]) -> Outcome<Vec<&
 fn column<'a>(mut r: Reader<'a>, n: usize, leaf: &Leaf) -> Outcome<ColumnIndex<'a>> {
     r.required(0, 1, 9)?;
     if r.list(1)? != n { return Err("wrong null page count"); }
-    let mut nulls = Vec::new();
-    for &b in r.take(n)? {
+    let flags = r.take(n)?;
+    let mut nulls = Vec::with_capacity(n.min(INDEX_RESERVE));
+    for &b in flags {
         if b != 1 && b != 2 { return Err("invalid null page flag"); }
         nulls.push(b == 1);
     }
@@ -95,7 +100,7 @@ impl ColumnInfo {
         r.required(0, 1, 9)?;
         let n = r.list(12)?;
         if (n == 0) != (rows == 0) { return Err("inconsistent offset index"); }
-        let mut locations = Vec::new();
+        let mut locations = Vec::with_capacity(n.min(INDEX_RESERVE));
         let mut next = self.data_offset;
         let mut prior = 0;
         for i in 0..n {
