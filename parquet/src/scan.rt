@@ -74,7 +74,9 @@ impl<T> Matches<T> {
                            decode: impl Fn(S) -> i64) where T: Value {
         let mut i = 0;
         let value = |v| T::decode(decode(v), 8);
-        let hit = |v| low <= v && v <= high;
+        let origin = low.key();
+        let span = high.key() - origin;
+        let hit = |v: T| v.key().wrapping_sub(origin) <= span;
         for group in input.as_chunks::<8>().0 {
             let batch = group.map(&value);
             let mut mask = 0u8;
