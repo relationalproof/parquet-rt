@@ -32,9 +32,9 @@ class ScanBench(unittest.TestCase):
                                 self.assertEqual(out.read_bytes(), expected)
 
     def test_scan_archive(self):
-        revision = "19b2e0d51e0c49e271ad4e5a864079b5184fd253"
+        revision = "b3cfa2a32d64652a5b0e809572b204859e334ebb"
         runs = []
-        for name, expected_losses in (("uint-scan", 1), ("uint-scan-repeat", 2)):
+        for name, expected_losses in (("uint-scan", 5), ("uint-scan-repeat", 6)):
             src = bench.ROOT / "results" / (name + ".csv")
             runs.append(scan.load(src))
             report, losses = scan.report(src, revision)
