@@ -1675,3 +1675,40 @@ fn indexed_flat_chunk_positions() {
     empty.write_v2_indexed(&mut file, 1, 1, Encoding::Plain, Compression::Uncompressed, false).unwrap();
     assert_eq!(metadata(&file).unwrap().rows, 0);
 }
+
+#[test]
+fn compact_bloom_dense_ranges() {
+    let flat = FlatI64 {
+        name: "x".to_string(), definitions: Some(vec![0,0,0,1,1,1,0,1]),
+        values: vec![i64::MIN, 7, 7, i64::MAX],
+    };
+    let list = ListI64 {
+        name: "x".to_string(), repetitions: vec![0,0,0,1,0,1,0,0,1],
+        definitions: vec![0,1,2,2,3,3,2,3,3], values: vec![i64::MIN, 7, 7, i64::MAX],
+    };
+    let mut file = Vec::new();
+    for size in [1, 31, 33, 134217760] {
+        assert!(flat.write_v2_with_bloom(&mut file, 3, 2, Encoding::Plain, Compression::Snappy, true, size).is_err());
+        assert!(list.write_v2_with_bloom(&mut file, 2, 1, Encoding::Plain, Compression::Snappy, true, size).is_err());
+    }
+    for size in [0, 96, 1024] {
+        for repeated in [false, true] {
+            if repeated {
+                list.write_v2_with_bloom(&mut file, 2, 1, Encoding::Dictionary, Compression::Snappy, true, size).unwrap();
+            } else {
+                flat.write_v2_with_bloom(&mut file, 3, 2, Encoding::Delta, Compression::Uncompressed, false, size).unwrap();
+            }
+            let meta = metadata(&file).unwrap();
+            assert_eq!(meta.groups.len(), 3);
+            let absent = scan_range(&file, 0, -33, -33).unwrap();
+            assert!(absent.values.is_empty());
+            assert_eq!(absent.bloom_skipped_groups, if size == 0 { 0 } else { 3 });
+            let result = scan_range(&file, 0, 7, 7).unwrap();
+            assert_eq!(result.rows, if repeated { [3,5] } else { [4,5] });
+            assert_eq!(result.bloom_skipped_groups, if size == 0 { 0 } else if repeated { 1 } else { 2 });
+            for v in [i64::MIN, i64::MAX] {
+                assert_eq!(scan_range(&file, 0, v, v).unwrap().values, [v]);
+            }
+        }
+    }
+}

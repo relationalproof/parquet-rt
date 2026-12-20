@@ -21,7 +21,8 @@ pub use file_reference::{FileEntry, FileReference};
 mod flat;
 mod list;
 pub use list::ListI64;
-pub use flat::{FlatI64, read_flat_i64, write_flat_i64, write_flat_i64_v2, write_flat_i64_v2_indexed, write_flat_i64_v2_without_crc};
+pub use flat::{FlatI64, read_flat_i64, write_flat_i64, write_flat_i64_v2, write_flat_i64_v2_indexed,
+               write_flat_i64_v2_with_bloom, write_flat_i64_v2_without_crc};
 mod geo;
 pub use geo::{GeospatialStatistics, BoundingBox};
 mod gzip;

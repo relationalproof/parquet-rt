@@ -89,7 +89,9 @@ pub fn run(args: &[String], input: &[u8]) -> Outcome<Vec<u8>> {
         "flat-batch-v2-indexed-write" | "flat-reuse-batch-v2-indexed-write" |
         "flat-v2-indexed-crc-write" | "flat-batch-v2-indexed-crc-write" |
         "flat-v2-nocrc-write" | "flat-reuse-v2-nocrc-write" |
-        "flat-batch-v2-nocrc-write" | "flat-reuse-batch-v2-nocrc-write" if args.len() == 9 => {
+        "flat-batch-v2-nocrc-write" | "flat-reuse-batch-v2-nocrc-write" |
+        "flat-v2-bloom-write" | "flat-batch-v2-bloom-write"
+            if args.len() == 9 + args[1].ends_with("-bloom-write") as usize => {
             let columns = if args[1].contains("-batch-") { batch(input)? } else { vec![parse(input)?] };
             let group = number(&args[5])?;
             let page = number(&args[6])?;
@@ -100,7 +102,10 @@ pub fn run(args: &[String], input: &[u8]) -> Outcome<Vec<u8>> {
             };
             let codec = if args[8] == "none" { Compression::Uncompressed }
                         else { super::compression(&args[8]).ok_or("unknown flat codec")? };
-            if args[1].contains("-indexed-") {
+            if args[1].ends_with("-bloom-write") {
+                let bytes = number(&args[9])?;
+                output(n, reuse, |out| parquet::write_flat_i64_v2_with_bloom(&columns, out, group, page, enc, codec, true, bytes))
+            } else if args[1].contains("-indexed-") {
                 let crc = args[1].ends_with("-crc-write");
                 output(n, reuse, |out| parquet::write_flat_i64_v2_indexed(&columns, out, group, page, enc, codec, crc))
             } else if args[1].ends_with("v2-nocrc-write") {

@@ -60,6 +60,17 @@ pub struct Index {
 }
 
 impl Index {
+    // The dense slice contains every non-null value in this chunk,
+    // including values on PLAIN pages after a dictionary fallback.
+    pub(crate) fn add_bloom(&mut self, out: &mut Vec<u8>, size: usize, values: &[i64]) -> Outcome<()> {
+        let mut filter = crate::BloomFilter::new(size)?;
+        for &v in values { filter.insert(&v.to_le_bytes()); }
+        let start = out.len();
+        filter.append(out);
+        self.bloom = Some((start, out.len()-start));
+        Ok(())
+    }
+
     pub fn statistics(&self, out: &mut Vec<u8>, width: usize, meta: &ChunkMeta, fallback: usize) {
         out.push(if meta.dict_size > 0 { 0x1c } else { 0x3c });
         int(out, 0x36, self.bounds.nulls);

@@ -324,33 +324,42 @@ impl ListI64 {
     /// PLAIN at the beginning of the page containing the first rejected key.
     pub fn write_encoded(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
                          encoding: Encoding, codec: Compression) -> Outcome<()> {
-        self.write_pages(out, group, page_rows, encoding, codec, Pages::V1, false)
+        self.write_pages(out, group, page_rows, encoding, codec, Pages::V1, None)
     }
 
     /// V2 data pages keep levels outside compression and carry a CRC32.
     /// Dictionary pages are always compressed with the column codec.
     pub fn write_v2(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
                     encoding: Encoding, codec: Compression) -> Outcome<()> {
-        self.write_pages(out, group, page_rows, encoding, codec, Pages::V2Crc, false)
+        self.write_pages(out, group, page_rows, encoding, codec, Pages::V2Crc, None)
     }
 
     /// V2 with the optional CRC omitted from both dictionary and data pages.
     /// Use write_v2 for corruption detection.
     pub fn write_v2_without_crc(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
                                 encoding: Encoding, codec: Compression) -> Outcome<()> {
-        self.write_pages(out, group, page_rows, encoding, codec, Pages::V2, false)
+        self.write_pages(out, group, page_rows, encoding, codec, Pages::V2, None)
     }
 
     /// V2 with signed TYPE_ORDER bounds, page locations and level histograms.
     /// The checksum option applies to both dictionary and data pages.
     pub fn write_v2_indexed(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
                             encoding: Encoding, codec: Compression, crc: bool) -> Outcome<()> {
+        self.write_v2_with_bloom(out, group, page_rows, encoding, codec, crc, 0)
+    }
+
+    /// Indexed V2 with a split-block filter over the present INT64 elements
+    /// in each row group. Zero bytes disables filters and keeps the indexes.
+    pub fn write_v2_with_bloom(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
+                               encoding: Encoding, codec: Compression, crc: bool, bloom_bytes: usize) -> Outcome<()> {
+        if bloom_bytes != 0 { crate::bloom::validate(bloom_bytes)?; }
         let pages = if crc { Pages::V2Crc } else { Pages::V2 };
-        self.write_pages(out, group, page_rows, encoding, codec, pages, true)
+        self.write_pages(out, group, page_rows, encoding, codec, pages, Some(bloom_bytes))
     }
 
     fn write_pages(&self, out: &mut Vec<u8>, group: usize, page_rows: usize,
-                   encoding: Encoding, codec: Compression, pages: Pages, indexed: bool) -> Outcome<()> {
+                   encoding: Encoding, codec: Compression, pages: Pages, index: Option<usize>) -> Outcome<()> {
+        let indexed = index.is_some();
         let v2 = pages != Pages::V1;
         let crc = pages == Pages::V2Crc;
         if !matches!(encoding, Encoding::Plain | Encoding::Dictionary | Encoding::Delta | Encoding::ByteStreamSplit) {
@@ -471,7 +480,7 @@ impl ListI64 {
             };
             let props = crate::write::ChunkProperties::Compact { v2, pages, fallback };
             if indexed {
-                pending.push((locations, meta, props, count, first-start));
+                pending.push((locations, meta, props, count, first-start, base..pos));
                 continue;
             }
             structs(&mut footer, 1);
@@ -480,9 +489,10 @@ impl ListI64 {
             int(&mut footer, 0x16, count);
             footer.push(0);
         }
-        if indexed {
-            for (locations, meta, props, count, positions) in pending {
-                let index = locations.write(out, count)?;
+        if let Some(bloom_bytes) = index {
+            for (locations, meta, props, count, positions, dense) in pending {
+                let mut index = locations.write(out, count)?;
+                if bloom_bytes != 0 { index.add_bloom(out, bloom_bytes, &self.values[dense])?; }
                 structs(&mut footer, 1);
                 chunk_meta(&mut footer, &path, 2, positions, &meta, Some(&index), Some(&props));
                 int(&mut footer, 0x16, meta.uncompressed);
