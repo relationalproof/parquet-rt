@@ -94,12 +94,16 @@ fn main() {
 
 ### Selective reads and metadata
 
-Range scans take a zero-based leaf index and inclusive bounds. A leaf may be nested inside structs if its path has no repeated field. A null parent makes the leaf null. Choose the API that matches the schema. Each returns the original zero-based row numbers and matching values in file order. Nulls never match.
+Range scans take a zero-based leaf index and inclusive bounds. Each match returns the original zero-based file row and a value in storage order. For repeated paths, one row can appear several times. For example, a search for 7 in `[null, [], [7, null, 7], [7]]` returns rows `[2, 2, 3]`. Nulls and empty lists produce no matches. The result does not reconstruct list offsets or MAP entries.
+
+[Repeated scan tests](conformance/test_scan_repeated.py) cover nested LIST and MAP paths. Indexed and V2 pages must begin on a row boundary. An unindexed V1 page may continue the previous row. Histograms, when present, distinguish level positions from top-level rows. Scans accept up to 67,108,864 positions in the selected leaf, counting nulls and empty containers.
 
 | API | Accepted columns | Bounds and results |
 |---|---|---|
+| `scan_bool_range` | BOOLEAN | `bool`, false before true |
 | `scan_range` | Signed INT32 and INT64, including narrow signed annotations | `i64` |
 | `scan_unsigned_range` | UINT8, UINT16, UINT32 and UINT64, modern or legacy | `u64` |
+| `scan_int96_range` | Legacy INT96 timestamps | `(i32, i64)` signed Julian day and nanoseconds, without epoch conversion |
 | `scan_temporal_range` | DATE, TIME and TIMESTAMP | `i64` days for DATE or the stored time unit, without time zone conversion |
 | `scan_unscaled_range` | DECIMAL on INT32 or INT64 | Unscaled `i64`, so 123 means 1.23 at scale two |
 | `scan_binary_range` | BYTE_ARRAY or FIXED_LEN_BYTE_ARRAY with bytewise or DECIMAL order | `&[u8]` bounds without length prefixes and original bytes as `Vec<u8>` per hit |
@@ -110,7 +114,7 @@ Pass a mutable `Matches` or `Matches<u64>` as the last argument to `scan_range_i
 
 For binary DECIMAL use big-endian two’s complement integers at the stored scale. Equivalent sign extensions compare equal. For example, at scale two, `&[0xff, 0x83]` and `&[0x83]` both select −1.25. Unannotated binary, STRING, ENUM, JSON, BSON and UUID use unsigned byte order.
 
-The reader skips pages using TYPE_ORDER or, for floating-point columns, IEEE_754_TOTAL_ORDER. Numeric queries ignore legacy NaN bounds. NaN queries rely on counts for pruning. Equality checks use Bloom filters for integer and bytewise predicates. Binary DECIMAL and floating-point scans avoid single-key probes because equivalent values can have different representations. See the [physical scan tests](conformance/test_scan_physical.py). Without indexes the reader decodes sequentially. Inspect `decoded_pages`, `skipped_pages` and `bloom_skipped_groups` separately.
+Page pruning uses TYPE_ORDER for supported types except INT96, which requires INT96_TIMESTAMP_ORDER. Floating-point columns also support IEEE_754_TOTAL_ORDER. Numeric queries ignore legacy NaN bounds. NaN queries rely on counts for pruning. Equality checks use Bloom filters for integer and bytewise predicates. Binary DECIMAL and floating-point scans avoid single-key probes because equivalent values can have different representations. See the [physical scan tests](conformance/test_scan_physical.py). Without indexes the reader decodes sequentially. Inspect `decoded_pages`, `skipped_pages` and `bloom_skipped_groups` separately.
 
 Use this API with trusted metadata. Wrong bounds or Bloom bits can hide matches. Skipped pages receive no CRC check. See the [corruption and false-positive tests](conformance/test_scan.py).
 
@@ -140,7 +144,7 @@ The positive row limit keeps every nested record together, including long lists.
 
 For multi-page chunks with TYPE_ORDER the writer recomputes ColumnIndex bounds from dense values and null levels for these types.
 
-- Signed and unsigned integer leaves, including repeated leaves, use the declared signedness. DATE, TIME and TIMESTAMP use signed comparisons. Range scans exclude repeated paths.
+- Signed and unsigned integer leaves, including repeated leaves, use the declared signedness. DATE, TIME and TIMESTAMP use signed comparisons.
 - DECIMAL uses signed unscaled values. INT32 and INT64 use little-endian words. Fixed and variable binary decimals use big-endian two’s complement. The comparison handles sign extension without narrowing the value.
 - BOOLEAN and bytewise ordered binary values, including strings and UUIDs, also work in repeated leaves. Empty bytes are distinct from an all-null page.
 - FLOAT16, FLOAT and DOUBLE include per-page NaN counts. Bounds exclude NaNs and use −0 for a zero minimum and +0 for a zero maximum. One page whose present values are all NaNs suppresses the entire chunk's ColumnIndex.
