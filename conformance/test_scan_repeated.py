@@ -7,6 +7,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from conformance.idl import exact, footer, parse, replace_footer, spec
+from conformance.test_list import transport
 from conformance.test_matrix import PQR, run
 from conformance.test_page_index import modify, region
 from conformance.test_scan import scan
@@ -69,6 +70,32 @@ class RepeatedScan(unittest.TestCase):
             self.dst.write_bytes(modify(data, "column_index", edit))
             with self.assertRaisesRegex(ValueError, error):
                 scan(self.dst, 0, 1, 2)
+
+    def test_packed_list_masks(self):
+        # Pair every possible eight-position repetition mask with every
+        # presence mask. All positions represent elements, including nulls.
+        rows, expected = [], []
+        for rep in range(256):
+            for present in range(256):
+                for bit in range(8):
+                    if not (rep >> bit) & 1:
+                        rows.append([])
+                    value = None
+                    if (present >> bit) & 1:
+                        value = (rep*256 + present)*8 + bit
+                        expected.append((len(rows)-1, value))
+                    rows[-1].append(value)
+        self.src.write_bytes(transport(rows))
+        n = str(len(rows))
+        run(PQR, "list-v2-write", self.src, self.dst, "1", n, n, "delta", "none")
+        data = self.dst.read_bytes()
+        header, size = parse(spec.PageHeader, data[4:260])
+        page = header.data_page_header_v2
+        start = 4 + size
+        # The writer used one packed run for each stream (65,536 groups).
+        for pos in (start, start + page.repetition_levels_byte_length):
+            self.assertEqual(data[pos:pos+3], bytes([129, 128, 8]))
+        self.assertEqual(scan(self.dst, 0, 0, 2**19-1), (1, 0, expected))
 
     def test_packed_list_positions(self):
         # Sixteen positions. Row four crosses the boundary between two
