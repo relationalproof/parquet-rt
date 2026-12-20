@@ -10,6 +10,7 @@ import zlib
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from conformance import flat_index
 from conformance.idl import check_page_encodings, footer, level_stream, parse, replace_footer, spec
 from conformance.test_matrix import PQR, RS, run
 
@@ -58,7 +59,8 @@ def check_v2(h, body, batch, optional, codec):
     return int(compressed)
 
 
-def layout(data, rows, optional, group, page, encoding, codec, *, prefix=None, v2_columns=None, crc=False):
+def layout(data, rows, optional, group, page, encoding, codec, *, prefix=None, v2_columns=None,
+           crc=False, indexed=False, full_histograms=False, bloom_bytes=0):
     """Check page headers, sizes and optional V2 levels before timing either implementation."""
     meta = footer(data)
     v2 = v2_columns is not None
@@ -70,6 +72,10 @@ def layout(data, rows, optional, group, page, encoding, codec, *, prefix=None, v
     for i, field in enumerate(meta.schema[1:]):
         if (field.type, field.repetition_type, field.name) != (spec.Type.INT64, int(flags[i]), f"c{i}"):
             raise ValueError("unexpected flat schema")
+    if indexed and (not v2 or len(meta.column_orders or []) != len(flags)
+                    or any(order.TYPE_ORDER is None for order in meta.column_orders)):
+        raise ValueError("expected flat V2 TYPE_ORDER columns")
+    regions = []
     pos = 4
     for g, rg in enumerate(meta.row_groups):
         if len(rg.columns) != len(flags):
@@ -82,12 +88,12 @@ def layout(data, rows, optional, group, page, encoding, codec, *, prefix=None, v
             count = min(group, rows - g * group)
             if (rg.num_rows, col.num_values, col.codec) != (count, count, int(codec == "snappy")):
                 raise ValueError("unexpected group size or codec")
-            if (col.statistics is not None or chunk.offset_index_offset is not None or
-                    chunk.column_index_offset is not None):
+            if ((col.statistics is not None) != indexed or (chunk.offset_index_offset is not None) != indexed
+                    or (chunk.column_index_offset is not None) != indexed):
                 raise ValueError("unexpected statistics or page indexes")
             start = pos
             raw = 0
-            observed = []
+            observed, locations = [], []
             pages = (count+page-1)//page
             encoded, keys = prefix(g, i) if prefix else (pages if encoding == "dict" else 0, None)
             if not 0 <= encoded <= pages or (col.dictionary_page_offset is not None) != bool(encoded):
@@ -109,6 +115,7 @@ def layout(data, rows, optional, group, page, encoding, codec, *, prefix=None, v
             for first in range(0, count, page):
                 h, n = parse(spec.PageHeader, data[pos:pos+256])
                 header = h.data_page_header_v2 if v2 else h.data_page_header
+                locations.append((pos, n+h.compressed_page_size, first))
                 take = min(page, count-first)
                 expected = 0 if encoding == "dict" and first >= encoded*page else code
                 if header is None or (h.type, header.num_values, header.encoding) != (3 if v2 else 0, take, expected):
@@ -122,11 +129,26 @@ def layout(data, rows, optional, group, page, encoding, codec, *, prefix=None, v
                 pos += n + h.compressed_page_size
                 raw += n + h.uncompressed_page_size
             check_page_encodings(col, observed)
+            if indexed:
+                flat_index.check(data, chunk, v2_columns[i][g*group:g*group+count], flags[i], page,
+                                 locations, full_histograms=full_histograms)
+                regions.extend([(chunk.column_index_offset, chunk.column_index_length),
+                                (chunk.offset_index_offset, chunk.offset_index_length)])
+                if bloom_bytes:
+                    start_filter = col.bloom_filter_offset
+                    header, used = parse(spec.BloomFilterHeader, data[start_filter:start_filter+128])
+                    if header.numBytes != bloom_bytes or used+bloom_bytes != col.bloom_filter_length:
+                        raise ValueError("wrong flat Bloom filter size")
+                    regions.append((start_filter, col.bloom_filter_length))
             if (pos - start, raw) != (col.total_compressed_size, col.total_uncompressed_size):
                 raise ValueError("unexpected chunk size")
             total += raw
         if total != rg.total_byte_size:
             raise ValueError("unexpected row group size")
+    for start, size in sorted(regions):
+        if pos != start or size <= 0:
+            raise ValueError("wrong flat index extent")
+        pos += size
     if pos != len(data)-8-int.from_bytes(data[-8:-4], "little"):
         raise ValueError("unexpected auxiliary data")
     return compressed
