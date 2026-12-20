@@ -200,13 +200,13 @@ cmp input.raw decoded.raw
 
 [LIST 編碼與壓縮比較](reports/list-codecs.md) 重測 PLAIN 並加入字典編碼，兩者都測無壓縮和 Snappy。三輪都在 96 組比較中領先。將讀寫各 48 組的合併中位數比值再取中位數，讀取為 1.70 倍，寫入為 3.24 倍。最長清單的兩種未壓縮檔案都比 arrow-rs 大。測試在共用主機上固定單一 CPU，個別時間會隨負載波動。每個 row group 使用一個 V1 資料頁，未量測 V2、Delta 和 ByteStreamSplit。
 
-[V2 LIST 比較](reports/list-v2.md) 涵蓋 PLAIN、字典、ByteStreamSplit、兩種 Delta 輸入、三種長度分布，以及四組緩衝區和配置器設定。在負載偏高的共用主機上，三輪各 120 組比較都領先 arrow-rs 低階 API。讀寫各 60 組的合併中位數比值再取中位數，讀取為 1.90 倍，寫入為 3.92 倍。雙方每個 row group 都只寫一個未壓縮資料頁，並關閉 CRC。預設的 `write_v2` 仍寫入 CRC。
+[V2 LIST 比較](reports/list-v2.md) 涵蓋 PLAIN、字典、ByteStreamSplit、兩種 Delta 輸入、三種長度分布，以及四組緩衝區和配置器設定。在負載偏高的共用主機上，三輪各 120 組比較都領先 arrow-rs 低階 API。讀寫各 60 組的合併中位數比值再取中位數，讀取為 1.866 倍，寫入為 3.907 倍。雙方每個 row group 都只寫一個未壓縮資料頁，並關閉 CRC。預設的 `write_v2` 仍寫入 CRC。
 
-15 個 V2 檔案都比 arrow-rs 的對應檔案小。與[第一輪 V2 基準](https://github.com/relationalproof/parquet-rt/blob/1269cac5a423188bff1cf0ed57b2ece481a048b1/reports/list-v2.md)相比，重複層級混用 RLE 與位元打包後，最長清單（1–127 個元素）的五個檔案各縮小 14,603 位元組，其他十個檔案大小不變。
+[V2 Snappy 比較](reports/list-v2-snappy.md) 涵蓋 27 種輸入，沿用上述四組緩衝區和配置器設定。三輪各 216 組都領先。讀寫各 108 組，合併三輪樣本後，倍率中位數分別為 1.982 倍與 2.901 倍。
 
-[V2 Snappy 比較](reports/list-v2-snappy.md) 涵蓋 27 種輸入，沿用上述四組緩衝區和配置器設定。在負載偏高的共用主機上，三輪各 216 組都領先 arrow-rs 低階 API。讀寫各 108 組的合併中位數比值再取中位數，讀取為 1.857 倍，寫入為 2.925 倍。27 個輸出檔案都比 arrow-rs 小。[初次量測](https://github.com/relationalproof/parquet-rt/blob/e93aa5d485e84082eb9be0a193e4a224bf17ce86/reports/list-v2-snappy.md)落後的 12 組週期性 Delta 讀取，在改用分組解碼 9–16 位元差值後，速度比中位數從 0.794 倍升至 1.635 倍。
+兩組 LIST 測試共 42 個輸出檔都比 arrow-rs 的對應檔案小。與先前的 parquet-rt 量測相比，檔案最多增加 1.29%。[各配置結果](perf/README.md#snappy-v2-list-value-encodings) 含前次量測連結。這兩組測試使用緊密排列的值與層級緩衝區，計時範圍為完整 LIST 讀寫。
 
-V2 的層級資料不壓縮。啟用 Snappy 後，108 個資料頁中 parquet-rt 壓縮了 70 頁，arrow-rs 壓縮了全部 108 頁。雙方讀取相同的 arrow-rs 檔案。單看兩邊所有資料頁都壓縮的 12 種週期輸入，共 96 組比較，讀取速度比中位數為 1.738 倍，寫入為 3.516 倍。雙方都關閉 CRC、統計資訊與索引。
+V2 的層級資料不壓縮。啟用 Snappy 後，108 個資料頁中 parquet-rt 壓縮了 70 頁，arrow-rs 壓縮了全部 108 頁。雙方讀取相同的 arrow-rs 檔案。單看兩邊所有資料頁都壓縮的 12 種週期輸入，共 96 組比較，讀取速度比中位數為 2.039 倍，寫入為 3.626 倍。雙方都關閉 CRC、統計資訊與索引。
 
 ## 測試與計時方式
 

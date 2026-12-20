@@ -673,11 +673,17 @@ readers consume the same arrow-rs file. The usual `write_v2` method keeps
 its page checksums. The next matrix enables Snappy.
 
 The [initial V2 run](https://github.com/relationalproof/parquet-rt/blob/1269cac5a423188bff1cf0ed57b2ece481a048b1/reports/list-v2.md)
-used one bit-packed run per level stream. In the follow-up run the compact
-LIST writer considers hybrid RLE and bit packing for repetition levels on
+used one bit-packed run per level stream. In the [follow-up](https://github.com/relationalproof/parquet-rt/blob/780657afe5719db5b9c35c69b5a3f0b7f3dafe70/reports/list-v2.md)
+the compact LIST writer considers hybrid RLE and bit packing for repetition levels on
 pages averaging at least 24 positions per row. It reverts to a packed run
 if the extra headers would make the stream larger. Definition levels and
-the benchmark inputs stay unchanged. Both reports retain their raw samples.
+the benchmark inputs stay unchanged.
+
+In the [latest V2 run](../reports/list-v2.md), all 120 comparisons led
+in each of three rounds. Each of the 15 files was smaller than its arrow-rs
+counterpart. Compared with the follow-up run, parquet-rt output grew by
+64 bytes for dictionary and 36 bytes otherwise. These differences match
+the size of the page encoding counts now written in the four column chunks.
 
 ## Snappy V2 LIST value encodings
 
@@ -709,6 +715,27 @@ the minimum and maximum deltas 256, which needs nine bits. The updated
 decoder reads groups of eight residuals from two overlapping words for
 widths 9–16. The PLAIN reader also borrows large Snappy literals after the
 V2 level streams. Other Snappy commands still use the block decoder.
+
+The [previous Snappy run](https://github.com/relationalproof/parquet-rt/blob/780657afe5719db5b9c35c69b5a3f0b7f3dafe70/reports/list-v2-snappy.md)
+and the [latest](../reports/list-v2-snappy.md) both led in all 216
+comparisons in every round. CPU, arrow-rs sizes and the number of
+compressed data pages per file matched. All 27 parquet-rt files remained
+smaller than arrow-rs output. The largest increase over the prior run was
+2,118 bytes (1.29%) on periodic PLAIN lists of 1–3 elements.
+
+The table summarizes the latest [uncompressed](../reports/list-v2.md)
+and [Snappy](../reports/list-v2-snappy.md) runs. Each entry is the median
+of the pooled arrow-rs to parquet-rt time ratios across 15 or 27 inputs.
+These runs measure complete LIST reads and writes with compact level
+buffers. They exclude selective predicates.
+
+| Profile | Uncompressed read | Uncompressed write | Snappy read | Snappy write |
+|---|---:|---:|---:|---:|
+| Default | 1.871× | 4.056× | 2.003× | 2.892× |
+| Reuse | 1.880× | 4.410× | 2.001× | 2.909× |
+| Both tuned | 1.891× | 3.789× | 1.977× | 2.851× |
+| glibc only | 1.811× | 3.832× | 1.981× | 2.921× |
+| All | 1.866× | 3.907× | 1.982× | 2.901× |
 
 ## Dictionary fallback on LIST of INT64
 
