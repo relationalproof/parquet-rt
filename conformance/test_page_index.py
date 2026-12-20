@@ -94,6 +94,26 @@ class PageIndexes(unittest.TestCase):
                     offsets = exact(spec.OffsetIndex, region(data, chunks[1], "offset_index"))
                     self.assertTrue(offsets.unencoded_byte_array_data_bytes)
 
+    def test_index_count_widths(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "in"
+            pq.write_table(pa.table({"x": [[1, None], [2, 3]]*1024}), src,
+                           write_page_index=True, write_batch_size=128, max_rows_per_page=128)
+            data = src.read_bytes()
+            for last in (0, 63, 64, 8191, 8192, 2**63-1, -65):
+                def edit(idx):
+                    self.assertEqual(len(idx.null_counts), 16)
+                    idx.null_counts[-1] = last
+                    if last == 63:
+                        idx.min_values[-1] = b"short"
+                src.write_bytes(modify(data, "column_index", edit))
+                if last >= 0:
+                    self.check_indexes(src)
+                else:
+                    proc = subprocess.run([PQR, "page-index", src, Path(d) / "out"], capture_output=True, timeout=5)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn(b"negative metadata integer", proc.stderr)
+
     def test_optional_index_fields(self):
         with tempfile.TemporaryDirectory() as d:
             src = Path(d) / "in"

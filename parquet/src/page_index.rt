@@ -38,6 +38,21 @@ const INDEX_RESERVE: usize = 4096;
 fn counts(r: &mut Reader, expected: usize) -> Outcome<Vec<usize>> {
     if r.list(6)? != expected { return Err("wrong index count length"); }
     let mut values = Vec::with_capacity(expected.min(INDEX_RESERVE));
+    // Level histograms often consist entirely of two-byte positive
+    // zigzag varints. Check both continuation bits and the sign bit
+    // before advancing. Mixed widths use the general decoder.
+    if expected >= 8 && expected <= INDEX_RESERVE {
+        if let Some(bytes) = r.data[r.pos..].get(..2*expected) {
+            let pairs = bytes.as_chunks::<2>().0;
+            if pairs.iter().all(|p| p[0] & 129 == 128 && p[1] < 128) {
+                for &[a, b] in pairs {
+                    values.push(((a as usize & 127) >> 1) | ((b as usize) << 6));
+                }
+                r.pos += bytes.len();
+                return Ok(values);
+            }
+        }
+    }
     for _ in 0..expected { values.push(r.number()?); }
     Ok(values)
 }
@@ -46,6 +61,18 @@ fn bounds<'a>(r: &mut Reader<'a>, field: usize, nulls: &[bool]) -> Outcome<Vec<&
     r.required(field-1, field, 9)?;
     if r.list(8)? != nulls.len() { return Err("wrong index bounds count"); }
     let mut values = Vec::with_capacity(nulls.len().min(INDEX_RESERVE));
+    // Borrow consecutive eight-byte extrema after checking every length
+    // prefix. Null pages require empty bounds and take the general path.
+    if nulls.len() >= 8 && nulls.len() <= INDEX_RESERVE && !nulls.contains(&true) {
+        if let Some(bytes) = r.data[r.pos..].get(..9*nulls.len()) {
+            let words = bytes.as_chunks::<9>().0;
+            if words.iter().all(|word| word[0] == 8) {
+                for word in words { values.push(&word[1..]); }
+                r.pos += bytes.len();
+                return Ok(values);
+            }
+        }
+    }
     for &null in nulls {
         let value = r.binary()?;
         if null && !value.is_empty() { return Err("bounds on all-null page"); }
