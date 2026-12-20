@@ -374,3 +374,18 @@ class PhysicalScan(unittest.TestCase):
             self.assertEqual(self.int96(self.dst, (0, -1), (0, -1)), (4, 0, [(5, 0, -1)]))
         with self.assertRaisesRegex(ValueError, "incompatible scan type"):
             scan(self.dst, 0, 0, 1, kind="scan-bool")
+
+    def test_repeated_nan_scan(self):
+        # On the first page, nan_count + null_count equals the row count,
+        # but the four level positions include two ordinary values as well.
+        rows = [[math.nan, 2., None], [2.], [math.nan]*4, [], [0., 2.], [3.]]
+        table = pa.table({"f": pa.array(rows, pa.list_(pa.float64()))})
+        pq.write_table(table, self.src, write_statistics=False, store_schema=False)
+        data = self.src.read_bytes()
+        meta = footer(data)
+        meta.column_orders = [spec.ColumnOrder(IEEE_754_TOTAL_ORDER=spec.IEEE754TotalOrder())]
+        self.src.write_bytes(replace_footer(data, meta))
+        run(PQR, "physical-indexed", self.src, self.dst, "plain", "snappy", "2")
+        bits = struct.unpack("<Q", struct.pack("<d", math.nan))[0]
+        self.assertEqual(self.floating(self.dst, 0, 2, 2), (2, 1, [(0, 2.), (1, 2.), (4, 2.)]))
+        self.assertEqual(self.floating(self.dst, 0), (2, 1, [(0, bits)] + [(2, bits)]*4))
