@@ -12,6 +12,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from conformance.idl import check_page_encodings, footer, level_stream, pack, parse, replace_footer, spec
+from conformance import list_index
 from conformance.test_matrix import PQR, RS, run
 from conformance.test_scan import scan
 
@@ -31,7 +32,7 @@ def transport(rows):
     return struct.pack("<Q", len(reps)) + reps.tobytes() + defs.tobytes() + values.tobytes()
 
 
-def layout(data, rows, group, page, enc, codec, v2=False, *, prefix=None):
+def layout(data, rows, group, page, enc, codec, v2=False, *, prefix=None, indexed=False):
     codes = {"plain": 0, "dict": 8, "delta": 5, "split": 9}
     meta = footer(data)
     if (meta.num_rows, len(meta.row_groups)) != (len(rows), (len(rows)+group-1)//group) or enc not in codes:
@@ -39,6 +40,9 @@ def layout(data, rows, group, page, enc, codec, v2=False, *, prefix=None):
     if ([(s.name, s.repetition_type) for s in meta.schema[1:]] != [("c0", 1), ("list", 2), ("element", 1)]
             or meta.schema[1].logicalType.LIST is None or meta.schema[-1].type != spec.Type.INT64):
         raise ValueError("unexpected LIST schema")
+    if indexed and (not v2 or not meta.column_orders or meta.column_orders[0].TYPE_ORDER is None):
+        raise ValueError("expected V2 with TYPE_ORDER")
+    ranges = []
     pos, compressed = 4, 0
     for i, rg in enumerate(meta.row_groups):
         part = rows[i*group:(i+1)*group]
@@ -46,10 +50,11 @@ def layout(data, rows, group, page, enc, codec, v2=False, *, prefix=None):
         col = chunk.meta_data
         if ((rg.num_rows, col.codec) != (len(part), int(codec == "snappy"))
                 or col.path_in_schema != ["c0", "list", "element"]
-                or col.statistics is not None or chunk.offset_index_offset is not None or chunk.column_index_offset is not None):
+                or (col.statistics is not None) != indexed or (chunk.offset_index_offset is not None) != indexed
+                or (chunk.column_index_offset is not None) != indexed):
             raise ValueError("unexpected LIST column")
         start, raw, levels = pos, 0, 0
-        observed = []
+        observed, locations = [], []
         if enc == "dict":
             h, n = parse(spec.PageHeader, data[pos:pos+256])
             limit = len(part) if prefix is None else page*prefix[0]
@@ -72,6 +77,7 @@ def layout(data, rows, group, page, enc, codec, v2=False, *, prefix=None):
             count = sum(len(r) if r else 1 for r in batch)
             page_enc = "plain" if prefix is not None and j >= page*prefix[0] else enc
             h, n = parse(spec.PageHeader, data[pos:pos+256])
+            locations.append((pos, n + h.compressed_page_size, j))
             p = h.data_page_header_v2 if v2 else h.data_page_header
             if p is None or (h.type, h.crc, p.num_values, p.encoding, p.statistics) != (
                     3 if v2 else 0, None, count, codes[page_enc], None):
@@ -121,9 +127,17 @@ def layout(data, rows, group, page, enc, codec, v2=False, *, prefix=None):
             raw += n + h.uncompressed_page_size
             levels += count
         check_page_encodings(col, observed)
+        if indexed:
+            list_index.check(data, chunk, part, page, locations)
+            ranges.extend([(chunk.column_index_offset, chunk.column_index_length),
+                           (chunk.offset_index_offset, chunk.offset_index_length)])
         if (pos-start, raw, raw, levels) != (col.total_compressed_size, col.total_uncompressed_size,
                                              rg.total_byte_size, col.num_values):
             raise ValueError("unexpected LIST chunk size")
+    for start, size in sorted(ranges):
+        if pos != start or size <= 0:
+            raise ValueError("unexpected LIST index extent")
+        pos += size
     if pos != len(data)-8-int.from_bytes(data[-8:-4], "little"):
         raise ValueError("unexpected trailing LIST bytes")
     return compressed
@@ -134,6 +148,47 @@ class Lists(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.src, self.dst, self.out = [Path(tmp.name) / f for f in ("src", "file", "out")]
+
+    def test_list_index_interop(self):
+        rows = [None, [], [None], [-2**63, -5], [-1, -1], None, [7], [7, None, 7], [8],
+                [2**63-1], [10], [None, 11], [], [9], [8, 5], [-10, 0], None]
+        self.src.write_bytes(transport(rows))
+        for enc in ("plain", "delta", "dict", "split"):
+            for codec in ("none", "snappy"):
+                for writer in (PQR, RS):
+                    with self.subTest(enc=enc, codec=codec, writer=writer):
+                        args = (9, 3, enc, codec)
+                        run(writer, "list-reuse-v2-indexed-write", self.src, self.dst, "2", *map(str, args))
+                        layout(self.dst.read_bytes(), rows, *args, v2=True, indexed=True)
+                        self.assertEqual(pq.read_table(self.dst)[0].to_pylist(), rows)
+                        # The page spanning 5–9 is also read but has no 7.
+                        self.assertEqual(scan(self.dst, 0, 7, 7), (2, 4, [(6, 7), (7, 7), (7, 7)]))
+                        for reader in (PQR, RS):
+                            run(reader, "list-read", self.dst, self.out, "1")
+                            self.assertEqual(self.out.read_bytes(), self.src.read_bytes())
+
+    def test_list_index_crc(self):
+        rows = [None, [], [None], [None, None], [7], [8, 7], [9], [11]]
+        self.src.write_bytes(transport(rows))
+        run(PQR, "list-v2-indexed-crc-write", self.src, self.dst, "1", "4", "2", "dict", "snappy")
+        self.assertEqual(pq.read_table(self.dst, page_checksum_verification=True)[0].to_pylist(), rows)
+        data = bytearray(self.dst.read_bytes())
+        groups = footer(data).row_groups
+        self.assertIsNone(groups[0].columns[0].meta_data.dictionary_page_offset)
+        self.assertEqual(scan(self.dst, 0, 7, 7), (1, 3, [(4, 7), (5, 7)]))
+        data[groups[1].columns[0].meta_data.data_page_offset-1] ^= 1
+        self.dst.write_bytes(data)
+        self.assertEqual(scan(self.dst, 0, -1, -1), (0, 4, []))
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            scan(self.dst, 0, 7, 7)
+
+    def test_list_index_fallback(self):
+        rows = [list(range(65536)), [65536, None], [3, 3]]
+        self.src.write_bytes(transport(rows))
+        run(PQR, "list-v2-indexed-write", self.src, self.dst, "1", "3", "1", "dict", "none")
+        layout(self.dst.read_bytes(), rows, 3, 1, "dict", "none", v2=True, prefix=(1, 65536), indexed=True)
+        self.assertEqual(scan(self.dst, 0, 3, 3), (2, 1, [(0, 3), (2, 3), (2, 3)]))
+        self.assertEqual(pq.read_table(self.dst)[0].to_pylist(), rows)
 
     def test_list_interop(self):
         for rows in [[], [None, [], [None, None]], [None, [], [None], [0, None, -1, 2**63-1],
