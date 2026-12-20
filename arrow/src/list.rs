@@ -126,7 +126,8 @@ pub fn run(args: &[String], input: Bytes, n: usize) -> Vec<u8> {
     let group = args[5].parse().unwrap();
     let page = args[6].parse().unwrap();
     assert!(group > 0 && page > 0);
-    let version = if args[1].ends_with("v2-nocrc-write") {
+    let indexed = args[1].ends_with("v2-indexed-write");
+    let version = if indexed || args[1].ends_with("v2-nocrc-write") {
         WriterVersion::PARQUET_2_0
     } else {
         WriterVersion::PARQUET_1_0
@@ -150,8 +151,13 @@ pub fn run(args: &[String], input: Bytes, n: usize) -> Vec<u8> {
             .set_dictionary_enabled(args[7] == "dict")
             .set_dictionary_page_size_limit(65_536 * 8)
             .set_encoding(encoding)
-            .set_statistics_enabled(EnabledStatistics::None)
-            .set_offset_index_disabled(true)
+            .set_statistics_enabled(if indexed {
+                EnabledStatistics::Page
+            } else {
+                EnabledStatistics::None
+            })
+            .set_write_page_header_statistics(false)
+            .set_offset_index_disabled(!indexed)
             .set_data_page_size_limit(usize::MAX)
             .set_data_page_row_count_limit(page)
             .set_write_batch_size(col.reps.len().max(1))

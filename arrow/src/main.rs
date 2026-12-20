@@ -370,6 +370,8 @@ fn main() {
         | "list-write"
         | "list-reuse-read"
         | "list-reuse-write"
+        | "list-v2-indexed-write"
+        | "list-reuse-v2-indexed-write"
         | "list-v2-nocrc-write"
         | "list-reuse-v2-nocrc-write" => list::run(&args, input, n),
         "flat-read"
