@@ -6,7 +6,7 @@ import unittest
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from conformance.idl import exact, footer, replace_footer, spec
+from conformance.idl import exact, footer, parse, replace_footer, spec
 from conformance.test_matrix import PQR, run
 from conformance.test_page_index import modify, region
 from conformance.test_scan import scan
@@ -69,3 +69,67 @@ class RepeatedScan(unittest.TestCase):
             self.dst.write_bytes(modify(data, "column_index", edit))
             with self.assertRaisesRegex(ValueError, error):
                 scan(self.dst, 0, 1, 2)
+
+    def test_scan_row_boundaries(self):
+        for version in ("1.0", "2.0"):
+            for indexed in (False, True):
+                with self.subTest(version=version, indexed=indexed):
+                    # Each page has two rows and three positions. Without statistics,
+                    # an indexed input carries page offsets but no histograms.
+                    table = pa.table({"v": [[4, 5], [], [6, 7], None]})
+                    pq.write_table(table, self.src, use_dictionary=False, compression=None,
+                                   data_page_version=version, max_rows_per_page=2, write_batch_size=2,
+                                   write_page_index=indexed, write_statistics=False)
+                    data = self.src.read_bytes()
+                    meta = footer(data)
+                    col = meta.row_groups[0].columns[0]
+                    self.assertIsNone(col.column_index_offset)
+                    self.assertEqual(col.offset_index_offset is not None, indexed)
+                    self.assertEqual(scan(self.src, 0, 4, 7), (2, 0, [(0, 4), (0, 5), (2, 6), (2, 7)]))
+                    offset = col.meta_data.data_page_offset
+                    for page in range(2):
+                        header, size = parse(spec.PageHeader, data[offset:])
+                        start = offset + size
+                        bit = start + (5 if version == "1.0" else 1)
+                        self.assertEqual(data[bit-1:bit+1], b"\3\2")
+                        # Neither the chunk start nor a page following an empty
+                        # list can continue the preceding repeated group.
+                        bad = bytearray(data)
+                        bad[bit] |= 1
+                        self.dst.write_bytes(bad)
+                        with self.assertRaisesRegex(ValueError, "continuation|begins inside"):
+                            scan(self.dst, 0, 4, 7)
+                        offset = start + header.compressed_page_size
+                    for count in (3, 5, 7, 67108865):
+                        col.meta_data.num_values = count
+                        self.dst.write_bytes(replace_footer(data, meta))
+                        with self.assertRaises(ValueError):
+                            scan(self.dst, 0, 4, 7)
+                    if indexed:
+                        bad = modify(data, "offset_index",
+                                     lambda x: setattr(x.page_locations[1], "first_row_index", 1))
+                        self.dst.write_bytes(bad)
+                        with self.assertRaisesRegex(ValueError, "page differs from index"):
+                            scan(self.dst, 0, 4, 7)
+
+    def test_scan_multiple_repeated_paths(self):
+        # Map key and value leaves share the outer row but have different
+        # levels. Only a present item inside the value list can match.
+        top = 2**64-1
+        rows = [None, [], [(1, []), (2, None)], [(3, [top, None, top-1]), (4, [top])],
+                [(2, [1])], [(1, [top-2, top-3])]]
+        typ = pa.map_(pa.int32(), pa.list_(pa.uint64()))
+        table = pa.table({"m": pa.array(rows*2, typ)})
+        for version in ("1.0", "2.0"):
+            pq.write_table(table, self.src, row_group_size=6, max_rows_per_page=2, write_batch_size=2,
+                           data_page_version=version, use_dictionary=True, write_page_index=True,
+                           write_page_checksum=True, compression="snappy")
+            actual = pq.read_table(self.src, page_checksum_verification=True)[0].to_pylist()
+            keys = [(i, k) for i, row in enumerate(actual) for k, v in row or [] if k >= 2]
+            items = [(i, v) for i, row in enumerate(actual) for k, vs in row or []
+                     for v in vs or [] if v is not None and v >= top-1]
+            run(PQR, "physical-indexed", self.src, self.dst, "dict", "snappy", "2")
+            for path in (self.src, self.dst):
+                with self.subTest(path=path, version=version):
+                    self.assertEqual(scan(path, 0, 2, 4), (4, 2, keys))
+                    self.assertEqual(scan(path, 1, top-1, top, kind="scan-unsigned"), (2, 4, items))
