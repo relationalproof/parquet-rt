@@ -121,6 +121,20 @@ class FlatBench(unittest.TestCase):
             if enc == "plain":
                 self.assertEqual(values, flat.fixture(name.replace("PLAIN", "split")))
 
+    def test_published_indexed_columns(self):
+        revision = "bd29bc909990951c7f4099f045aeacbd785a3ba4"
+        runs = []
+        for name, expected in (("flat-indexed", 0), ("flat-indexed-repeat", 0)):
+            path = bench.ROOT / "results" / (name + ".csv")
+            runs.append(flat._load(path, False, False, False, flat.FLAT_INDEXED))
+            report, losses = flat.report(path, revision, flat_v2=flat.FLAT_INDEXED)
+            self.assertEqual(report, (bench.ROOT / "reports" / (name + ".md")).read_text())
+            self.assertEqual(losses, expected)
+            with self.assertRaises(ValueError):
+                flat.load(path, flat_v2=True)
+        self.assertEqual(runs[0][1:], runs[1][1:])
+        self.assertNotEqual(runs[0][0], runs[1][0])
+
     def test_published_flat_samples(self):
         root = Path(__file__).resolve().parents[1]
         revision = "06f29e1ddac991c04e02a18d8b93980e891f1b0c"
