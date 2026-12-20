@@ -64,3 +64,15 @@ class RequirementAudit(unittest.TestCase):
         del self.other["note"]
         with self.assertRaisesRegex(ValueError, "scope or reason"):
             self.check()
+
+    def test_pinned_rule_inventory(self):
+        import tomllib
+        from conformance.requirements import LEDGER, chapters
+
+        sources = chapters(LEDGER.parents[1] / ".cache/parquet-format")
+        self.assertEqual(len(sources), 13)
+        self.assertEqual(sum(len(markers(lines)) for lines in sources.values()), 303)
+        groups = tomllib.loads(LEDGER.read_text())["chapter"]
+        self.assertEqual(sum(item["level"] == "OTHER" for group in groups.values()
+                             for item in group.values()), 21)
+        self.assertEqual(groups["LogicalTypes.md"]["LOG-110"]["at"], 1048)

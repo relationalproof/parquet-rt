@@ -56,9 +56,10 @@ in `note`. Passing examples give no guarantee for untested inputs.
 ## Checks
 
 From the repository root, follow the [native setup](../README.md) first.
-The parser guardrails run with Python 3.11+ and no external dependencies.
+The inventory tests use Python 3.11+ and the pinned source checkout.
 
 ```sh
+./conformance/fetch.sh
 python3 -m unittest conformance.test_requirements
 ./check.sh --update
 git diff -- conformance/requirements.toml reports/requirements.md
