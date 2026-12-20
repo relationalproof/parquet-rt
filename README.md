@@ -16,7 +16,7 @@ An experimental, in-memory Apache Parquet library written in [Rattle](https://gi
 |---|---|---|
 | Dense integer API | Flat INT32 widened to i64 and INT64 | Required INT64, V1 |
 | Compact `FlatI64` | One or more signed INT64 leaves, required or optional | V1 PLAIN or dictionary with optional Snappy. V2 adds delta, byte stream split, optional CRCs and all supported codecs |
-| Compact `ListI64` | Required, optional and legacy lists of signed INT64 | Three-level optional LIST and elements, V1 or V2, PLAIN, dictionary, delta or byte stream split |
+| Compact `ListI64` | Required, optional and legacy lists of signed INT64 | Three-level optional LIST and elements, V1 or V2, optional V2 indexes, PLAIN, dictionary, delta or byte stream split |
 | Nullable integer API | Flat INT32 and INT64 | INT32 and INT64, V2 with page CRCs, statistics and page indexes |
 | Variant | Reassemble V1 scalars, arrays and partially shredded objects under repeated or non-repeated parents | One optional VARIANT(1) column, optionally nested inside LISTs |
 | Physical API | All eight physical types, including nested columns | V1 or V2 with selectable encoding. V2 adds compression and optional CRCs |
@@ -40,6 +40,9 @@ For a `ListI64`, `batch.read(file)` reuses three vectors. It normalizes required
 | `write_encoded(&mut out, group_rows, page_rows, encoding, codec)` | V1 with the column codec applied to the entire page body |
 | `write_v2(&mut out, group_rows, page_rows, encoding, codec)` | V2 with uncompressed levels, compression only when values shrink, CRC32 on data and dictionary pages |
 | `write_v2_without_crc(&mut out, group_rows, page_rows, encoding, codec)` | V2 with both page checksums omitted |
+| `write_v2_indexed(&mut out, group_rows, page_rows, encoding, codec, crc)` | V2 with page indexes and chunk statistics. The final boolean enables CRC32 for both page kinds |
+
+The [indexed writer](parquet/src/list.rt) emits signed INT64 extrema, null counts and both level histograms per page and per chunk. Bounds exclude null elements and empty or absent lists. An all-null page has empty bounds. OffsetIndex counts top-level rows and excludes the dictionary page. Indexes follow all chunks. Use `scan_range` on the resulting file to skip pages. A full `ListI64::read` decodes every page without loading the indexes.
 
 Use `Encoding::Plain`, `Dictionary`, `Delta` or `ByteStreamSplit`. INT64 Delta uses four 64-value miniblocks per block. The decoder also accepts other legal block sizes. Each dictionary covers one row group with the same fallback limits as `FlatI64`. If a list triggers fallback, its entire page switches to PLAIN. Snappy may emit one literal for diverse PLAIN values while compressing the levels on V1. This can miss matches. The [LIST tests](conformance/test_list.py) check both page versions with PyArrow and typed arrow-rs. LZO and legacy LZ4 LIST tests cover same-library round trips only.
 
