@@ -86,8 +86,9 @@ values, all container layouts, or all combinations.
 INDEX_PAGE evidence covers an opaque envelope, root offset and CRC. Thrift
 leaves its payload unspecified. It does not establish page index lookup.
 Encryption entries exercise encrypted V1 pages. [Additional tests](../conformance/test_crypto.py)
-cover signed footers and PyArrow V2. Encrypted auxiliary indexes and Bloom
-filters are omitted. See [provider requirements and limits](../README.md#modular-encryption).
+cover signed footers and indexed PyArrow V2. The [auxiliary module tests](../conformance/test_crypto_aux.py)
+check page indexes, Bloom headers and bitsets with parquet-java in both
+directions and reject damaged modules. See [provider requirements and limits](../README.md#modular-encryption).
 The [IDL checks](../conformance/test_idl.py) parse wire fields independently.
 Some read links check the resulting values after decoding. Property rewrites
 copy supported statistics and sorting metadata from trusted row groups.
@@ -102,8 +103,8 @@ zeros, all 65,536 binary16 patterns, bit-exact NaN selection and row positions
 in nullable structs. They also cover BOOLEAN and signed INT96 ordering.
 The [repeated scans](../conformance/test_scan_repeated.py) check nested
 LIST and MAP values, level histograms and original file row numbers.
-The [UINT64 comparison](../conformance/test_scan_bench.py)
-checks decoded and skipped page counts and exact rows against typed arrow-rs.
+The [UINT64 comparison](../conformance/test_scan_bench.py) for required
+columns and nullable LIST elements checks decoded and skipped page counts and exact rows against typed arrow-rs.
 Pruning assumes truthful metadata.
 File paths are tested only in conventional multi-file summaries. The reader
 does not fetch external data. No entry proves complete behavioral coverage.
