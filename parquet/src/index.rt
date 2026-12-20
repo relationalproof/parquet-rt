@@ -29,6 +29,20 @@ struct Page {
     rows: usize,
 }
 
+impl Page {
+    fn dense(offset: usize, size: usize, first: usize, rows: usize,
+             positions: usize, values: &[i64]) -> Outcome<Self> {
+        if size > 0x7fffffff { return Err("page location too large"); }
+        let mut bounds = Bounds::empty();
+        bounds.nulls = positions - values.len();
+        for &v in values {
+            bounds.min = bounds.min.min(v);
+            bounds.max = bounds.max.max(v);
+        }
+        Ok(Self { bounds, offset, size, first, rows })
+    }
+}
+
 struct Chunk {
     pages: Vec<Page>,
     meta: ChunkMeta,
@@ -186,17 +200,10 @@ pub(crate) struct ListPages {
 impl ListPages {
     pub(crate) fn push(&mut self, offset: usize, size: usize, first: usize, rows: usize,
                        defs: &[i16], values: &[i64]) -> Outcome<()> {
-        if size > 0x7fffffff { return Err("page location too large"); }
         // ListI64 validates levels and dense element counts before encoding.
         let mut bins = [0; 4];
         for &d in defs { bins[d as usize] += 1; }
-        let mut bounds = Bounds::empty();
-        bounds.nulls = defs.len() - values.len();
-        for &v in values {
-            bounds.min = bounds.min.min(v);
-            bounds.max = bounds.max.max(v);
-        }
-        self.pages.push(Page { bounds, offset, size, first, rows });
+        self.pages.push(Page::dense(offset, size, first, rows, defs.len(), values)?);
         self.definitions.push(bins);
         Ok(())
     }
@@ -296,9 +303,13 @@ pub fn write(out: &mut Vec<u8>, footer: &mut Vec<u8>, cols: &[Column], fields: &
         footer.push(0);
         start += count;
     }
-    let pos = footer.len();
-    write::structs(footer, cols.len());
-    footer[pos] = 0x39; // FileMetaData.column_orders
-    for _ in cols { footer.extend_from_slice(&[0x1c, 0, 0]); }
+    type_orders(footer, cols.len());
     Ok(())
+}
+
+pub(crate) fn type_orders(footer: &mut Vec<u8>, columns: usize) {
+    let pos = footer.len();
+    write::structs(footer, columns);
+    footer[pos] = 0x39; // FileMetaData.column_orders
+    for _ in 0..columns { footer.extend_from_slice(&[0x1c, 0, 0]); }
 }

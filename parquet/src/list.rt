@@ -489,7 +489,7 @@ impl ListI64 {
                 int(&mut footer, 0x16, count);
                 footer.push(0);
             }
-            footer.extend_from_slice(&[0x39, 0x1c, 0x1c, 0, 0]); // one TYPE_ORDER
+            crate::index::type_orders(&mut footer, 1);
         }
         footer.push(0);
         if footer.len() > 0xffffffff { return Err("LIST footer too large"); }
