@@ -223,6 +223,32 @@ class PhysicalScan(unittest.TestCase):
             self.assertEqual(self.floating(self.dst, 0)[:2], (5, 0))
             self.assertEqual(self.floating(self.dst, 0, 0, 0)[:2], (5, 0))
 
+    def test_float16_all_bits(self):
+        # The Python struct module supplies an independent binary16 decoder.
+        # Keep NaN bits alongside it because conversion can quiet signaling NaNs.
+        raw = b"".join(struct.pack("<H", v) for v in range(65536))
+        col = pa.Array.from_buffers(pa.float16(), 65536, [None, pa.py_buffer(raw)])
+        pq.write_table(pa.table({"h": col}), self.src, row_group_size=8192,
+                       max_rows_per_page=256, write_batch_size=256,
+                       use_dictionary=False, write_statistics=False, write_page_checksum=True)
+        numeric, nan = [], []
+        for bits, (value,) in enumerate(struct.iter_unpack("<e", raw)):
+            if math.isnan(value):
+                nan.append((bits, bits))
+            else:
+                numeric.append((bits, struct.pack("<d", value)))
+        self.assertEqual(len(nan), 2046)
+        meta = footer(self.src.read_bytes())
+        meta.column_orders = [spec.ColumnOrder(IEEE_754_TOTAL_ORDER=spec.IEEE754TotalOrder())]
+        self.src.write_bytes(replace_footer(self.src.read_bytes(), meta))
+        run(PQR, "physical-indexed", self.src, self.dst, "split", "snappy", "256")
+        for path in (self.src, self.dst):
+            with self.subTest(path=path):
+                self.assertEqual(self.floating(path, 0)[2], nan)
+                decoded, skipped, hits = self.floating(path, 0, -math.inf, math.inf)
+                self.assertEqual((decoded, skipped), (256, 0) if path == self.src else (250, 6))
+                self.assertEqual([(i, struct.pack("<d", x)) for i, x in hits], numeric)
+
     def test_legacy_float_scan_bounds(self):
         pq.write_table(pa.table({"f": [1., math.nan, None, 2.]}), self.src, write_page_index=True)
         data = self.src.read_bytes()
