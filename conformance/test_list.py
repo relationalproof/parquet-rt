@@ -11,9 +11,10 @@ import zlib
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from conformance.idl import check_page_encodings, footer, level_stream, pack, parse, replace_footer, spec
+from conformance.idl import check_page_encodings, exact, footer, level_stream, pack, parse, replace_footer, spec
 from conformance import list_index
 from conformance.test_matrix import PQR, RS, run
+from conformance.test_page_index import modify, region
 from conformance.test_scan import scan
 
 
@@ -189,6 +190,23 @@ class Lists(unittest.TestCase):
         layout(self.dst.read_bytes(), rows, 3, 1, "dict", "none", v2=True, prefix=(1, 65536), indexed=True)
         self.assertEqual(scan(self.dst, 0, 3, 3), (2, 1, [(0, 3), (2, 3), (2, 3)]))
         self.assertEqual(pq.read_table(self.dst)[0].to_pylist(), rows)
+
+    def test_list_index_order(self):
+        # Compare minima and maxima separately and ignore all-null pages.
+        for rows, order in (([[1, 8], [], [3, 10]], 1), ([[9, 4], None, [8, 1]], 2),
+                            ([[0, 7], [None], [1, 6]], 0), ([None, [], [None, None]], 0)):
+            self.src.write_bytes(transport(rows))
+            args = (3, 1, "plain", "none")
+            run(PQR, "list-v2-indexed-write", self.src, self.dst, "1", *map(str, args))
+            data = self.dst.read_bytes()
+            chunk = footer(data).row_groups[0].columns[0]
+            self.assertEqual(exact(spec.ColumnIndex, region(data, chunk, "column_index")).boundary_order, order)
+            layout(data, rows, *args, v2=True, indexed=True)
+            for name, edit, error in (
+                    ("offset_index", lambda x: setattr(x.page_locations[1], "first_row_index", 2), "locations"),
+                    ("column_index", lambda x: x.definition_level_histograms.__setitem__(0, 99), "column index")):
+                with self.assertRaisesRegex(ValueError, error):
+                    layout(modify(data, name, edit), rows, *args, v2=True, indexed=True)
 
     def test_list_interop(self):
         for rows in [[], [None, [], [None, None]], [None, [], [None], [0, None, -1, 2**63-1],
