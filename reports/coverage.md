@@ -31,7 +31,10 @@ integers, temporal values and integer-backed decimals, skipped CRCs and
 Bloom false positives. The [physical scan tests](../conformance/test_scan_physical.py)
 check binary and decimal comparisons, numeric floating-point ranges, signed
 zeros, all 65,536 binary16 patterns, bit-exact NaN selection and row positions
-in nullable structs. The [UINT64 comparison](../conformance/test_scan_bench.py)
+in nullable structs. They also cover BOOLEAN and signed INT96 ordering.
+The [repeated scans](../conformance/test_scan_repeated.py) check nested
+LIST and MAP values, level histograms and original file row numbers.
+The [UINT64 comparison](../conformance/test_scan_bench.py)
 checks decoded and skipped page counts and exact rows against typed arrow-rs.
 Pruning assumes truthful metadata.
 File paths are tested only in conventional multi-file summaries. The reader
