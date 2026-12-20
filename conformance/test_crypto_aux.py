@@ -61,6 +61,24 @@ class CryptoAux(unittest.TestCase):
         self.assertEqual([c.meta_data.bloom_filter_length for c in cols], [2064, 2064, None, None])
         java("crypto-aux", src, self.back)
 
+    def test_legacy_bloom_length(self):
+        self.indexed()
+        data = self.plain.read_bytes()
+        meta = footer(data)
+        for group in meta.row_groups:
+            for col in group.columns:
+                col.meta_data.bloom_filter_length = None
+        legacy = self.root/"legacy"
+        legacy.write_bytes(replace_footer(data, meta))
+        dst = self.root/"encrypted"
+        crypto("encrypt", legacy, dst, keys(dst))
+        crypto("decrypt-file", dst, self.back, keys(dst))
+        restored = self.back.read_bytes()
+        for orig, new in zip(footer(data).row_groups, footer(restored).row_groups, strict=True):
+            for a, b in zip(orig.columns, new.columns, strict=True):
+                self.assertEqual(region(data, a.meta_data, "bloom_filter"),
+                                 region(restored, b.meta_data, "bloom_filter"))
+
     def test_reject_damaged_aux(self):
         self.indexed()
         dst = self.root/"encrypted"

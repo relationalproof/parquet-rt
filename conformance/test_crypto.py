@@ -18,7 +18,9 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pyarrow.parquet.encryption as pe
 
+from conformance.idl import exact, footer, spec
 from conformance.test_matrix import java, run
+from conformance.test_page_index import region
 from conformance.test_pages import CORPUS, PQR
 
 DATA = CORPUS / "data"
@@ -220,7 +222,8 @@ class Crypto(unittest.TestCase):
         table = pa.table({"a": [[1, 2], [], [3], None] * 100,
                           "b": [b"a", None, b"", b"xyz"] * 100})
         options = dict(data_page_version="2.0", compression="snappy", row_group_size=103,
-                       write_page_checksum=True, write_batch_size=24, data_page_size=64)
+                       write_page_checksum=True, write_batch_size=24, data_page_size=64,
+                       write_page_index=True)
         with tempfile.TemporaryDirectory() as folder:
             plain, arrow, rattle, back = (Path(folder) / f"{name}.parquet"
                                           for name in ("plain", "arrow", "rattle", "back"))
@@ -237,6 +240,25 @@ class Crypto(unittest.TestCase):
                     pq.write_table(table, arrow, encryption_properties=props, **options)
                     crypto("decrypt", arrow, back, client, mode)
                     self.assertTrue(table.equals(pq.read_table(back)))
+                    crypto("decrypt-file", arrow, back, client, mode)
+                    restored = pq.ParquetFile(back, page_checksum_verification=True)
+                    self.assertTrue(table.equals(restored.read()))
+                    for group in range(restored.num_row_groups):
+                        for leaf in range(2):
+                            col = restored.metadata.row_group(group).column(leaf)
+                            self.assertTrue(col.has_column_index and col.has_offset_index)
+                    restored.close()
+                    before, after = plain.read_bytes(), back.read_bytes()
+                    for a, b in zip(footer(before).row_groups, footer(after).row_groups, strict=True):
+                        for x, y in zip(a.columns, b.columns, strict=True):
+                            self.assertEqual(region(before, x, "column_index"), region(after, y, "column_index"))
+                            orig = exact(spec.OffsetIndex, region(before, x, "offset_index"))
+                            moved = exact(spec.OffsetIndex, region(after, y, "offset_index"))
+                            self.assertEqual(orig.unencoded_byte_array_data_bytes,
+                                             moved.unencoded_byte_array_data_bytes)
+                            self.assertEqual(moved.page_locations[0].offset, y.meta_data.data_page_offset)
+                            self.assertEqual([p.first_row_index for p in orig.page_locations],
+                                             [p.first_row_index for p in moved.page_locations])
                     crypto("encrypt", plain, rattle, client, mode, "", client.metadata.decode())
                     dec = factory.file_decryption_properties(conf)
                     reader = pq.ParquetFile(rattle, decryption_properties=dec,
