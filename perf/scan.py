@@ -24,6 +24,8 @@ RANGES = {"absent": (MID + ROWS, MID + ROWS + 1),
           "narrow": (MID - 2048, MID + 2047),
           "half": (MID - ROWS//2, MID + ROWS//2 - 1)}
 FILES = tuple(itertools.product(("sorted", "permuted"), ("plain", "delta"), ("none", "snappy")))
+LIST_FILES = tuple(("list-"+shape, enc, codec) for shape, enc, codec in FILES)
+LIST_CASES = [(*file, query) for file in LIST_FILES for query in RANGES]
 CASES = [(*file, query) for file in FILES for query in RANGES]
 HEADER = ["input", "encoding", "codec", "query", "rows", "group_rows", "page_rows", "low", "high",
           "decoded", "skipped", "hits", "file_bytes", "sha256", "cpu", "processor", "profile", "engine",
@@ -35,14 +37,24 @@ def command(profile):
     return "uint-reuse-scan" if profile == "reuse" else "uint-scan"
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=4)
 def values(shape):
+    if shape.startswith("list-"):
+        def row(i, v):
+            return (None, [], [None], [v, None, v], [v], [v, v+1], [None, v], [v, v, None, v])[i % 8]
+        return [row(i, v) for i, v in enumerate(values(shape[5:]))]
     # An odd multiplier permutes all positions modulo the power-of-two row count.
     step = {"sorted": 1, "permuted": 104729}[shape]
     return [MID - ROWS + 2*((i*step) % ROWS) for i in range(ROWS)]
 
 
-@lru_cache(maxsize=6)
+def entries(shape, page, start):
+    if shape.startswith("list-"):
+        return ((i, v) for i, row in enumerate(page, start) for v in row or [] if v is not None)
+    return enumerate(page, start)
+
+
+@lru_cache(maxsize=12)
 def expected(shape, query):
     low, high = RANGES[query]
     source = values(shape)
@@ -50,8 +62,9 @@ def expected(shape, query):
     decoded = 0
     for start in range(0, ROWS, PAGE):
         page = source[start:start+PAGE]
-        decoded += int(low <= max(page) and high >= min(page))
-        for i, v in enumerate(page, start):
+        dense = [v for _, v in entries(shape, page, start)]
+        decoded += int(low <= max(dense) and high >= min(dense))
+        for i, v in entries(shape, page, start):
             if low <= v <= high:
                 rows.extend(struct.pack("<QQ", i, v))
     skipped = ROWS//PAGE - decoded
@@ -60,8 +73,10 @@ def expected(shape, query):
 
 def fixture(path, case):
     shape, enc, codec = case
-    schema = pa.schema([pa.field("x", pa.uint64(), nullable=False)])
-    table = pa.Table.from_arrays([pa.array(values(shape), pa.uint64())], schema=schema)
+    repeated = shape.startswith("list-")
+    typ = pa.list_(pa.uint64()) if repeated else pa.uint64()
+    schema = pa.schema([pa.field("x", typ, nullable=repeated)])
+    table = pa.Table.from_arrays([pa.array(values(shape), typ)], schema=schema)
     pq.write_table(table, path, use_dictionary=False, row_group_size=GROUP, write_batch_size=PAGE,
                    max_rows_per_page=PAGE, write_page_index=True, data_page_version="2.0",
                    store_schema=False, compression=codec,
@@ -83,19 +98,20 @@ def fixture(path, case):
             raise ValueError("wrong scan chunk")
         for i, p in enumerate(pages):
             start = g*GROUP + i*PAGE
-            page = values(shape)[start:start+PAGE]
+            page = [v for _, v in entries(shape, values(shape)[start:start+PAGE], start)]
             header, n = parse(spec.PageHeader, data[p.offset:p.offset+p.compressed_page_size])
             v2 = header.data_page_header_v2
             if (p.first_row_index != i*PAGE or header.crc is not None or header.type != 3
                     or n + header.compressed_page_size != p.compressed_page_size
-                    or v2.num_rows != PAGE or v2.num_nulls or v2.encoding != (0 if enc == "plain" else 5)
+                    or v2.num_rows != PAGE or v2.num_values != (PAGE*15//8 if repeated else PAGE)
+                    or v2.num_nulls != v2.num_values - len(page) or v2.encoding != (0 if enc == "plain" else 5)
                     or bounds.min_values[i] != struct.pack("<Q", min(page))
                     or bounds.max_values[i] != struct.pack("<Q", max(page))):
                 raise ValueError("wrong scan page")
     return len(data), sha256(data).hexdigest()
 
 
-def measure(path, cpu):
+def measure(path, cpu, lists=False):
     os.sched_setaffinity(0, {cpu})
     model = next(s.split(":", 1)[1].strip() for s in Path("/proc/cpuinfo").read_text().splitlines()
                  if s.startswith("model name"))
@@ -103,7 +119,7 @@ def measure(path, cpu):
         src, out = Path(folder)/"source", Path(folder)/"hits"
         writer = csv.writer(f, lineterminator="\n")
         writer.writerow(HEADER)
-        for file in FILES:
+        for file in LIST_FILES if lists else FILES:
             props = fixture(src, file)
             for query, bounds in RANGES.items():
                 counts, oracle = expected(file[0], query)
@@ -121,7 +137,8 @@ def measure(path, cpu):
             f.flush()
 
 
-def load(path):
+def load(path, lists=False):
+    cases = LIST_CASES if lists else CASES
     samples, files, cpus = {}, {}, set()
     with path.open(newline="") as f:
         reader = csv.reader(f)
@@ -132,7 +149,7 @@ def load(path):
             size, digest, cpu, model, profile, engine, cmd, r, *times = row[12:]
             key = case, profile, engine, int(r)
             times = list(map(int, times))
-            if (case not in CASES or key in samples or int(cpu) < 0 or not model
+            if (case not in cases or key in samples or int(cpu) < 0 or not model
                     or len(times) != REPS or min(times) <= 0 or cmd != command(profile)):
                 raise ValueError(f"invalid scan sample {key}")
             counts, _ = expected(case[0], case[3])
@@ -144,18 +161,21 @@ def load(path):
                 raise ValueError(f"inconsistent scan input {key}")
             samples[key] = times[bench.WARMUP:]
             cpus.add((int(cpu), model))
-    if (samples.keys() != set(itertools.product(CASES, PROFILES, ENGINES, range(bench.ROUNDS)))
+    if (samples.keys() != set(itertools.product(cases, PROFILES, ENGINES, range(bench.ROUNDS)))
             or len(cpus) != 1 or len(set(files.values())) != len(FILES)):
         raise ValueError("expected complete scan matrix on one CPU")
     return samples, files, cpus.pop()
 
 
-def report(path, revision):
-    samples, _, (cpu, model) = load(path)
-    lines = ["# Indexed UINT64 scans versus typed arrow-rs", "",
+def report(path, revision, lists=False):
+    samples, _, (cpu, model) = load(path, lists)
+    title = "LIST of UINT64" if lists else "UINT64"
+    column = "nullable LIST of nullable UINT64" if lists else "required UINT64"
+    anchor = "indexed-list-of-uint64-scans" if lists else "indexed-uint64-scans"
+    lines = [f"# Indexed {title} scans versus typed arrow-rs", "",
              f"[Driver](https://github.com/relationalproof/parquet-rt/tree/{revision}) · "
-             f"[Raw nanoseconds](../results/{path.name}) · [Method](../perf/README.md#indexed-uint64-scans)", "",
-             f"{model}, CPU {cpu}. Both engines read the same PyArrow file, one required UINT64 column,",
+             f"[Raw nanoseconds](../results/{path.name}) · [Method](../perf/README.md#{anchor})", "",
+             f"{model}, CPU {cpu}. Both engines read the same PyArrow file, one {column} column,",
              f"{ROWS:,} rows in {ROWS//GROUP} groups with {PAGE:,} rows per V2 page.",
              "Each timed call parses the metadata and page indexes, skips excluded pages and returns",
              "row numbers and values. The reuse policy retains both output vectors in each engine.",
@@ -165,7 +185,7 @@ def report(path, revision):
              "|---|---|---:|---:|---:|---:|---:|---:|"]
     ratios = {p: [] for p in PROFILES}
     exceptions = []
-    for case in CASES:
+    for case in LIST_CASES if lists else CASES:
         (decoded, _, hits), _ = expected(case[0], case[3])
         info = " ".join(case[:3])
         cells = [info, case[3], str(decoded), f"{hits:,}"]
@@ -198,12 +218,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path)
     parser.add_argument("revision")
+    parser.add_argument("--lists", action="store_true")
     parser.add_argument("--measure", action="store_true")
     parser.add_argument("--cpu", type=int, default=min(os.sched_getaffinity(0)))
     parser.add_argument("--strict", action="store_true")
     args = parser.parse_args()
     if args.measure:
-        measure(args.path, args.cpu)
-    text, losses = report(args.path, args.revision)
+        measure(args.path, args.cpu, args.lists)
+    text, losses = report(args.path, args.revision, args.lists)
     print(text, end="")
     raise SystemExit(int(args.strict and losses > 0))

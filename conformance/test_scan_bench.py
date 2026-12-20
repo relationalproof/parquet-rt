@@ -12,14 +12,20 @@ from perf import scan
 
 class ScanBench(unittest.TestCase):
     def test_scan_interop(self):
+        self.interop(scan.FILES, (0, 2048, 131072))
+
+    def test_list_scan_interop(self):
+        self.interop(scan.LIST_FILES, (0, 2304, 147456))
+
+    def interop(self, files, hits):
         with tempfile.TemporaryDirectory() as tmp:
             src, out = Path(tmp)/"file", Path(tmp)/"output"
-            for case in scan.FILES:
+            for case in files:
                 scan.fixture(src, case)
                 for query, bounds in scan.RANGES.items():
                     counts, expected = scan.expected(case[0], query)
                     self.assertEqual(counts[0] + counts[1], 64)
-                    self.assertEqual(counts[2], {"absent": 0, "narrow": 2048, "half": 131072}[query])
+                    self.assertEqual(counts[2], dict(zip(scan.RANGES, hits))[query])
                     for profile in ("default", "reuse"):
                         for exe in (PQR, bench.RS):
                             with self.subTest(case=case, query=query, profile=profile, exe=exe):

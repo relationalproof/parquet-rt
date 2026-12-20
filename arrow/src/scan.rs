@@ -1,4 +1,4 @@
-//! Low-level scan baseline for the required UINT64 fixtures in perf.scan.
+//! Low-level scan baseline for the required and LIST UINT64 fixtures in perf.scan.
 use bytes::Bytes;
 use parquet::{
     column::reader::get_typed_column_reader,
@@ -29,6 +29,10 @@ fn scan(data: Bytes, low: u64, high: u64, out: &mut Hits) {
     let indexes = meta.page_index().unwrap();
     let mut base = 0;
     let mut values = Vec::new();
+    let mut defs = Vec::new();
+    let mut reps = Vec::new();
+    let desc = meta.file_metadata().schema_descr().column(0);
+    let repeated = desc.max_rep_level() != 0;
     for g in 0..meta.num_row_groups() {
         let rows = meta.row_group(g).num_rows() as usize;
         let ColumnIndexMetaData::INT64(bounds) = indexes.column_index(g, 0).unwrap() else {
@@ -58,14 +62,39 @@ fn scan(data: Bytes, low: u64, high: u64, out: &mut Hits) {
             }
             values.clear();
             let n = end - first;
-            let counts = col.read_records(n, None, None, &mut values).unwrap();
-            assert_eq!(counts, (n, n, n));
             out.decoded += 1;
-            for (j, &v) in values.iter().enumerate() {
-                let v = v as u64;
-                if low <= v && v <= high {
-                    out.rows.push(base + first + j);
-                    out.values.push(v);
+            if repeated {
+                defs.clear();
+                reps.clear();
+                let (records, dense, levels) = col
+                    .read_records(n, Some(&mut defs), Some(&mut reps), &mut values)
+                    .unwrap();
+                assert_eq!((records, dense, levels), (n, values.len(), reps.len()));
+                assert_eq!(defs.len(), levels);
+                let mut next = base + first;
+                let mut input = values.iter();
+                let present = desc.max_def_level();
+                for (&d, &r) in defs.iter().zip(&reps) {
+                    next += usize::from(r == 0);
+                    if d == present {
+                        let v = *input.next().unwrap() as u64;
+                        if low <= v && v <= high {
+                            out.rows.push(next - 1);
+                            out.values.push(v);
+                        }
+                    }
+                }
+                assert_eq!(next, base + end);
+                assert!(input.next().is_none());
+            } else {
+                let counts = col.read_records(n, None, None, &mut values).unwrap();
+                assert_eq!(counts, (n, n, n));
+                for (j, &v) in values.iter().enumerate() {
+                    let v = v as u64;
+                    if low <= v && v <= high {
+                        out.rows.push(base + first + j);
+                        out.values.push(v);
+                    }
                 }
             }
             cursor = end;
