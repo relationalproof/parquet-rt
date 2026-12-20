@@ -70,6 +70,36 @@ class RepeatedScan(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, error):
                 scan(self.dst, 0, 1, 2)
 
+    def test_packed_list_positions(self):
+        # Sixteen positions. Row four crosses the boundary between two
+        # packed groups, and row five begins with a null element.
+        rows = [None, [], [None], [10, None, 11], [12, 13, 14], [None, 15], [], [16, 17], None, [18]]
+        table = pa.table({"v": rows})
+        pq.write_table(table, self.src, use_dictionary=False, compression=None,
+                       data_page_version="2.0", write_statistics=False)
+        data = self.src.read_bytes()
+        offset = footer(data).row_groups[0].columns[0].meta_data.data_page_offset
+        header, size = parse(spec.PageHeader, data[offset:])
+        start = offset + size
+        self.assertEqual(header.data_page_header_v2.num_values, 16)
+        self.assertEqual(data[start:start+4], bytes([5, 176, 37, 5]))
+        for low, high in ((10, 18), (13, 15), (18, 18), (0, 2)):
+            expected = [(i, x) for i, row in enumerate(rows) for x in row or []
+                        if x is not None and low <= x <= high]
+            self.assertEqual(scan(self.src, 0, low, high), (1, 0, expected))
+        for pos, mask, error in (
+                (0, 2, "packed LIST run"),       # three groups exceed sixteen positions
+                (1, 1, "invalid LIST levels"),   # page starts with a continuation
+                (1, 4, "invalid LIST levels"),   # continuation after an empty list
+                (2, 1, "wrong LIST V2 counts"),  # remove continuation across a group
+                (5, 128, "invalid LIST levels"),  # previous element becomes an empty list
+                (7, 64, "wrong LIST V2 counts")):
+            bad = bytearray(data)
+            bad[start+pos] ^= mask
+            self.dst.write_bytes(bad)
+            with self.subTest(pos=pos, mask=mask), self.assertRaisesRegex(ValueError, error):
+                scan(self.dst, 0, 10, 18)
+
     def test_scan_row_boundaries(self):
         for version in ("1.0", "2.0"):
             for indexed in (False, True):

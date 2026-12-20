@@ -305,6 +305,87 @@ fn scan_into<T: Value>(file: &[u8], column: usize, low: T, high: T,
     status
 }
 
+// Gather complete groups of eight positions, skipping hybrid headers.
+// Use the ordinary level decoder for RLE runs and partial final groups.
+fn packed_groups(data: &[u8], width: usize, mut groups: usize, out: &mut Vec<u8>) -> Outcome<bool> {
+    let mut r = Reader::new(data);
+    while groups != 0 {
+        let header = r.varint()?;
+        if header & 1 == 0 { return Ok(false); }
+        let count = header >> 1;
+        if count == 0 || count > groups { return Err("invalid packed LIST run"); }
+        out.extend_from_slice(r.take(count*width)?);
+        groups -= count;
+    }
+    if r.pos != data.len() { return Err("trailing LIST levels"); }
+    Ok(true)
+}
+
+// Compact the low bit of each two-bit definition into a position mask.
+fn even_bits(mut x: u16) -> u8 {
+    x &= 0x5555;
+    x = (x | (x >> 1)) & 0x3333;
+    x = (x | (x >> 2)) & 0x0f0f;
+    (x | (x >> 4)) as u8
+}
+
+#[derive(Default)]
+struct PackedList {
+    bytes: Vec<u8>,
+    masks: Vec<(u8, u8)>,
+}
+
+impl PackedList {
+    fn prepare(&mut self, page: &crate::wire::Page, previous: &mut i16) -> Outcome<bool> {
+        if page.kind != 3 || page.n == 0 || page.n % 8 != 0 { return Ok(false); }
+        let groups = page.n/8;
+        let (rep, def) = page.levels.split_at(page.rep);
+        self.bytes.clear();
+        if !packed_groups(rep, 1, groups, &mut self.bytes)? ||
+           !packed_groups(def, 2, groups, &mut self.bytes)? { return Ok(false); }
+        let (reps, defs) = self.bytes.split_at(groups);
+        self.masks.clear();
+        self.masks.reserve(groups);
+        let mut rows = 0;
+        let mut values = 0;
+        let mut carry = 0;
+        let mut invalid = 0;
+        for (&r, &pair) in reps.iter().zip(defs.as_chunks::<2>().0) {
+            let d = u16::from_le_bytes(pair);
+            // A continuation must have an element (even a null element)
+            // on both sides. V2 starts a new row even at a page boundary.
+            let element = even_bits(d >> 1);
+            invalid |= r & !(element & ((element << 1) | carry));
+            carry = element >> 7;
+            let present = element & even_bits(d);
+            rows += (!r).count_ones() as usize;
+            values += present.count_ones() as usize;
+            self.masks.push((!r, present));
+        }
+        if invalid != 0 { return Err("invalid LIST levels"); }
+        if rows != page.rows || values != page.n - page.nulls { return Err("wrong LIST V2 counts"); }
+        *previous = (defs[defs.len()-1] >> 6) as i16;
+        Ok(true)
+    }
+
+    fn collect<T: Value>(&self, dense: &[i64], mut base: usize, origin: u64, span: u64, hits: &mut Matches<T>) {
+        let mut values = dense.iter();
+        for &(starts, mut present) in &self.masks {
+            while present != 0 {
+                let value = T::decode(*values.next().unwrap(), 8);
+                if value.key().wrapping_sub(origin) <= span {
+                    // Count row starts through the lowest set position.
+                    let through = present ^ (present-1);
+                    hits.rows.push(base + (starts & through).count_ones() as usize - 1);
+                    hits.values.push(value);
+                }
+                present &= present-1;
+            }
+            base += starts.count_ones() as usize;
+        }
+    }
+}
+
 fn scan_pages<T: Value>(file: &[u8], column: usize, low: T, high: T,
                         accepts: fn(&crate::Leaf) -> bool, result: &mut Matches<T>) -> Outcome<()> {
     if low > high { return Err("reversed range"); }
@@ -325,6 +406,7 @@ fn scan_pages<T: Value>(file: &[u8], column: usize, low: T, high: T,
     if width == 8 && leaf.max_rep == 1 && leaf.max_def == 3 &&
        leaf.annotations.iter().filter(|a| a.repetition != 0).nth(1).unwrap().repetition == 2 {
         let mut list = crate::ListI64::default();
+        let mut packed = PackedList::default();
         let mut scratch = Vec::new();
         let mut previous = 0;
         let origin = low.key();
@@ -343,6 +425,12 @@ fn scan_pages<T: Value>(file: &[u8], column: usize, low: T, high: T,
                 list.repetitions.clear();
                 list.definitions.clear();
                 list.values.clear();
+                if parts.len() <= 1 && packed.prepare(&page, &mut previous)? {
+                    crate::flat::append_i64(page.encoding, page.payload, page.n-page.nulls, state, None, &mut list.values)?;
+                    packed.collect(&list.values, start.base, origin, span, hits);
+                    hits.decoded_pages += 1;
+                    return Ok((page.n, page.rows));
+                }
                 let rows = list.append_page(&page, &parts, state, None, 3, true, true, &mut previous)?;
                 let mut next = start.base;
                 let mut dense = list.values.iter();
