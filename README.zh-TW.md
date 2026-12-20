@@ -32,7 +32,7 @@
 - `decode_physical(&bytes)` 支援八種實體型別和巢狀欄位。用 `rows()` 取得列數，`columns()` 取得各葉節點的路徑、型別、定義和重複層級、非空值。層級上限為零時對應向量為空。BOOLEAN 在記憶體內每值一個 byte，其餘用 PLAIN，BYTE_ARRAY 保留長度前綴。
 - `read_physical_into(&file, &mut slot)` 的 `slot` 是初值為 `None` 的 `Option<PhysicalTable>`。每次讀取都重新解析 schema，依欄位位置重用值與層級的 buffer，失敗時清空 slot。`table.write_v2(&mut out, options)` 重用輸出，非空表寫一個群組，略去統計、索引及自訂鍵值。可用 `table.write_v2_pages(&mut out, options, page_rows)` 設定每頁列數上限。
 - `encode_physical(&table)` 重寫已解碼的資料和原始 schema。非空表只寫一個 row group、每欄一個 V1 頁面，略去自訂 key-value metadata、統計和索引。`encode_physical_as(&table, encoding)` 可指定 PLAIN、字典、Delta、BYTE_STREAM_SPLIT 或 ALP，不適用的欄位會使用 PLAIN。葉節點的 `annotations` 提供沿途各欄的 logical type 註記和 field ID，會檢查常見註記和實體型別的相容性。實體重寫保留已知 column order 和單一 row group 的排序鍵。合併多個 row group 時會移除局部排序鍵。FILE 群組會檢查欄名、型別和可空性，不會開啟外部檔案。尚未轉換邏輯值或重建 shredded Variant 物件。
-- 讀取支援 metadata version 1 / 2、V1 / V2、CRC32、PLAIN、字典、hybrid levels、Delta 整數與位元組陣列、byte stream split、ALP、Snappy、LZ4_RAW、舊版 LZ4、原始 LZO1X、Brotli、GZIP 和無外部字典的 ZSTD。讀取器要求遞增的 Thrift field id、檔內按 schema 順序排列且不重疊的 chunks。解壓後每頁預設上限 512 MiB，schema 深度上限 32。尚缺加密索引與加密 Bloom filter、通用查詢與完整格式驗證。僅用於可信測試資料。
+- 讀取支援 metadata version 1 / 2、V1 / V2、CRC32、PLAIN、字典、hybrid levels、Delta 整數與位元組陣列、byte stream split、ALP、Snappy、LZ4_RAW、舊版 LZ4、原始 LZO1X、Brotli、GZIP 和無外部字典的 ZSTD。讀取器要求遞增的 Thrift field id、檔內按 schema 順序排列且不重疊的 chunks。解壓後每頁預設上限 512 MiB，schema 深度上限 32。尚缺通用查詢與完整格式驗證。僅用於可信測試資料。
 - [plain.rt](parquet/src/plain.rt) 用原生 Rattle 處理 PLAIN 整數，`page_size` 有 AnTT 合約，驗證正值與 signed i32 大小上限。[bounds.rt](parquet/src/bounds.rt) 驗證版本判斷與範圍檢查。其餘模組使用 Rattle 的 `dialect(Rust)`，保留執行期邊界與溢位檢查。Bazel 啟用 Rattle 證明檢查，測試涵蓋所列子集，尚無完整 Parquet 語意的端到端形式化證明。
 
 新檔案建議使用 `Compression::Lz4Raw`，指定 `Compression::LegacyLz4` 可輸出舊版 Hadoop 格式。相容性測試可指定 `Encoding::LegacyDictionary` 或 `Encoding::LegacyLevels`。新版檔案建議使用標準字典和 hybrid levels。舊版 BIT_PACKED 巢狀測資與 parquet-java 比對一致，PyArrow 23 解出的值有差異。
@@ -103,7 +103,9 @@ INT96 只在宣告 INT96_TIMESTAMP_ORDER 時使用頁面界限篩選。其他支
 
 ## 模組化加密
 
-[`crypto`](parquet/src/crypto.rt) 提供 `decrypt_footer`、`decode_encrypted` 和 `encrypt`。指定 AES_GCM_V1 或 AES_GCM_CTR_V1 與預期的 AAD 前綴。寫入時可選整檔共用金鑰、分欄金鑰或公開欄位。若使用明文簽章頁尾，每欄都要明確指定公開或分欄金鑰。加密轉寫保留 schema、row group、編碼和壓縮方式，略去輔助索引、Bloom filter、頁尾統計、排序鍵和自訂 metadata。
+[`crypto`](parquet/src/crypto.rt) 提供 `decrypt_footer`、`decrypt`、`decode_encrypted` 和 `encrypt`。指定 AES_GCM_V1 或 AES_GCM_CTR_V1 與預期的 AAD 前綴。寫入時可選整檔共用金鑰、分欄金鑰或公開欄位。若使用明文簽章頁尾，每欄都要明確指定公開或分欄金鑰。加密轉寫保留 schema、row group、編碼、壓縮方式與欄位順序註記，略去頁尾統計、排序鍵和自訂 metadata。
+
+[索引與 Bloom filter 測試](conformance/test_crypto_aux.py)涵蓋 parquet-java 雙向互通。轉寫會重算頁面位址和大小，保留支援的 split-block filter。加密欄位在兩種模式下都用 GCM 保護 ColumnIndex、OffsetIndex、Bloom 標頭與位元陣列。有 ColumnIndex 時必須附 OffsetIndex。公開欄位的索引與 filter 也公開。查詢前需用 `decrypt` 在記憶體還原整份 PAR1 明文，請妥善保護這些資料。
 
 呼叫端提供可信的 `Provider`，負責金鑰授權、產生檔案識別碼與 nonce、驗證 GCM 標籤和限制跨檔案金鑰使用次數。CTR 的資料頁內容及公開欄位沒有密碼學完整性保證。明文簽章頁尾會公開 metadata。[測試介面](conformance/test_crypto.py) 透過管線使用 Python cryptography，只供互通性測試。函式庫沒有內建 AES 或正式環境金鑰管理。
 
