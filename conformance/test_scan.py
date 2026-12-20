@@ -372,3 +372,32 @@ class Scan(unittest.TestCase):
                         with self.subTest(version=version, step=step, lo=lo):
                             self.assertEqual(scan(src, 0, lo, hi, kind="scan-unsigned")[2],
                                              [(i, v) for i, v in enumerate(values) if lo <= v <= hi])
+
+    def test_delta_scan_padding(self):
+        values = [0, 1, 2, 4, 6, 8, 9, 11, 13, 15]
+        schema = pa.schema([pa.field("i", pa.int64(), nullable=False)])
+        table = pa.Table.from_arrays([pa.array(values)], schema=schema)
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "delta"
+            for version in ("1.0", "2.0"):
+                pq.write_table(table, src, data_page_version=version, write_page_index=True,
+                               compression=None, use_dictionary=False, column_encoding="DELTA_BINARY_PACKED")
+                data = src.read_bytes()
+                offset = footer(data).row_groups[0].columns[0].meta_data.data_page_offset
+                header, size = parse(spec.PageHeader, data[offset:])
+                start = offset + size
+                # Four 64-value miniblocks. Only the first has payload and
+                # only its first nine bits contribute to the result.
+                self.assertEqual(header.compressed_page_size, 18)
+                self.assertEqual(data[start:start+7], bytes.fromhex("8002 04 0a 00 02 01"))
+                edited = bytearray(data)
+                edited[start+7:start+10] = bytes([65, 127, 255])
+                edited[start+11:start+18] = bytes([255])*7
+                src.write_bytes(edited)
+                self.assertEqual(scan(src, 0, 0, 15), (1, 0, list(enumerate(values))))
+                for at, byte, error in ((3, 9, "invalid delta header"), (6, 65, "delta bit width"),
+                                        (6, 2, "truncated input"), (6, 0, "trailing encoded values")):
+                    with self.subTest(version=version, at=at, byte=byte):
+                        src.write_bytes(data[:start+at] + bytes([byte]) + data[start+at+1:])
+                        with self.assertRaisesRegex(ValueError, error):
+                            scan(src, 0, 0, 15)
