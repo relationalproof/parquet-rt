@@ -205,6 +205,8 @@ cmp input.raw decoded.raw
 
 [LIST 編碼與壓縮比較](reports/list-codecs.md) 重測 PLAIN 並加入字典編碼，兩者都測無壓縮和 Snappy。三輪都在 96 組比較中領先。將讀寫各 48 組的合併中位數比值再取中位數，讀取為 1.70 倍，寫入為 3.24 倍。最長清單的兩種未壓縮檔案都比 arrow-rs 大。測試在共用主機上固定單一 CPU，個別時間會隨負載波動。每個 row group 使用一個 V1 資料頁，未量測 V2、Delta 和 ByteStreamSplit。
 
+[含索引 V2 LIST 比較](reports/list-indexed.md)與[重測](reports/list-indexed-repeat.md)涵蓋完整欄位讀寫，每檔 32 個資料頁。四種[緩衝區與配置器設定](perf/README.md#indexed-v2-list-of-int64)合併三輪樣本後，兩次均有 128/128 組領先 arrow-rs 低階 API。讀取倍率中位數為 2.100 倍與 2.123 倍，寫入為 1.838 倍與 1.877 倍。首次有 3 組寫入各落後一輪，重測有 1 組。雙方都寫索引與欄塊統計，Snappy 實際壓縮頁數有差異。完整讀取略過索引。
+
 [V2 LIST 比較](reports/list-v2.md) 涵蓋 PLAIN、字典、ByteStreamSplit、兩種 Delta 輸入、三種長度分布，以及四組緩衝區和配置器設定。在負載偏高的共用主機上，三輪各 120 組比較都領先 arrow-rs 低階 API。讀寫各 60 組的合併中位數比值再取中位數，讀取為 1.866 倍，寫入為 3.907 倍。雙方每個 row group 都只寫一個未壓縮資料頁，並關閉 CRC。預設的 `write_v2` 仍寫入 CRC。
 
 [V2 Snappy 比較](reports/list-v2-snappy.md) 涵蓋 27 種輸入，沿用上述四組緩衝區和配置器設定。三輪各 216 組都領先。讀寫各 108 組，合併三輪樣本後，倍率中位數分別為 1.982 倍與 2.901 倍。

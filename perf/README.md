@@ -724,6 +724,69 @@ PLAIN V1 LIST pages when both level streams fit in the first fragment.
 It assembles split words across fragment boundaries and uses the standard
 decoder for other Snappy streams. The timing protocol stays the same.
 
+## Indexed V2 LIST of INT64
+
+```sh
+./run.sh --check-only
+./perf/build-retained.sh
+python3 -m perf.flat --list-indexed --measure --strict --cpu 6 .cache/list-indexed.csv "$(git rev-parse HEAD)"
+```
+
+Repeat with `.cache/list-indexed-repeat.csv`. Omit `--measure` and use
+the archived CSV and linked revision to replay a report. The
+[first run](../reports/list-indexed.md) and [repeat](../reports/list-indexed-repeat.md)
+use the [four allocation policies](#acceptance-matrix) and the same
+timing protocol as the other compact LIST comparisons. A fresh output
+or reused vector holds the completed file. Reads return dense i64
+values and both i16 level streams. Reuse retains all three vectors.
+
+Both writers receive identical lists with nullable elements. Short
+inputs have 131,072 rows with 1–3 elements in each nonempty list.
+Long inputs have 4,096 rows with 1–127 elements. Each file has four
+row groups of eight data pages. Page boundaries count whole lists.
+PLAIN and BYTE_STREAM_SPLIT share random signed values. Dictionary
+inputs reduce those values to 64 keys. DELTA_BINARY_PACKED uses
+positive increments of 1–16. Each shape and encoding runs with
+Snappy and without compression.
+
+The [typed writer](../arrow/src/list.rs) enables page statistics and
+offset indexes. Both writers omit CRCs and inline page statistics.
+Both emit exact signed chunk bounds, null counts, page encoding
+counts, level histograms, ColumnIndex and OffsetIndex. The arrow-rs
+writer also emits legacy chunk extrema. Before timing, the
+[wire checks](../conformance/list_index.py) compare both writers with
+source rows and parsed page boundaries. PyArrow and both typed readers
+decode each output. Timed reads use the same arrow-rs file and decode
+the whole column without loading its indexes. Timed writes must reproduce
+the corresponding writer's bytes. The [predicate experiment](#indexed-list-of-uint64-scans)
+measures index parsing and pruning separately.
+
+On these inputs all 16 parquet-rt files were smaller. With Snappy,
+arrow-rs stored every data page compressed. parquet-rt stored uncompressed
+values for PLAIN, dictionary IDs and split pages. It compressed 19 of 32
+short-list delta pages and 23 of 32 long-list delta pages. V2 permits
+that choice per page. The timings include these different compression
+decisions. Dictionary pages use the column codec and are excluded from
+the data page counts.
+
+Both runs led in all 128 pooled comparisons. Each policy has 16 ratios
+per operation. These medians compare arrow-rs time with parquet-rt time
+on a busy shared host. Ratios above one favor parquet-rt.
+
+| Policy | Read | Repeat read | Write | Repeat write |
+|---|---:|---:|---:|---:|
+| Default | 1.988× | 2.091× | 1.822× | 1.797× |
+| Reuse | 2.288× | 2.220× | 1.828× | 1.836× |
+| Both tuned | 2.123× | 2.179× | 1.857× | 1.952× |
+| glibc only | 2.077× | 2.064× | 1.932× | 1.909× |
+| All | 2.100× | 2.123× | 1.838× | 1.877× |
+
+All 64 read comparisons led in every round in both runs. Writes led in
+every round for 61 of 64 comparisons in the first run and 63 of 64
+in the repeat. All four individual losses were on short lists. The
+smallest pooled lead was 1.138× on a Snappy PLAIN write with both
+allocators tuned in the repeat.
+
 ## V2 LIST value encodings
 
 ```sh
