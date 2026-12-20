@@ -26,8 +26,15 @@ impl<'a> Reader<'a> {
     }
 
     pub fn varint(&mut self) -> Outcome<usize> {
-        let mut x = 0usize;
-        let mut shift = 0;
+        // Lengths and level counts are often one or two bytes. Keep the
+        // uncommon long tail and its overflow check out of the short path.
+        let first = self.byte()?;
+        if first < 128 { return Ok(first as usize); }
+        let second = self.byte()?;
+        let low = (first & 127) as usize;
+        if second < 128 { return Ok(low | ((second as usize) << 7)); }
+        let mut x = low | (((second & 127) as usize) << 7);
+        let mut shift = 14;
         loop {
             let b = self.byte()?;
             if shift == 63 && b > 1 {
@@ -100,7 +107,15 @@ impl<'a> Reader<'a> {
     }
 
     pub fn integer(&mut self, prev: usize, id: usize, kind: u8) -> Outcome<usize> {
-        self.required(prev, id, kind)?;
+        // Consecutive fields such as PageLocation use a one-byte tag.
+        // Explicit IDs, optional intervening fields and errors go through
+        // the complete field parser.
+        if prev < 32767 && id == prev + 1 && kind < 16 &&
+           self.data.get(self.pos) == Some(&(0x10 | kind)) {
+            self.pos += 1;
+        } else {
+            self.required(prev, id, kind)?;
+        }
         let n = self.number()?;
         if kind == 5 && n > 0x7fffffff {
             return Err("i32 overflow");
@@ -109,6 +124,10 @@ impl<'a> Reader<'a> {
     }
 
     pub fn end(&mut self, mut prev: usize, depth: usize) -> Outcome<()> {
+        if self.data.get(self.pos) == Some(&0) {
+            self.pos += 1;
+            return Ok(());
+        }
         loop {
             let (id, ty) = self.field(prev)?;
             if id == 0 {
