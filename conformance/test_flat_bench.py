@@ -177,7 +177,7 @@ class FlatBench(unittest.TestCase):
     def test_published_list_v2_samples(self):
         root = Path(__file__).resolve().parents[1]
         path = root / "results/list-v2.csv"
-        revision = "bfb0bbfa61b827a0e171c53e5517e7bdd31125e7"
+        revision = "51ae97c0764fc080450ff6e31b5c492b545a9414"
         expected, losses = flat.report(path, revision, lists="v2")
         self.assertEqual((root / "reports/list-v2.md").read_text(), expected)
         self.assertEqual(losses, 0)
@@ -220,7 +220,7 @@ class FlatBench(unittest.TestCase):
     def test_published_snappy_v2(self):
         root = Path(__file__).resolve().parents[1]
         path = root / "results/list-v2-snappy.csv"
-        revision = "ff445cdc93e4fe359476d6055a7e9d21c80fb5ac"
+        revision = "51ae97c0764fc080450ff6e31b5c492b545a9414"
         expected, losses = flat.report(path, revision, lists=flat.V2_SNAPPY)
         self.assertEqual((root / "reports/list-v2-snappy.md").read_text(), expected)
         self.assertEqual(losses, 0)
