@@ -296,7 +296,8 @@ class Scan(unittest.TestCase):
             src = Path(d) / "input"
             pq.write_table(pa.table({"signed": [1, 2], "unsigned": pa.array([1, 2], pa.uint32()),
                                      "nested": [[1, 2], None]}), src, write_page_index=True)
-            for col, lo, hi in ((0, 1, 0), (1, 1, 2), (2, 1, 2), (3, 1, 2)):
+            self.assertEqual(scan(src, 2, 1, 2)[2], [(0, 1), (0, 2)])
+            for col, lo, hi in ((0, 1, 0), (1, 1, 2), (3, 1, 2)):
                 with self.assertRaises(ValueError):
                     scan(src, col, lo, hi)
             data = src.read_bytes()

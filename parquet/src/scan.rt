@@ -1,9 +1,10 @@
-//! Indexed range predicates over one non-repeated leaf.
+//! Indexed range predicates over one leaf.
 use crate::{ColumnIndex, Field, Outcome, compact::Reader, wire::Chunk};
 
 #[derive(Default)]
 pub struct Matches<T = i64> {
     /// Zero-based positions in the complete file, in row order.
+    /// A repeated leaf emits one entry per matching value, including duplicates.
     pub rows: Vec<usize>,
     pub values: Vec<T>,
     pub decoded_pages: usize,
@@ -42,8 +43,8 @@ fn integer(bytes: &[u8], width: usize) -> Outcome<i64> {
     }
 }
 
-fn null_page(index: &ColumnIndex, i: usize, n: usize) -> Outcome<bool> {
-    if let Some(counts) = &index.null_counts {
+fn null_page(index: &ColumnIndex, i: usize, n: Option<usize>) -> Outcome<bool> {
+    if let (Some(n), Some(counts)) = (n, &index.null_counts) {
         if counts[i] > n || (counts[i] == n) != index.null_pages[i] {
             return Err("inconsistent null page");
         }
@@ -290,7 +291,7 @@ fn scan_pages<T: Value>(file: &[u8], column: usize, low: T, high: T,
     let probe = if low == high { Some(&key[..width]) } else { None };
     // The integer decoder uses a single validity bit. Multiple optional
     // ancestors need the full definition level to identify a present value.
-    if leaf.max_def > 1 {
+    if leaf.max_def > 1 || leaf.max_rep > 0 {
         return physical_into(file, meta, column, ordered, probe, result,
             |bounds, i, _| excludes(bounds, i, width, low, high),
             |raw| {
@@ -304,23 +305,38 @@ fn scan_pages<T: Value>(file: &[u8], column: usize, low: T, high: T,
     };
     walk(file, meta, column, ordered, probe, result,
          |bounds, i, _| excludes(bounds, i, width, low, high),
-         |data, n, state, result, base, _| buffer.page(data, n, state, result, base, low, high))
+         |data, page, state, result, _| {
+             let n = buffer.page(data, page.limit, state, result, page.base, low, high)?;
+             Ok((n, n))
+         })
+}
+
+struct PageStart {
+    // Next file row to start. A V1 continuation belongs to base - 1.
+    base: usize,
+    limit: usize,
+    boundary: bool,
 }
 
 // Page navigation is shared by all predicates. Bounds are consulted only
 // with an applicable column order. Load a dictionary on the first candidate
 // page, even if earlier pages in the chunk were skipped.
 fn walk<T>(file: &[u8], mut meta: crate::Metadata, column: usize, ordered: bool, probe: Option<&[u8]>,
-           result: &mut Matches<T>, exclude: impl Fn(&ColumnIndex, usize, usize) -> Outcome<bool>,
-           mut read: impl FnMut(&mut Reader, usize, &mut Chunk, &mut Matches<T>, usize, &mut crate::Leaf) -> Outcome<usize>)
+           result: &mut Matches<T>, exclude: impl Fn(&ColumnIndex, usize, Option<usize>) -> Outcome<bool>,
+           mut read: impl FnMut(&mut Reader, PageStart, &mut Chunk, &mut Matches<T>, &mut crate::Leaf) -> Outcome<(usize, usize)>)
            -> Outcome<()> {
     if meta.rows > 67108864 { return Err("too many scan rows"); }
     let leaf = &mut meta.schema[column];
-    if leaf.max_rep != 0 { return Err("expected non-repeated scan column"); }
+    let repeated = leaf.max_rep > 0;
+    let mut budget = 67108864usize;
     let mut base = 0;
     for group in &meta.groups {
         let info = &group.columns[column];
-        if info.values != group.rows { return Err("wrong non-repeated column count"); }
+        if info.values < group.rows || ((!repeated || group.rows == 0) && info.values != group.rows) {
+            return Err("wrong scan column count");
+        }
+        budget = budget.checked_sub(info.values).ok_or("too many scan positions")?;
+        let mut left = info.values;
         if group.rows == 0 { continue; }
         if let Some(key) = probe {
             if let Some(filter) = info.bloom_filter(file)? {
@@ -343,21 +359,28 @@ fn walk<T>(file: &[u8], mut meta: crate::Metadata, column: usize, ordered: bool,
         let index = info.page_index(file, leaf, group.rows)?;
         if let Some(pages) = index {
             let mut need_dict = dict > 0;
+            let mut unknown = false;
             for (i, location) in pages.locations.iter().enumerate() {
                 let first = location.first_row;
                 let next = pages.locations.get(i+1).map(|p| p.first_row).unwrap_or(group.rows);
                 let n = next - first;
+                // Offsets count rows. Only a non-repeated path guarantees
+                // one level position per row, including nulls.
+                let positions = if repeated { None } else { Some(n) };
                 if ordered {
                     if let Some(ref bounds) = pages.column {
-                        if null_page(bounds, i, n)? || exclude(bounds, i, n)? {
+                        if null_page(bounds, i, positions)? || exclude(bounds, i, positions)? {
+                            left = left.checked_sub(n).ok_or("wrong skipped position count")?;
+                            unknown |= repeated;
                             result.skipped_pages += 1;
                             continue;
                         }
                     }
                 }
+                let start_page = || PageStart { base: base + first, limit: if repeated { left } else { n }, boundary: true };
                 if need_dict {
                     let mut data = Reader::new(&body[..dict]);
-                    if read(&mut data, n, &mut state, result, base + first, leaf)? != 0
+                    if read(&mut data, start_page(), &mut state, result, leaf)? != (0, 0)
                         || data.pos != dict { return Err("invalid scan dictionary"); }
                     need_dict = false;
                 }
@@ -365,17 +388,21 @@ fn walk<T>(file: &[u8], mut meta: crate::Metadata, column: usize, ordered: bool,
                 // checks are identical to those of sequential decoding.
                 let pos = location.offset - start;
                 let mut data = Reader { data: &body[..pos + location.size], pos };
-                let decoded = read(&mut data, n, &mut state, result, base + first, leaf)?;
-                if decoded != n || data.pos != data.data.len() { return Err("page differs from index"); }
+                let (count, rows) = read(&mut data, start_page(), &mut state, result, leaf)?;
+                if rows != n || data.pos != data.data.len() { return Err("page differs from index"); }
+                left = left.checked_sub(count).ok_or("wrong indexed position count")?;
             }
+            if !unknown && left != 0 { return Err("incomplete indexed column"); }
         } else {
             let mut data = Reader::new(body);
             let mut seen = 0;
             while data.pos < body.len() {
-                let n = read(&mut data, group.rows - seen, &mut state, result, base + seen, leaf)?;
-                seen += n;
+                let page = PageStart { base: base + seen, limit: left, boundary: left == info.values };
+                let (count, rows) = read(&mut data, page, &mut state, result, leaf)?;
+                left -= count;
+                seen += rows;
             }
-            if seen != group.rows || state.budget != 0 { return Err("incomplete scan chunk"); }
+            if left != 0 || seen != group.rows || state.budget != 0 { return Err("incomplete scan chunk"); }
         }
         base += group.rows;
     }
@@ -385,7 +412,7 @@ fn walk<T>(file: &[u8], mut meta: crate::Metadata, column: usize, ordered: bool,
 // Decode a single selected leaf, including its optional definition levels.
 // Keep only one page of values and carry the dictionary within its chunk.
 fn physical<T: Default>(file: &[u8], meta: crate::Metadata, column: usize, ordered: bool,
-                        probe: Option<&[u8]>, exclude: impl Fn(&ColumnIndex, usize, usize) -> Outcome<bool>,
+                        probe: Option<&[u8]>, exclude: impl Fn(&ColumnIndex, usize, Option<usize>) -> Outcome<bool>,
                         select: impl Fn(&[u8]) -> Outcome<Option<T>>) -> Outcome<Matches<T>> {
     let mut result = Matches::default();
     physical_into(file, meta, column, ordered, probe, &mut result, exclude, select)?;
@@ -394,29 +421,50 @@ fn physical<T: Default>(file: &[u8], meta: crate::Metadata, column: usize, order
 
 fn physical_into<T>(file: &[u8], meta: crate::Metadata, column: usize, ordered: bool,
                     probe: Option<&[u8]>, result: &mut Matches<T>,
-                    exclude: impl Fn(&ColumnIndex, usize, usize) -> Outcome<bool>,
+                    exclude: impl Fn(&ColumnIndex, usize, Option<usize>) -> Outcome<bool>,
                     select: impl Fn(&[u8]) -> Outcome<Option<T>>) -> Outcome<()> {
+    // Repetition level k can continue only if the kth repeated node
+    // exists on both sides of the boundary, even across V1 data pages.
+    let mut thresholds = vec![0u8];
+    let mut depth = 0;
+    for a in &meta.schema[column].annotations {
+        depth += (a.repetition != 0) as u8;
+        if a.repetition == 2 { thresholds.push(depth); }
+    }
+    let mut previous = 0;
     let mut decoder = crate::physical::PageDecoder::default();
     walk(file, meta, column, ordered, probe, result, exclude,
-         |data, n, state, hits, base, leaf| {
+         |data, page, state, hits, leaf| {
         leaf.values.clear();
         leaf.definitions.clear();
-        let (count, _) = decoder.read(data, n, false, state, leaf, crate::PhysicalLimits::default())?;
-        if count == 0 { return Ok(0); }
+        leaf.repetitions.clear();
+        if page.boundary { previous = 0; }
+        let (count, starts) = decoder.read(data, page.limit, false, state, leaf, crate::PhysicalLimits::default())?;
+        if count == 0 { return Ok((0, 0)); }
         hits.decoded_pages += 1;
         let mut input = Reader::new(&leaf.values);
+        let mut next = page.base;
         for i in 0..count {
+            if leaf.max_rep == 0 || leaf.repetitions[i] == 0 {
+                next += 1;
+            } else {
+                let threshold = thresholds[leaf.repetitions[i] as usize];
+                if previous < threshold || leaf.definitions[i] < threshold {
+                    return Err("invalid repeated scan continuation");
+                }
+            }
+            if leaf.max_rep > 0 { previous = leaf.definitions[i]; }
             if leaf.max_def > 0 && leaf.definitions[i] as usize != leaf.max_def { continue; }
             let width = if leaf.typ == 6 {
                 u32::from_le_bytes(input.take(4)?.try_into().unwrap()) as usize
             } else { leaf.width };
             if let Some(value) = select(input.take(width)?)? {
-                hits.rows.push(base+i);
+                hits.rows.push(next-1);
                 hits.values.push(value);
             }
         }
         if input.pos != leaf.values.len() { return Err("inconsistent scan payload"); }
-        Ok(count)
+        Ok((count, starts))
     })
 }
 
@@ -476,9 +524,9 @@ fn number(bytes: &[u8], width: usize) -> Outcome<f64> {
     Ok(if bits & 32768 != 0 { -magnitude } else { magnitude })
 }
 
-fn nan_count(index: &ColumnIndex, i: usize, n: usize) -> Outcome<Option<usize>> {
+fn nan_count(index: &ColumnIndex, i: usize, n: Option<usize>) -> Outcome<Option<usize>> {
     let Some(counts) = &index.nan_counts else { return Ok(None); };
-    if counts[i] > n - index.null_counts.as_ref().map_or(0, |v| v[i]) {
+    if n.is_some_and(|total| counts[i] > total - index.null_counts.as_ref().map_or(0, |v| v[i])) {
         return Err("inconsistent NaN count");
     }
     Ok(Some(counts[i]))
@@ -494,7 +542,7 @@ pub fn scan_float_range(file: &[u8], column: usize, low: f64, high: f64) -> Outc
     // A single Bloom key for zero would miss the opposite zero sign.
     physical(file, meta, column, matches!(order, 1 | 2), None, |index, i, n| {
         let nan = nan_count(index, i, n)?;
-        if let (Some(count), Some(nulls)) = (nan, &index.null_counts) {
+        if let (Some(n), Some(count), Some(nulls)) = (n, nan, &index.null_counts) {
             if count + nulls[i] == n { return Ok(true); }
         }
         let min = number(index.min[i], width)?;

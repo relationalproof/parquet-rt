@@ -1,4 +1,4 @@
-"""Range scans of non-repeated physical leaves with independent value oracles."""
+"""Range scans of physical leaves with independent value oracles."""
 import math
 from pathlib import Path
 import struct
@@ -141,8 +141,7 @@ class PhysicalScan(unittest.TestCase):
         pq.write_table(pa.table({"integer": [1], "list": [[b"a"]]}), self.src)
         with self.assertRaisesRegex(ValueError, "unsupported binary"):
             self.binary(self.src, b"", b"z")
-        with self.assertRaisesRegex(ValueError, "expected non-repeated"):
-            self.binary(self.src, b"", b"z", 1)
+        self.assertEqual(self.binary(self.src, b"", b"z", 1)[2], [(0, b"a")])
 
     def floating(self, path, column, *bounds):
         self.out.unlink(missing_ok=True)

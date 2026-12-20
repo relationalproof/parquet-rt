@@ -13,6 +13,7 @@ import pyarrow.parquet as pq
 
 from conformance.idl import check_page_encodings, footer, level_stream, pack, parse, replace_footer, spec
 from conformance.test_matrix import PQR, RS, run
+from conformance.test_scan import scan
 
 
 def transport(rows):
@@ -280,6 +281,7 @@ class Lists(unittest.TestCase):
         self.dst.write_bytes(replace_footer(data, meta))
         run(PQR, "list-read", self.dst, self.out, "1")
         self.assertEqual(self.out.read_bytes(), transport([[3, 4]]))
+        self.assertEqual(scan(self.dst, 0, 3, 4), (2, 0, [(0, 3), (0, 4)]))
         # An empty V1 page with no level prefixes must leave the current
         # list open and preserve the previous definition level.
         h.data_page_header.num_values = 0
@@ -294,6 +296,7 @@ class Lists(unittest.TestCase):
         self.dst.write_bytes(replace_footer(data[:page] + empty + data[page:], extra))
         run(PQR, "list-read", self.dst, self.out, "1")
         self.assertEqual(self.out.read_bytes(), transport([[3, 4]]))
+        self.assertEqual(scan(self.dst, 0, 3, 4), (2, 0, [(0, 3), (0, 4)]))
         # Corrupt the second two-bit stream only, preserving the page length.
         for run_header, bits in [(0, 3), (2, 4), (5, 3), (4, 3)]:
             data[page+n+10:page+n+12] = bytes([run_header, bits])
@@ -341,6 +344,7 @@ class Lists(unittest.TestCase):
                         self.dst.write_bytes(replace_footer(data, meta))
                         run(PQR, "list-read", self.dst, self.out, "1")
                         self.assertEqual(self.out.read_bytes(), transport(rows))
+                        self.assertEqual(scan(self.dst, 0, 1, 3)[2], [(1, 1), (1, 2), (2, 3)])
 
                     check()
                     for label in ("array", "c_tuple"):
