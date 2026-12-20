@@ -98,26 +98,52 @@ eight source bytes are in the decoded history. Other copies use the
 existing paths. The delta decoder also selects its paired bit width
 once per miniblock.
 
+The [next run](https://github.com/relationalproof/parquet-rt/blob/a171a2866aa14330749d941b3021c422060400f4/reports/uint-scan.md)
+and [repeat](https://github.com/relationalproof/parquet-rt/blob/a171a2866aa14330749d941b3021c422060400f4/reports/uint-scan-repeat.md)
+led in 91 and 94 of 96 pooled comparisons. Both lost the sorted
+uncompressed delta half-range query with reused outputs.
+
+For required INT64 and UINT64 scans, the reader now checks the endpoints
+of constant-step delta runs. It accepts or excludes a whole run only when
+the progression cannot wrap in the declared order and the bounds decide
+every value. It also filters groups of eight values directly while unpacking
+20-, 24-, 28- and 32-bit residuals. With these changes the
+[first run](https://github.com/relationalproof/parquet-rt/blob/f35ed892f21d69cfdfe783dab69c7b698fc42fb7/reports/uint-scan.md)
+and [repeat](https://github.com/relationalproof/parquet-rt/blob/f35ed892f21d69cfdfe783dab69c7b698fc42fb7/reports/uint-scan-repeat.md)
+led in 95 and 94 pooled comparisons. All three losses involved permuted
+delta values and a query matching half the rows.
+
+The next version checked each value in those groups with one unsigned
+distance comparison. Flipping the sign bit for signed inputs puts their
+keys in ascending unsigned order. Subtracting the lower bound with wrapping
+arithmetic maps every key below it beyond the inclusive range length.
+The [measurement](https://github.com/relationalproof/parquet-rt/blob/4847acff5d0a12a035ab18bb75933ce7d577df3a/reports/uint-scan.md)
+and [repeat](https://github.com/relationalproof/parquet-rt/blob/4847acff5d0a12a035ab18bb75933ce7d577df3a/reports/uint-scan-repeat.md)
+led in 91 and 90 pooled comparisons, including every delta comparison.
+All losses occurred on uncompressed permuted PLAIN. The narrow query lost
+under all four allocation policies in both runs.
+
+The latest version extends that distance check to batches of required
+64-bit PLAIN values and to the scalar loop for mixed hits and short tails.
 The [latest run](../reports/uint-scan.md) and [repeat](../reports/uint-scan-repeat.md)
-used the same eight file hashes as both baselines. On a busy shared host,
-90 of 96 comparisons led in both runs. The table shows the median of the
-24 pooled ratios for each allocation policy.
+used the same eight input hashes on CPU 6 of a busy shared host. The table
+shows pooled wins and the median of the 24 ratios for each policy.
 
 | Policy | First leads | Median | Repeat leads | Repeat median |
 |---|---:|---:|---:|---:|
-| Default | 24/24 | 1.417× | 24/24 | 1.477× |
-| Reuse | 20/24 | 1.298× | 22/24 | 1.219× |
-| Both tuned | 23/24 | 1.360× | 24/24 | 1.312× |
-| glibc only | 24/24 | 1.380× | 24/24 | 1.305× |
-| All | 91/96 | 1.362× | 94/96 | 1.325× |
+| Default | 24/24 | 1.512× | 23/24 | 1.531× |
+| Reuse | 24/24 | 1.401× | 24/24 | 1.419× |
+| Both tuned | 24/24 | 1.392× | 24/24 | 1.496× |
+| glibc only | 24/24 | 1.380× | 24/24 | 1.446× |
+| All | 96/96 | 1.394× | 95/96 | 1.465× |
 
-Both runs failed the strict check. All 48 PLAIN comparisons led in each
-run. The only pooled loss common to both runs was the sorted uncompressed
-delta half-range query with reused outputs, at 0.991× and 0.950×.
-The smallest ratio was 0.834× on the permuted Snappy delta narrow query
-with reuse in the repeat. Across individual rounds, 82 and 91 comparisons
-led in every round and overall. These results apply to indexed reads of
-a required UINT64 column. They do not measure write performance.
+The first run passed the strict check. The repeat failed on the absent
+query over permuted Snappy delta data with default allocators. Neither
+engine decoded a page. That comparison went from 1.601× to 0.952×,
+with individual repeat rounds of 1.011×, 0.924× and 1.320×. All 64
+comparisons with matches led in both runs. Across all queries, 94 and
+93 comparisons led both overall and in every round. These measurements
+cover indexed reads of a single required UINT64 column.
 
 ## Segmented output
 

@@ -172,7 +172,7 @@ cmp input.raw decoded.raw
 
 固定 8 MiB、2 至 128 欄的必填 INT64 測試中，[每欄獨立配置](reports/widths.md) 有 28/32 組領先。調整 glibc 後，32 及 128 欄的新配置讀取仍落後。兩邊都用[單一連續向量](reports/matrix.md) 讀取時，三輪均為 32/32 組領先。兩次使用同一套寫入 API。這些本機測量未涵蓋巢狀欄位和 Variant。
 
-[UINT64 索引查詢](reports/uint-scan.md)與[重測](reports/uint-scan-repeat.md)讓兩邊讀取相同的 PyArrow 檔案，逐筆比對列號和值。在高負載共用主機上，三輪合併後分別有 91/96 與 94/96 組領先 arrow-rs 低階 API，倍率中位數為 1.362 倍與 1.325 倍。兩次 PLAIN 都全數領先。DELTA_BINARY_PACKED 仍有落後，主要出現在重用輸出向量時，因此兩次都未通過[嚴格驗收](perf/README.md#indexed-uint64-scans)。這組測試只衡量讀取。
+[UINT64 索引查詢](reports/uint-scan.md)與[重測](reports/uint-scan-repeat.md)使用相同的 PyArrow 檔案，逐筆比對列號和值。在高負載共用主機上，四種配置合計有 96/96 與 95/96 組領先 arrow-rs 低階 API，倍率中位數為 1.394 倍與 1.465 倍。兩次有命中的 64 組都領先。重測有一組跳過所有資料頁的查詢落後，未通過[嚴格驗收](perf/README.md#indexed-uint64-scans)。這組測試只衡量讀取。
 
 [混合二進位測試](reports/binary-mixed.md)與[重測](reports/binary-mixed-repeat.md)在高負載共用主機上使用偏態分布和共用前綴資料，涵蓋四種[緩衝區與配置器設定](perf/README.md#mixed-binary-distributions)。合併三輪樣本後，兩次均有 128/128 組領先 arrow-rs 低階 API。讀取倍率中位數為 5.51 倍與 5.84 倍，寫入為 3.34 倍與 3.52 倍。首次測量有兩組各落後一輪。雙方讀取時各自回傳原生格式，寫入的 16 個檔案中有 3 個比 arrow-rs 大，最多增加 3.26%。
 
