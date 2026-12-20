@@ -69,6 +69,26 @@ class PhysicalScan(unittest.TestCase):
                         self.assertEqual(decoded+skipped, 8)
                         self.assertEqual(skipped > 0, indexed)
 
+    def test_scan_dictionary_crc(self):
+        # A group's dictionary is needed only if a page survives pruning.
+        table = pa.table({"b": [b"a", b"b", b"c", b"d", b"x", b"y", b"x", b"z"]})
+        for version in ("1.0", "2.0"):
+            pq.write_table(table, self.src, row_group_size=4, max_rows_per_page=2, write_batch_size=2,
+                           data_page_version=version, use_dictionary=True, write_page_index=True,
+                           write_page_checksum=True, compression="snappy")
+            raw = bytearray(self.src.read_bytes())
+            column = footer(raw).row_groups[1].columns[0].meta_data
+            self.assertLess(column.dictionary_page_offset, column.data_page_offset)
+            raw[column.data_page_offset-1] ^= 1
+            self.dst.write_bytes(raw)
+            with self.subTest(version=version):
+                self.assertEqual(self.binary(self.dst, b"c", b"c"), (1, 3, [(2, b"c")]))
+                with self.assertRaisesRegex(ValueError, "checksum"):
+                    self.binary(self.dst, b"z", b"z")
+                # The first group already emitted matches when the next dictionary fails.
+                with self.assertRaisesRegex(ValueError, "checksum"):
+                    self.binary(self.dst, b"c", b"z")
+
     def test_apache_binary_decimal_scan(self):
         for name in ("fixed_length_decimal", "fixed_length_decimal_legacy", "byte_array_decimal"):
             self.src.write_bytes((CORPUS / "data" / (name+".parquet")).read_bytes())
