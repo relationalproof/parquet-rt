@@ -227,3 +227,7 @@ V2 的層級資料不壓縮。啟用 Snappy 後，108 個資料頁中 parquet-rt
 - 所有 reader 均讀取同一份 typed writer 產生的檔案。writer 使用相同的原始值、row group 和 page 大小，關閉 dictionary、統計資訊、offset index 及 Arrow schema metadata。輸出預留容量均為原始位元組數加 1/128 和 4096 bytes。各實作的 footer 仍略有不同。
 - 計時含讀取 metadata、建立 reader / writer、配置輸出及完整編解碼。排除程序啟動、檔案 I/O、建立輸入欄位和 Rust schema / properties、結果釋放、驗證。預設每次重建輸出，前一份在下一次計時前釋放。使用 `--reuse` 時只比較 Rattle 與 typed，兩邊重用輸出向量，仍每次重新建立 reader / writer。未統一各自的 allocator。
 - 單執行緒，三輪輪替執行順序，每輪各自啟動程序，暖身 6 次再量 12 次。表格採 36 筆中位數，吞吐量以未壓縮資料量計。CSV 保留暖身，分析時篩選 `warmup == 0`。小資料會受快取影響，數字不能直接當作磁碟吞吐量。
+
+## 授權
+
+parquet-rt 採用 [Apache License 2.0](LICENSE) 授權。Brotli 字典資料來自 google/brotli，依 [MIT 授權](third_party/brotli/LICENSE)使用。

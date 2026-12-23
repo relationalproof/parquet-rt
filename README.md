@@ -289,3 +289,8 @@ The [V2 Snappy comparison](reports/list-v2-snappy.md) covers 27 inputs and the s
 Across both LIST matrices all 42 parquet-rt files were smaller than the corresponding arrow-rs files. Sizes increased by up to 1.29% compared with earlier parquet-rt runs. The [profile breakdown](perf/README.md#snappy-v2-list-value-encodings) links the older results. These comparisons time full LIST reads and writes with compact values and levels.
 
 V2 leaves level bytes uncompressed. With Snappy enabled, parquet-rt compressed 70 of 108 data pages and arrow-rs compressed all 108. Both readers used the same arrow-rs files. For the 12 periodic inputs, both writers compressed every data page. Across those 96 comparisons, the median ratios were 2.039× for reads and 3.626× for writes. Both writers omitted CRCs, statistics and indexes.
+
+## License
+
+parquet-rt is licensed under the [Apache License, Version 2.0](LICENSE).
+The Brotli dictionary data comes from google/brotli and is used under the [MIT license](third_party/brotli/LICENSE).
